@@ -1,4 +1,4 @@
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject } from '../../workflow';
 import { WorkflowStorage } from '../storage';
 
 
@@ -9,7 +9,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
     private workflowIdCounter = 1;
     private stepIdCounter = 1;
 
-    async scheduleWorkflow(workflowName: string, initialData: string): Promise<{ workflowId: string; }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject): Promise<{ workflowId: string; }> {
         const id = `wf-${this.workflowIdCounter++}`;
         this.workflows.push({
             id,
@@ -36,7 +36,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateWorkflowData(workflowId: string, data: string): Promise<void> {
+    async updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void> {
         const wf = this.workflows.find(w => w.id === workflowId);
         if (wf) {
             wf.data = data;
@@ -50,7 +50,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return pending;
     }
 
-    async updateStepStatus(stepId: string, status: StepStatus, data?: string): Promise<void> {
+    async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
         const step = this.steps.find(s => s.id === stepId);
         if (step) {
             step.status = status;
@@ -61,7 +61,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async createStepInstances(workflowId: string, steps: { name: string; data: string; }[]): Promise<void> {
+    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void> {
         for (const step of steps) {
             this.steps.push({
                 id: `step-${this.stepIdCounter++}`,

@@ -101,7 +101,7 @@ export class WorkflowWorker {
                 return;
             }
 
-            const data = await workflow.deserializeData(wfInstance.data);
+            const data = wfInstance.data as any; // Already deserialized
 
             const logger = { logger: this.logger.clone(`step-${step.stepName}`) };
 
@@ -109,8 +109,7 @@ export class WorkflowWorker {
                 getDeps: () => workflow.getDeps(),
                 getData: () => data,
                 setData: async (newData: any) => {
-                    const serialized = JSON.stringify(newData);
-                    await this.storage.updateWorkflowData(workflowId, serialized);
+                    await this.storage.updateWorkflowData(workflowId, newData);
                 },
                 scheduleWorkflow: (name: any, initialData: any) => this.manager.scheduleWorkflow(name, initialData),
                 logger

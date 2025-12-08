@@ -45,11 +45,10 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         }
 
         try {
-            const serialized = await workflow.serializeData(initialData);
-            const result = await this.storage.scheduleWorkflow(name as string, serialized);
+            const result = await this.storage.scheduleWorkflow(name as string, initialData as any);
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
-                await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: serialized })));
+                await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData as any })));
             }
             return result;
         } catch (error) {

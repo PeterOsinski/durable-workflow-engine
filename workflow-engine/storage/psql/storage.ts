@@ -1,11 +1,11 @@
 import { Pool } from 'pg';
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     constructor(private pool: Pool) { }
 
-    async scheduleWorkflow(workflowName: string, initialData: string): Promise<{ workflowId: string }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject): Promise<{ workflowId: string }> {
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
@@ -69,7 +69,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async updateWorkflowData(workflowId: string, data: string): Promise<void> {
+    async updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void> {
         await this.pool.query(
             'UPDATE workflow_instances SET data = $1, updated_at = NOW() WHERE id = $2',
             [data, workflowId]
@@ -113,7 +113,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateStepStatus(stepId: string, status: StepStatus, data?: string): Promise<void> {
+    async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
         const query = data !== undefined
             ? 'UPDATE step_instances SET status = $1, data = $2, updated_at = NOW() WHERE id = $3'
             : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = $2';
@@ -123,7 +123,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     // Additional methods for managing steps
-    async createStepInstances(workflowId: string, steps: { name: string; data: string }[]): Promise<void> {
+    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject }[]): Promise<void> {
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');

@@ -45,7 +45,7 @@ describe('WorkflowWorker', () => {
 
         const wf = storage.getWorkflows()[0];
         expect(wf.status).toBe('completed');
-        expect(JSON.parse(wf.data)).toEqual({ counter: 1 });
+        expect(wf.data).toEqual({ counter: 1 });
     });
 
     it('should handle step failure', async () => {
@@ -112,7 +112,7 @@ describe('WorkflowWorker', () => {
 
         const wf = storage.getWorkflows()[0];
         expect(wf.status).toBe('completed');
-        expect(JSON.parse(wf.data)).toEqual({ foo: 'update' });
+        expect(wf.data).toEqual({ foo: 'update' });
     });
 
     it('should allow scheduling workflows from within steps', async () => {

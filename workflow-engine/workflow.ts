@@ -6,6 +6,8 @@ type WorkflowStepResult = {
     errorMessage?: string
 }
 
+export type WorkflowDataObject = Record<string, unknown>;
+
 export type BaseRegistry = Record<string, Workflow<any, any>>;
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
@@ -33,7 +35,7 @@ export interface WorkflowInstance {
     id: string;
     name: string;
     status: WorkflowStatus;
-    data: string;
+    data: WorkflowDataObject;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -43,7 +45,7 @@ export interface StepInstance {
     workflowId: string;
     stepName: string;
     status: StepStatus;
-    data: string;
+    data: WorkflowDataObject;
     createdAt: Date;
     updatedAt: Date;
 }

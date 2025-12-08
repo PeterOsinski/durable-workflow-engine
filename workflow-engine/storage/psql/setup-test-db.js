@@ -38,13 +38,21 @@ async function setupTestDatabase() {
             [dbName]
         );
 
-        if (dbCheck.rows.length === 0) {
-            console.log(`Creating database '${dbName}'...`);
-            await adminPool.query(`CREATE DATABASE "${dbName}"`);
-            console.log('Database created successfully');
-        } else {
-            console.log(`Database '${dbName}' already exists`);
+        if (dbCheck.rows.length > 0) {
+            console.log(`Dropping existing database '${dbName}'...`);
+            // Terminate active connections first
+            await adminPool.query(`
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = $1 AND pid <> pg_backend_pid()
+            `, [dbName]);
+            await adminPool.query(`DROP DATABASE "${dbName}"`);
+            console.log('Database dropped successfully');
         }
+
+        console.log(`Creating database '${dbName}'...`);
+        await adminPool.query(`CREATE DATABASE "${dbName}"`);
+        console.log('Database created successfully');
 
         await adminPool.end();
 
