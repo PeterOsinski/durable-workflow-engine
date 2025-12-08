@@ -2,6 +2,7 @@ import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './wo
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
+import { DI } from '../utils/di';
 
 export class WorkflowWorker {
     private running = true;
@@ -11,9 +12,10 @@ export class WorkflowWorker {
     constructor(
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
-        private options: { concurrency: number }
+        private options: { concurrency: number },
+        private deps: DI._Logger
     ) {
-        this.logger = new Logger('workflow-worker');
+        this.logger = deps.logger.clone('workflow-worker');
     }
 
     async runLoop(): Promise<void> {
@@ -103,7 +105,7 @@ export class WorkflowWorker {
 
             const data = wfInstance.data as any; // Already deserialized
 
-            const logger = { logger: this.logger.clone(`step-${step.stepName}`) };
+            const logger = { logger: this.logger.clone('process-step').setContext({ workflow: wfInstance.name, step: step.stepName }) };
 
             const ctx = {
                 getDeps: () => workflow.getDeps(),
@@ -119,7 +121,7 @@ export class WorkflowWorker {
 
             if (result.error) {
                 await this.storage.updateStepStatus(step.id, 'failed');
-                this.logger.error(`Step ${step.stepName} failed: ${result.errorMessage}`);
+                this.logger.error(`Step failed`, { error: result.error });
             } else {
                 await this.storage.updateStepStatus(step.id, 'completed');
                 this.logger.info(`Step ${step.stepName} completed`);

@@ -4,6 +4,7 @@ import { WorkflowManager } from './manager';
 import { Workflow } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
+import { Logger } from '../utils/logger';
 
 describe('WorkflowManager', () => {
     let storage: MockWorkflowStorage;
@@ -11,7 +12,7 @@ describe('WorkflowManager', () => {
 
     beforeEach(() => {
         storage = new MockWorkflowStorage();
-        manager = new WorkflowManager(storage);
+        manager = new WorkflowManager(storage, { logger: new Logger() });
     });
 
     it('should register a workflow successfully', () => {

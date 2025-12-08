@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
 import { Workflow } from './workflow';
+import { DI } from '../utils/di';
 
 const workflowStepSchema = z.object({
     name: z.string().min(1),
@@ -20,7 +21,10 @@ const workflowSchema = z.object({
 export class WorkflowManager<Registry extends Record<string, Workflow<any, any>> = Record<string, Workflow<any, any>>> {
     private workflows = new Map<string, Workflow<any, any>>();
 
-    constructor(private storage: WorkflowStorage) { }
+    constructor(
+        private storage: WorkflowStorage,
+        private deps: DI._Logger
+    ) { }
 
     registerWorkflow<K extends keyof Registry>(name: K, workflow: Registry[K]): void {
         // Check if workflow name is unique

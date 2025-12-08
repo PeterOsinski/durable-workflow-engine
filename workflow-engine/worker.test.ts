@@ -5,6 +5,7 @@ import { WorkflowWorker } from './worker';
 import { Workflow } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
+import { Logger } from '../utils/logger';
 
 describe('WorkflowWorker', () => {
     let storage: MockWorkflowStorage;
@@ -13,8 +14,8 @@ describe('WorkflowWorker', () => {
 
     beforeEach(() => {
         storage = new MockWorkflowStorage();
-        manager = new WorkflowManager(storage);
-        worker = new WorkflowWorker(storage, manager, { concurrency: 1 });
+        manager = new WorkflowManager(storage, { logger: new Logger });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
     });
 
     it('should process a workflow successfully', async () => {
@@ -153,8 +154,8 @@ describe('WorkflowWorker', () => {
             'second-workflow': Workflow<{}, z.infer<typeof dataSchema2>>;
         };
 
-        const typedManager = new WorkflowManager<TestRegistry>(storage);
-        const typedWorker = new WorkflowWorker(storage, typedManager, { concurrency: 1 });
+        const typedManager = new WorkflowManager<TestRegistry>(storage, { logger: new Logger });
+        const typedWorker = new WorkflowWorker(storage, typedManager, { concurrency: 1 }, { logger: new Logger });
 
         typedManager.registerWorkflow('first-workflow', workflow1);
         typedManager.registerWorkflow('second-workflow', workflow2);
