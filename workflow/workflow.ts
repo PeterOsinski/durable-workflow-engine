@@ -9,6 +9,7 @@ type WorkflowStepResult = {
 type WorkflowStepContext<T, D> = {
     getDeps(): T
     getData(): Readonly<D>
+    setData(data: D): Promise<{}>
     logger: DI._Logger
 }
 
@@ -18,7 +19,7 @@ type WorkflowStep<T, D> = {
     execute(ctx: WorkflowStepContext<T, D>): Promise<WorkflowStepResult>
 }
 
-interface WorkflowData<T> { serialize: () => Promise<string>, deserialize: (data: string) => Promise<T> }
+interface WorkflowData<T> { serialize: () => Promise<string>, deserialize: (data: string) => Promise<T>, getData(): T }
 
 class Workflow<T, D> {
     constructor(
@@ -32,6 +33,14 @@ class Workflow<T, D> {
 
     getSteps(): WorkflowStep<T, D>[] {
         return this.steps
+    }
+
+    getDeps(): T {
+        return this.deps
+    }
+
+    getData(): D {
+        return this.data.getData()
     }
 }
 
@@ -55,17 +64,22 @@ class BasicWorkflowData<T> implements WorkflowData<T> {
     async deserialize(data: string): Promise<T> {
         return JSON.parse(data) as T
     }
+
+    getData(): T {
+        return this.data
+    }
 }
 
 let myworkflow = new Workflow<mwf, data>({
     mydep: () => { return '' }
 }, new BasicWorkflowData({
-    foo: 'asd',
+    foo: 'init',
 })).setSteps([
     {
         name: 'blah',
         execute: async (ctx: WorkflowStepContext<mwf, data>) => {
             ctx.getDeps().mydep()
+            ctx.setData({ foo: 'update' })
             return {}
         }
     },
@@ -73,6 +87,10 @@ let myworkflow = new Workflow<mwf, data>({
         name: 'blah2',
         execute: async (ctx: WorkflowStepContext<mwf, data>) => {
             ctx.getDeps().mydep()
+
+            if (ctx.getData().foo === 'update') {
+                ctx.logger.logger.info("Updated!")
+            }
             return {}
         }
     },
@@ -81,4 +99,4 @@ let myworkflow = new Workflow<mwf, data>({
 let storage = new PsqlWorkflowStorage(psqlDriver) // it should implement an interface so I can change storages for workflows
 let manager = WorkflowManager(storage)
 
-manager.scheduleWorkflow()
+manager.scheduleWorkflow(myworkflow)
