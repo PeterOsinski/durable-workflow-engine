@@ -1,4 +1,5 @@
-import { WorkflowStorage, WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
+import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
 

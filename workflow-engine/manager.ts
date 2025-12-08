@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WorkflowStorage } from './workflow';
+import { WorkflowStorage } from "./storage/storage";
 import { Workflow } from './workflow';
 
 const workflowStepSchema = z.object({
@@ -47,7 +47,7 @@ export class WorkflowManager {
         try {
             const initialData = await workflow.serializeData();
             const result = await this.storage.scheduleWorkflow(name, initialData);
-            if ('workflowId' in result) {
+            if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
                 await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData })));
             }

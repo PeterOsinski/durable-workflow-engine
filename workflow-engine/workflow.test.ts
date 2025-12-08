@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { z } from 'zod';
 import { WorkflowManager } from './manager';
 import { WorkflowWorker } from './worker';
-import { WorkflowStorage, WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
-import { Workflow } from './workflow';
-import { BasicWorkflowData } from "./BasicWorkflowData";
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow } from './workflow';
+import { WorkflowStorage } from "./storage/storage";
+import { BasicWorkflowData } from "./workflow-data";
 
 // Mock WorkflowStorage
 class MockWorkflowStorage implements WorkflowStorage {

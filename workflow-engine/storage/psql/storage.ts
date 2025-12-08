@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
-import { WorkflowStorage, WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from '../../workflow';
+import { WorkflowStorage } from "../storage";
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     constructor(private pool: Pool) { }
@@ -9,15 +10,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         try {
             await client.query('BEGIN');
 
-            // Insert workflow instance
             const workflowResult = await client.query(
                 'INSERT INTO workflow_instances (name, status, data) VALUES ($1, $2, $3) RETURNING id',
                 [workflowName, 'pending', initialData]
             );
             const workflowId = workflowResult.rows[0].id;
-
-            // TODO: Insert initial step instances based on workflow definition
-            // For now, we'll assume steps are inserted when workflow starts running
 
             await client.query('COMMIT');
             return { workflowId };
