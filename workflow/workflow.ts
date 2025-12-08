@@ -1,5 +1,5 @@
-import { workerData } from "worker_threads";
 import { DI } from "../utils/di";
+import { z } from "zod";
 
 type WorkflowStepResult = {
     error?: boolean
@@ -21,7 +21,44 @@ type WorkflowStep<T, D> = {
 
 interface WorkflowData<T> { serialize: () => Promise<string>, deserialize: (data: string) => Promise<T>, getData(): T }
 
-class Workflow<T, D> {
+interface WorkflowDefinition<T, D> {
+    steps: WorkflowStep<T, D>[];
+}
+
+export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed';
+
+export interface WorkflowInstance {
+    id: string;
+    name: string;
+    status: WorkflowStatus;
+    data: string;
+    createdAt: Date;
+    updatedAt: Date;
+}
+
+export interface StepInstance {
+    id: string;
+    workflowId: string;
+    stepName: string;
+    status: StepStatus;
+    data: string;
+    createdAt: Date;
+    updatedAt: Date;
+}
+
+export interface WorkflowStorage {
+    scheduleWorkflow(workflowName: string, initialData: string): Promise<{ workflowId: string }>;
+    pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]>;
+    updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
+    updateWorkflowData(workflowId: string, data: string): Promise<void>;
+    pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]>;
+    updateStepStatus(stepId: string, status: StepStatus, data?: string): Promise<void>;
+    createStepInstances(workflowId: string, steps: { name: string; data: string }[]): Promise<void>;
+    getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
+}
+
+export class Workflow<T, D> {
     constructor(
         private deps: T,
         private data: WorkflowData<D>
@@ -42,6 +79,18 @@ class Workflow<T, D> {
     getData(): D {
         return this.data.getData()
     }
+
+    getDefinition(): WorkflowDefinition<T, D> {
+        return { steps: this.steps };
+    }
+
+    async serializeData(): Promise<string> {
+        return this.data.serialize();
+    }
+
+    async deserializeData(data: string): Promise<D> {
+        return this.data.deserialize(data);
+    }
 }
 
 type mwf = {
@@ -52,7 +101,7 @@ type data = {
     foo: string
 }
 
-class BasicWorkflowData<T> implements WorkflowData<T> {
+export class BasicWorkflowData<T> implements WorkflowData<T> {
     constructor(
         private data: T
     ) { }
@@ -97,35 +146,16 @@ let myworkflow = new Workflow<mwf, data>({
 ])
 
 
-// THE API I want
-
-// define WorkflowStorage interface {
-// methods go here
-//}
-
-// for psql 
-
-let storage = new PsqlWorkflowStorage(psqlDriver) // it should implement an interface so I can change storages for workflows
-let manager = WorkflowManager(storage)
-
-let result = await manager.scheduleWorkflow(myworkflow) // should validate the steps using zod (unique name, timeout seconds is not negative) and split
-
-if (result.error) {
-    console.error(result.error)
-}
-
-console.log(result.workflowId)
-
-let worker = WorkflowWorker(storage, {
-    concurrency: 5 // how many concurrent tasks can be processed at the same time
-})
-
-await worker.runLoop() // should continously poll storage for work, if no work, wait 5 seconds
-// the storage interface should implement methods for atomically pull pending workflows and steps, update their statuses and data
-
-await worker.runWorkflow(result.workflowId) // I should be able to trigger a workflow manually as well
-
-process.on("SIGINT", async () => {
-    await worker.stop() // worker should stop pulling new work, finish current steps, .stop blocks until all work is finished
-    process.exit()
-})
+// Example usage:
+//
+// import { PsqlWorkflowStorage } from './storage';
+// import { WorkflowManager } from './manager';
+// import { WorkflowWorker } from './worker';
+//
+// const storage = new PsqlWorkflowStorage(pool);
+// const manager = new WorkflowManager(storage);
+// const worker = new WorkflowWorker(storage, manager, { concurrency: 5 });
+//
+// manager.registerWorkflow('my-workflow-1', myworkflow);
+// const result = await manager.scheduleWorkflow('my-workflow-1');
+// await worker.runLoop();
