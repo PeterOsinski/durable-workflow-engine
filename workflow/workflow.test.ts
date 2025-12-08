@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { z } from 'zod';
 import { WorkflowManager } from './manager';
 import { WorkflowWorker } from './worker';
 import { WorkflowStorage, WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
@@ -102,7 +103,8 @@ describe('WorkflowManager', () => {
     });
 
     it('should register a workflow successfully', () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([
             { name: 'step1', execute: async () => ({}) },
             { name: 'step2', execute: async () => ({}) }
@@ -112,7 +114,8 @@ describe('WorkflowManager', () => {
     });
 
     it('should throw error for duplicate workflow names', () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([{ name: 'step1', execute: async () => ({}) }]);
 
         manager.registerWorkflow('test-workflow', workflow);
@@ -120,7 +123,8 @@ describe('WorkflowManager', () => {
     });
 
     it('should validate unique step names', () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([
             { name: 'step1', execute: async () => ({}) },
             { name: 'step1', execute: async () => ({}) }
@@ -130,7 +134,8 @@ describe('WorkflowManager', () => {
     });
 
     it('should validate timeout is not negative', () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([
             { name: 'step1', timeoutSeconds: -1, execute: async () => ({}) }
         ]);
@@ -139,7 +144,8 @@ describe('WorkflowManager', () => {
     });
 
     it('should schedule a workflow successfully', async () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([{ name: 'step1', execute: async () => ({}) }]);
 
         manager.registerWorkflow('test-workflow', workflow);
@@ -168,9 +174,10 @@ describe('WorkflowWorker', () => {
     });
 
     it('should process a workflow successfully', async () => {
+        const dataSchema = z.object({ counter: z.number() });
         const workflow = new Workflow(
             { dep: () => 'test' },
-            new BasicWorkflowData({ counter: 0 })
+            new BasicWorkflowData(dataSchema, { counter: 0 })
         );
         workflow.setSteps([
             {
@@ -195,7 +202,8 @@ describe('WorkflowWorker', () => {
     });
 
     it('should handle step failure', async () => {
-        const workflow = new Workflow({}, new BasicWorkflowData({}));
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
         workflow.setSteps([
             {
                 name: 'failing-step',
