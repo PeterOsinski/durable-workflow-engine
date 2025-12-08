@@ -38,18 +38,18 @@ export class WorkflowManager {
         this.workflows.set(name, workflow);
     }
 
-    async scheduleWorkflow(name: string): Promise<{ workflowId: string } | { error: string }> {
+    async scheduleWorkflow<D>(name: string, initialData: D): Promise<{ workflowId: string } | { error: string }> {
         const workflow = this.workflows.get(name);
         if (!workflow) {
             return { error: `Workflow '${name}' not found` };
         }
 
         try {
-            const initialData = await workflow.serializeData();
-            const result = await this.storage.scheduleWorkflow(name, initialData);
+            const serialized = await workflow.serializeData(initialData);
+            const result = await this.storage.scheduleWorkflow(name, serialized);
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
-                await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData })));
+                await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: serialized })));
             }
             return result;
         } catch (error) {

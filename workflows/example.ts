@@ -1,6 +1,9 @@
-import z from "zod";
+import { z } from "zod";
 import { Workflow, WorkflowStepContext } from "../workflow-engine/workflow";
 import { BasicWorkflowData } from "../workflow-engine/workflow-data";
+import { PsqlWorkflowStorage } from "../workflow-engine/storage/psql/storage";
+import { WorkflowManager } from "../workflow-engine/manager";
+import { WorkflowWorker } from "../workflow-engine/worker";
 
 type exampleDependencies = {
     mydep: () => string
@@ -14,9 +17,9 @@ type exampleData = z.infer<typeof dataSchema>;
 
 let myworkflow = new Workflow<exampleDependencies, exampleData>({
     mydep: () => { return 'foo' }
-}, new BasicWorkflowData(dataSchema, {
-    foo: 'init',
-})).setSteps([
+}, new BasicWorkflowData(dataSchema));
+
+myworkflow.setSteps([
     {
         name: 'blah',
         execute: async (ctx: WorkflowStepContext<exampleDependencies, exampleData>) => {
@@ -39,15 +42,12 @@ let myworkflow = new Workflow<exampleDependencies, exampleData>({
 
 
 // Example usage:
-//
-// import { PsqlWorkflowStorage } from './storage';
-// import { WorkflowManager } from './manager';
-// import { WorkflowWorker } from './worker';
-//
-// const storage = new PsqlWorkflowStorage(pool);
-// const manager = new WorkflowManager(storage);
-// const worker = new WorkflowWorker(storage, manager, { concurrency: 5 });
-//
-// manager.registerWorkflow('my-workflow-1', myworkflow);
-// const result = await manager.scheduleWorkflow('my-workflow-1');
-// await worker.runLoop();
+
+
+const storage = new PsqlWorkflowStorage({} as any);
+const manager = new WorkflowManager(storage);
+const worker = new WorkflowWorker(storage, manager, { concurrency: 5 });
+
+manager.registerWorkflow('my-workflow-1', myworkflow);
+const result = await manager.scheduleWorkflow<exampleData>('my-workflow-1', { foo: 'init' });
+await worker.runLoop();

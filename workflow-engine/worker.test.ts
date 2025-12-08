@@ -21,7 +21,7 @@ describe('WorkflowWorker', () => {
         const dataSchema = z.object({ counter: z.number() });
         const workflow = new Workflow(
             { dep: () => 'test' },
-            new BasicWorkflowData(dataSchema, { counter: 0 })
+            new BasicWorkflowData(dataSchema)
         );
         workflow.setSteps([
             {
@@ -35,7 +35,7 @@ describe('WorkflowWorker', () => {
         ]);
 
         manager.registerWorkflow('test-workflow', workflow);
-        const scheduleResult = await manager.scheduleWorkflow('test-workflow');
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
         await worker.runWorkflow(workflowId);
@@ -47,7 +47,7 @@ describe('WorkflowWorker', () => {
 
     it('should handle step failure', async () => {
         const schema = z.object({});
-        const workflow = new Workflow({}, new BasicWorkflowData(schema, {}));
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
         workflow.setSteps([
             {
                 name: 'failing-step',
@@ -56,7 +56,7 @@ describe('WorkflowWorker', () => {
         ]);
 
         manager.registerWorkflow('test-workflow', workflow);
-        const scheduleResult = await manager.scheduleWorkflow('test-workflow');
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
         await worker.runWorkflow(workflowId);

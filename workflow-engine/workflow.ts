@@ -63,16 +63,12 @@ export class Workflow<T, D> {
         return this.deps;
     }
 
-    getData(): D {
-        return this.data.getData();
-    }
-
     getDefinition(): WorkflowDefinition<T, D> {
         return { steps: this.steps };
     }
 
-    async serializeData(): Promise<string> {
-        return this.data.serialize();
+    async serializeData(data: D): Promise<string> {
+        return this.data.serialize(data);
     }
 
     async deserializeData(data: string): Promise<D> {
