@@ -213,4 +213,132 @@ describe('WorkflowWorker', () => {
         expect(workflows.some(w => w.name === 'first-workflow')).toBe(true);
         expect(workflows.some(w => w.name === 'second-workflow')).toBe(true);
     });
+
+
+    it('should handle workflow definition not found', async () => {
+        // Register and schedule a workflow, then mock manager to not find it
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {}) as { workflowId: string };
+        const workflowId = scheduleResult.workflowId;
+
+        // Mock manager.getWorkflow to return null
+        const originalGetWorkflow = manager.getWorkflow;
+        manager.getWorkflow = vi.fn().mockReturnValue(null);
+
+        await worker.runWorkflow(workflowId);
+
+        // Restore original method
+        manager.getWorkflow = originalGetWorkflow;
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('failed');
+        expect(wf.errorMessage).toBe('Workflow definition not found');
+    });
+
+    it('should handle exceptions during workflow processing', async () => {
+
+        class TestMockStorage extends MockWorkflowStorage {
+            updateWorkflowStatus = vi.fn().mockRejectedValue(new Error('Storage error'));
+            updateWorkflowError = vi.fn()
+        }
+
+        const mockStorage = new TestMockStorage();
+
+        let manager = new WorkflowManager(mockStorage, { logger: new Logger() })
+        const workerWithMock = new WorkflowWorker(mockStorage, manager, { concurrency: 1 }, { logger: new Logger() });
+
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            { name: 't', execute: () => { throw new Error('a') } }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // The exception should be caught and handled
+        await expect(workerWithMock.runWorkflow(workflowId)).rejects.toThrow('Storage error');
+
+        expect(mockStorage.updateWorkflowStatus).toHaveBeenCalledWith(workflowId, 'failed');
+        expect(mockStorage.updateWorkflowError).toHaveBeenCalledWith(workflowId, 'Storage error', expect.any(String));
+    });
+
+    it('should handle step definition not found', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            {
+                name: 'existing-step',
+                execute: async () => ({})
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Manually create a step with non-existent step name
+        const mockStorage = storage as any;
+        const steps = mockStorage.getSteps();
+        if (steps.length > 0) {
+            steps[0].stepName = 'non-existent-step';
+        }
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail
+
+        const step = storage.getSteps()[0];
+        expect(step.status).toBe('failed');
+        expect(step.errorMessage).toBe('Step definition not found');
+    });
+
+    it('should handle unexpected step errors exceeding max retries', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(1); // Low retry count for testing
+        workflow.setRetryDelayMs(10);
+        workflow.setSteps([
+            {
+                name: 'throwing-step',
+                execute: async () => {
+                    throw new Error('Unexpected error');
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail
+
+        const steps = storage.getSteps();
+        expect(steps[0].status).toBe('failed');
+        expect(steps[0].retryCount).toBe(1); // Should have retried once
+        expect(steps[0].errorMessage).toBe('Unexpected error');
+    });
 });

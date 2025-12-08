@@ -12,7 +12,7 @@ export class WorkflowWorker {
     constructor(
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
-        private options: { concurrency: number },
+        private options: { concurrency: number, loopDelayMs?: number },
         private deps: DI._Logger
     ) {
         this.logger = deps.logger.clone('workflow-worker');
@@ -29,7 +29,8 @@ export class WorkflowWorker {
             }
 
             if (workflows.length === 0) {
-                await new Promise(resolve => setTimeout(resolve, 5000));
+                const delay = this.options.loopDelayMs ?? 5000;
+                await new Promise(resolve => setTimeout(resolve, delay));
             }
         }
     }
@@ -86,8 +87,8 @@ export class WorkflowWorker {
         } catch (error) {
             const errorMessage = (error as Error).message;
             this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
-            await this.storage.updateWorkflowStatus(wf.id, 'failed');
             await this.storage.updateWorkflowError(wf.id, errorMessage, (error as Error).stack);
+            await this.storage.updateWorkflowStatus(wf.id, 'failed');
         }
     }
 
