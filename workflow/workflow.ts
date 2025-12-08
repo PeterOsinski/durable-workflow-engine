@@ -96,7 +96,36 @@ let myworkflow = new Workflow<mwf, data>({
     },
 ])
 
+
+// THE API I want
+
+// define WorkflowStorage interface {
+// methods go here
+//}
+
+// for psql 
+
 let storage = new PsqlWorkflowStorage(psqlDriver) // it should implement an interface so I can change storages for workflows
 let manager = WorkflowManager(storage)
 
-manager.scheduleWorkflow(myworkflow)
+let result = await manager.scheduleWorkflow(myworkflow) // should validate the steps using zod (unique name, timeout seconds is not negative) and split
+
+if (result.error) {
+    console.error(result.error)
+}
+
+console.log(result.workflowId)
+
+let worker = WorkflowWorker(storage, {
+    concurrency: 5 // how many concurrent tasks can be processed at the same time
+})
+
+await worker.runLoop() // should continously poll storage for work, if no work, wait 5 seconds
+// the storage interface should implement methods for atomically pull pending workflows and steps, update their statuses and data
+
+await worker.runWorkflow(result.workflowId) // I should be able to trigger a workflow manually as well
+
+process.on("SIGINT", async () => {
+    await worker.stop() // worker should stop pulling new work, finish current steps, .stop blocks until all work is finished
+    process.exit()
+})
