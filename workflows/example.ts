@@ -40,14 +40,16 @@ myworkflow.setSteps([
     },
 ])
 
+type MyWorkflowRegistry = {
+    'my-workflow-1': Workflow<exampleDependencies, exampleData>
+}
 
 // Example usage:
 
-
 const storage = new PsqlWorkflowStorage({} as any);
-const manager = new WorkflowManager(storage);
+const manager = new WorkflowManager<MyWorkflowRegistry>(storage);
 const worker = new WorkflowWorker(storage, manager, { concurrency: 5 });
 
 manager.registerWorkflow('my-workflow-1', myworkflow);
-const result = await manager.scheduleWorkflow<exampleData>('my-workflow-1', { foo: 'init' });
+await manager.scheduleWorkflow('my-workflow-1', { foo: 'asd' });
 await worker.runLoop();

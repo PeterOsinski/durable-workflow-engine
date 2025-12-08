@@ -17,15 +17,15 @@ const workflowSchema = z.object({
     ),
 });
 
-export class WorkflowManager {
+export class WorkflowManager<Registry extends Record<string, Workflow<any, any>> = Record<string, Workflow<any, any>>> {
     private workflows = new Map<string, Workflow<any, any>>();
 
     constructor(private storage: WorkflowStorage) { }
 
-    registerWorkflow(name: string, workflow: Workflow<any, any>): void {
+    registerWorkflow<K extends keyof Registry>(name: K, workflow: Registry[K]): void {
         // Check if workflow name is unique
-        if (this.workflows.has(name)) {
-            throw new Error(`Workflow with name '${name}' is already registered`);
+        if (this.workflows.has(name as string)) {
+            throw new Error(`Workflow with name '${String(name)}' is already registered`);
         }
 
         // Validate workflow definition
@@ -35,18 +35,18 @@ export class WorkflowManager {
             throw new Error(`Invalid workflow definition: ${result.error.message}`);
         }
 
-        this.workflows.set(name, workflow);
+        this.workflows.set(name as string, workflow);
     }
 
-    async scheduleWorkflow<D>(name: string, initialData: D): Promise<{ workflowId: string } | { error: string }> {
-        const workflow = this.workflows.get(name);
+    async scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer D> ? D : never): Promise<{ workflowId: string } | { error: string }> {
+        const workflow = this.workflows.get(name as string);
         if (!workflow) {
-            return { error: `Workflow '${name}' not found` };
+            return { error: `Workflow '${String(name)}' not found` };
         }
 
         try {
             const serialized = await workflow.serializeData(initialData);
-            const result = await this.storage.scheduleWorkflow(name, serialized);
+            const result = await this.storage.scheduleWorkflow(name as string, serialized);
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
                 await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: serialized })));
