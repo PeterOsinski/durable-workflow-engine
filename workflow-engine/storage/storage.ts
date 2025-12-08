@@ -6,8 +6,12 @@ export interface WorkflowStorage {
     pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
     updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void>;
+    updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void>;
     pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]>;
     updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void>;
+    updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void>;
+    incrementStepRetryCount(stepId: string): Promise<void>;
+    scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void>;
     createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
 }

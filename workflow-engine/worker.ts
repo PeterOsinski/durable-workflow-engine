@@ -62,15 +62,17 @@ export class WorkflowWorker {
             if (!workflow) {
                 this.logger.error(`Workflow definition '${wf.name}' not found for instance ${wf.id}`);
                 await this.storage.updateWorkflowStatus(wf.id, 'failed');
+                await this.storage.updateWorkflowError(wf.id, 'Workflow definition not found');
                 return;
             }
 
             // Process steps sequentially for now (can be parallelized later)
-            let allCompleted = false;
-            while (!allCompleted) {
+            // Keep processing available steps until none remain
+            let hasMoreSteps = true;
+            while (hasMoreSteps) {
                 const pendingSteps = await this.storage.pullPendingSteps(wf.id, 1);
                 if (pendingSteps.length === 0) {
-                    allCompleted = true;
+                    hasMoreSteps = false;
                     break;
                 }
 
@@ -82,17 +84,24 @@ export class WorkflowWorker {
             await this.storage.updateWorkflowStatus(wf.id, 'completed');
             this.logger.info(`Workflow ${wf.id} completed`);
         } catch (error) {
-            this.logger.error(`Workflow ${wf.id} failed: ${(error as Error).message}`);
+            const errorMessage = (error as Error).message;
+            this.logger.error(`Workflow ${wf.id} failed: ${errorMessage}`);
             await this.storage.updateWorkflowStatus(wf.id, 'failed');
+            await this.storage.updateWorkflowError(wf.id, errorMessage, (error as Error).stack);
         }
     }
 
     private async processStep(step: StepInstance, workflow: Workflow<any, any>, workflowId: string): Promise<void> {
+        // CRITICAL: This logic must be aware that multiple workers may be running concurrently.
+        // Race conditions must be prevented through proper database locking and atomic operations.
+        // The retry count is stored in the database to ensure cross-worker coordination.
+
         try {
             const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
             if (!stepDef) {
                 this.logger.error(`Step definition '${step.stepName}' not found for workflow ${workflowId}`);
                 await this.storage.updateStepStatus(step.id, 'failed');
+                await this.storage.updateStepError(step.id, 'Step definition not found');
                 return;
             }
 
@@ -100,6 +109,7 @@ export class WorkflowWorker {
             const wfInstance = await this.storage.getWorkflowInstance(workflowId);
             if (!wfInstance) {
                 await this.storage.updateStepStatus(step.id, 'failed');
+                await this.storage.updateStepError(step.id, 'Workflow instance not found');
                 return;
             }
 
@@ -123,15 +133,47 @@ export class WorkflowWorker {
             const result = await stepDef.execute(ctx);
 
             if (result.error) {
-                await this.storage.updateStepStatus(step.id, 'failed');
-                this.logger.error(`Step failed`, { error: result.error });
+                // Step failed - check if we should retry
+                const definition = workflow.getDefinition();
+                const maxRetries = definition.maxRetries ?? 3;
+
+                if (step.retryCount < maxRetries) {
+                    // Increment retry count and schedule retry
+                    await this.storage.incrementStepRetryCount(step.id);
+                    const retryDelayMs = definition.retryDelayMs ?? 1000;
+                    const retryAfter = new Date(Date.now() + retryDelayMs);
+                    await this.storage.scheduleStepRetry(step.id, retryAfter);
+                    this.logger.warn(`Step ${step.stepName} failed, retrying in ${retryDelayMs}ms (attempt ${step.retryCount + 1}/${maxRetries})`, { error: result.errorMessage });
+                } else {
+                    // Max retries exceeded - mark as failed and record error
+                    await this.storage.updateStepStatus(step.id, 'failed');
+                    await this.storage.updateStepError(step.id, result.errorMessage, result.errorMessage ? undefined : (result as any).stack);
+                    this.logger.error(`Step ${step.stepName} failed permanently after ${maxRetries} retries`, { error: result.errorMessage });
+                }
             } else {
+                // Step succeeded - only successful executions update workflow data
                 await this.storage.updateStepStatus(step.id, 'completed');
                 this.logger.info(`Step ${step.stepName} completed`);
             }
         } catch (error) {
-            await this.storage.updateStepStatus(step.id, 'failed');
-            this.logger.error(`Step ${step.stepName} error: ${(error as Error).message}`);
+            // Unexpected error - check if we should retry
+            const definition = workflow.getDefinition();
+            const maxRetries = definition.maxRetries ?? 3;
+
+            if (step.retryCount < maxRetries) {
+                // Increment retry count and schedule retry
+                await this.storage.incrementStepRetryCount(step.id);
+                const retryDelayMs = definition.retryDelayMs ?? 1000;
+                const retryAfter = new Date(Date.now() + retryDelayMs);
+                await this.storage.scheduleStepRetry(step.id, retryAfter);
+                this.logger.warn(`Step ${step.stepName} threw exception, retrying in ${retryDelayMs}ms (attempt ${step.retryCount + 1}/${maxRetries})`, { error: (error as Error).message });
+            } else {
+                // Max retries exceeded - mark as failed and record error
+                await this.storage.updateStepStatus(step.id, 'failed');
+                const errorMessage = (error as Error).message;
+                await this.storage.updateStepError(step.id, errorMessage, (error as Error).stack);
+                this.logger.error(`Step ${step.stepName} failed permanently after ${maxRetries} retries`, { error: errorMessage });
+            }
         }
     }
 }

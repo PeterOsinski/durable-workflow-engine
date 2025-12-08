@@ -11,8 +11,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data) VALUES ($1, $2, $3) RETURNING id',
-                [workflowName, 'pending', initialData]
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -32,7 +32,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, name, status, data, created_at, updated_at FROM workflow_instances WHERE status = $1 ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED',
+                'SELECT id, name, status, data, error_message, error_details, retry_count, retry_delay_ms, created_at, updated_at FROM workflow_instances WHERE status = $1 ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED',
                 ['pending', limit]
             );
 
@@ -51,6 +51,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 name: row.name,
                 status: 'running' as WorkflowStatus,
                 data: row.data,
+                errorMessage: row.error_message,
+                errorDetails: row.error_details,
+                retryCount: row.retry_count,
+                retryDelayMs: row.retry_delay_ms,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at
             }));
@@ -82,7 +86,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, workflow_id, step_name, status, data, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND status = $2 ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
+                'SELECT id, workflow_id, step_name, status, data, error_message, error_details, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND status = $2 AND (retry_after IS NULL OR retry_after < NOW()) ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
                 [workflowId, 'pending', limit]
             );
 
@@ -102,6 +106,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 stepName: row.step_name,
                 status: 'running' as StepStatus,
                 data: row.data,
+                errorMessage: row.error_message,
+                errorDetails: row.error_details,
+                retryCount: row.retry_count,
+                retryDelayMs: row.retry_delay_ms,
+                retryAfter: row.retry_after,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at
             }));
@@ -130,8 +139,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
             for (const step of steps) {
                 await client.query(
-                    'INSERT INTO step_instances (workflow_id, step_name, status, data) VALUES ($1, $2, $3, $4)',
-                    [workflowId, step.name, 'pending', step.data]
+                    'INSERT INTO step_instances (workflow_id, step_name, status, data, retry_count, retry_delay_ms) VALUES ($1, $2, $3, $4, $5, $6)',
+                    [workflowId, step.name, 'pending', step.data, 0, 1000]
                 );
             }
 
@@ -146,7 +155,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
         const result = await this.pool.query(
-            'SELECT id, name, status, data, created_at, updated_at FROM workflow_instances WHERE id = $1',
+            'SELECT id, name, status, data, error_message, error_details, retry_count, retry_delay_ms, created_at, updated_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
 
@@ -160,8 +169,40 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             name: row.name,
             status: row.status as WorkflowStatus,
             data: row.data,
+            errorMessage: row.error_message,
+            errorDetails: row.error_details,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
+    }
+
+    async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        await this.pool.query(
+            'UPDATE workflow_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
+            [errorMessage, errorDetails, workflowId]
+        );
+    }
+
+    async updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        await this.pool.query(
+            'UPDATE step_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
+            [errorMessage, errorDetails, stepId]
+        );
+    }
+
+    async incrementStepRetryCount(stepId: string): Promise<void> {
+        await this.pool.query(
+            'UPDATE step_instances SET retry_count = retry_count + 1, updated_at = NOW() WHERE id = $1',
+            [stepId]
+        );
+    }
+
+    async scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void> {
+        await this.pool.query(
+            'UPDATE step_instances SET status = $1, retry_after = $2, updated_at = NOW() WHERE id = $3',
+            ['pending', retryAfter, stepId]
+        );
     }
 }

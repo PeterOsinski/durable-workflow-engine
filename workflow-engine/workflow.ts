@@ -26,16 +26,22 @@ export type WorkflowStep<T, D, Registry extends BaseRegistry = BaseRegistry> = {
 
 export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRegistry> {
     steps: WorkflowStep<T, D, Registry>[];
+    maxRetries?: number;
+    retryDelayMs?: number;
 }
 
-export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed';
-export type StepStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry';
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry';
 
 export interface WorkflowInstance {
     id: string;
     name: string;
     status: WorkflowStatus;
     data: WorkflowDataObject;
+    errorMessage?: string;
+    errorDetails?: string;
+    retryCount: number;
+    retryDelayMs: number;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -46,6 +52,11 @@ export interface StepInstance {
     stepName: string;
     status: StepStatus;
     data: WorkflowDataObject;
+    errorMessage?: string;
+    errorDetails?: string;
+    retryCount: number;
+    retryDelayMs: number;
+    retryAfter?: Date;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -56,8 +67,19 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         private data: WorkflowData<D>
     ) { }
     private steps: WorkflowStep<T, D, Registry>[] = [];
+    private maxRetries: number = 3;
+    private retryDelayMs: number = 1000;
+
     setSteps(steps: WorkflowStep<T, D, Registry>[]): void {
         this.steps = steps;
+    }
+
+    setMaxRetries(maxRetries: number): void {
+        this.maxRetries = maxRetries;
+    }
+
+    setRetryDelayMs(retryDelayMs: number): void {
+        this.retryDelayMs = retryDelayMs;
     }
 
     getSteps(): WorkflowStep<T, D, Registry>[] {
@@ -69,7 +91,11 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
     }
 
     getDefinition(): WorkflowDefinition<T, D, Registry> {
-        return { steps: this.steps };
+        return {
+            steps: this.steps,
+            maxRetries: this.maxRetries,
+            retryDelayMs: this.retryDelayMs
+        };
     }
 
     async serializeData(data: D): Promise<string> {

@@ -49,12 +49,14 @@ describe('WorkflowWorker', () => {
         expect(wf.data).toEqual({ counter: 1 });
     });
 
-    it('should handle step failure', async () => {
+    it('should handle step failure with retry and error recording', async () => {
         const schema = z.object({});
         type TestRegistry = {
             'test-workflow': Workflow<{}, z.infer<typeof schema>>
         }
         const workflow = new Workflow<{}, z.infer<typeof schema>, TestRegistry>({}, new BasicWorkflowData(schema));
+        workflow.setMaxRetries(2);
+        workflow.setRetryDelayMs(10); // Short delay for testing
         workflow.setSteps([
             {
                 name: 'failing-step',
@@ -69,10 +71,50 @@ describe('WorkflowWorker', () => {
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
-        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail, depending on logic
+        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail
 
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
+        expect(steps[0].retryCount).toBe(2); // Should have retried 2 times (maxRetries)
+        expect(steps[0].errorMessage).toBe('Test failure');
+    });
+
+    it('should succeed after retry', async () => {
+        let attemptCount = 0;
+        const schema = z.object({ success: z.boolean() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof schema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof schema>, TestRegistry>({}, new BasicWorkflowData(schema));
+        workflow.setMaxRetries(2);
+        workflow.setRetryDelayMs(10); // Short delay for testing
+        workflow.setSteps([
+            {
+                name: 'flaky-step',
+                execute: async (ctx) => {
+                    attemptCount++;
+                    if (attemptCount < 2) {
+                        return { error: true, errorMessage: 'Temporary failure' };
+                    }
+                    ctx.setData({ success: true });
+                    return {};
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { success: false });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+        expect(wf.data).toEqual({ success: true }); // Data should be updated only on success
+
+        const steps = storage.getSteps();
+        expect(steps[0].status).toBe('completed');
+        expect(steps[0].retryCount).toBe(1); // Should have retried once
     });
 
     it('should run example workflow', async () => {

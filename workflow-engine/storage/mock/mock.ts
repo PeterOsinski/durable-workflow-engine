@@ -16,6 +16,8 @@ export class MockWorkflowStorage implements WorkflowStorage {
             name: workflowName,
             status: 'pending',
             data: initialData,
+            retryCount: 0,
+            retryDelayMs: 1000,
             createdAt: new Date(),
             updatedAt: new Date()
         });
@@ -44,8 +46,20 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
+    async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (wf) {
+            wf.errorMessage = errorMessage;
+            wf.errorDetails = errorDetails;
+            wf.updatedAt = new Date();
+        }
+    }
+
     async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
-        const pending = this.steps.filter(s => s.workflowId === workflowId && s.status === 'pending').slice(0, limit);
+        const now = new Date();
+        const pending = this.steps
+            .filter(s => s.workflowId === workflowId && s.status === 'pending' && (!s.retryAfter || s.retryAfter < now))
+            .slice(0, limit);
         pending.forEach(s => s.status = 'running');
         return pending;
     }
@@ -61,6 +75,23 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
+    async updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.errorMessage = errorMessage;
+            step.errorDetails = errorDetails;
+            step.updatedAt = new Date();
+        }
+    }
+
+    async incrementStepRetryCount(stepId: string): Promise<void> {
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.retryCount++;
+            step.updatedAt = new Date();
+        }
+    }
+
     async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void> {
         for (const step of steps) {
             this.steps.push({
@@ -69,9 +100,22 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 stepName: step.name,
                 status: 'pending',
                 data: step.data,
+                retryCount: 0,
+                retryDelayMs: 1000,
                 createdAt: new Date(),
                 updatedAt: new Date()
             });
+        }
+    }
+
+    async scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void> {
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.status = 'pending';
+            step.retryAfter = retryAfter;
+            step.updatedAt = new Date();
+            // For testing, make retries available immediately
+            step.retryAfter = new Date(Date.now() - 1000);
         }
     }
 
