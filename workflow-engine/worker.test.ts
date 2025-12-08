@@ -67,4 +67,42 @@ describe('WorkflowWorker', () => {
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
     });
+
+    it('should run example workflow', async () => {
+        const dataSchema = z.object({ foo: z.string() });
+        const workflow = new Workflow<{ mydep: () => string }, z.infer<typeof dataSchema>>(
+            { mydep: () => 'foo' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'blah',
+                execute: async (ctx) => {
+                    if (ctx.getDeps().mydep() === 'foo') {
+                        ctx.setData({ foo: 'update' });
+                    }
+                    return {};
+                }
+            },
+            {
+                name: 'blah2',
+                execute: async (ctx) => {
+                    if (ctx.getData().foo === 'update') {
+                        ctx.logger.logger.info("Updated!");
+                    }
+                    return {};
+                }
+            },
+        ]);
+
+        manager.registerWorkflow('my-workflow-1', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('my-workflow-1', { foo: 'asd' });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+        expect(JSON.parse(wf.data)).toEqual({ foo: 'update' });
+    });
 });

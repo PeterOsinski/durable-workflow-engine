@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { Workflow, WorkflowStepContext } from "../workflow-engine/workflow";
 import { BasicWorkflowData } from "../workflow-engine/workflow-data";
-import { PsqlWorkflowStorage } from "../workflow-engine/storage/psql/storage";
 import { WorkflowManager } from "../workflow-engine/manager";
 import { WorkflowWorker } from "../workflow-engine/worker";
+import { MockWorkflowStorage } from "../workflow-engine/storage/mock/mock";
 
 type exampleDependencies = {
     mydep: () => string
@@ -46,7 +46,7 @@ type MyWorkflowRegistry = {
 
 // Example usage:
 
-const storage = new PsqlWorkflowStorage({} as any);
+const storage = new MockWorkflowStorage();
 const manager = new WorkflowManager<MyWorkflowRegistry>(storage);
 const worker = new WorkflowWorker(storage, manager, { concurrency: 5 });
 
