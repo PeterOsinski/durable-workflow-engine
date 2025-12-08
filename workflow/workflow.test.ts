@@ -4,7 +4,7 @@ import { WorkflowManager } from './manager';
 import { WorkflowWorker } from './worker';
 import { WorkflowStorage, WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
 import { Workflow } from './workflow';
-import { BasicWorkflowData } from './workflow';
+import { BasicWorkflowData } from "./BasicWorkflowData";
 
 // Mock WorkflowStorage
 class MockWorkflowStorage implements WorkflowStorage {
