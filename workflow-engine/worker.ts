@@ -1,4 +1,4 @@
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from './workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow, WorkflowStep, WorkflowDataObject } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
@@ -87,9 +87,9 @@ export class WorkflowWorker {
         }
     }
 
-    private async processStep(step: StepInstance, workflow: any, workflowId: string): Promise<void> {
+    private async processStep(step: StepInstance, workflow: Workflow<any, any>, workflowId: string): Promise<void> {
         try {
-            const stepDef = workflow.getDefinition().steps.find((s: any) => s.name === step.stepName);
+            const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
             if (!stepDef) {
                 this.logger.error(`Step definition '${step.stepName}' not found for workflow ${workflowId}`);
                 await this.storage.updateStepStatus(step.id, 'failed');
@@ -103,17 +103,20 @@ export class WorkflowWorker {
                 return;
             }
 
-            const data = wfInstance.data as any; // Already deserialized
+            const data = wfInstance.data as WorkflowDataObject; // Already deserialized
 
-            const logger = { logger: this.logger.clone('process-step').setContext({ workflow: wfInstance.name, step: step.stepName }) };
+            const loggerInstance = this.logger.clone('process-step');
+            loggerInstance.setContext({ workflow: wfInstance.name, step: step.stepName });
+            const logger = { logger: loggerInstance };
 
             const ctx = {
                 getDeps: () => workflow.getDeps(),
                 getData: () => data,
-                setData: async (newData: any) => {
+                setData: async (newData: WorkflowDataObject) => {
                     await this.storage.updateWorkflowData(workflowId, newData);
+                    return {};
                 },
-                scheduleWorkflow: (name: any, initialData: any) => this.manager.scheduleWorkflow(name, initialData),
+                scheduleWorkflow: (name: string, initialData: WorkflowDataObject) => this.manager.scheduleWorkflow(name, initialData),
                 logger
             };
 
