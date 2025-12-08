@@ -6,21 +6,24 @@ type WorkflowStepResult = {
     errorMessage?: string
 }
 
-export type WorkflowStepContext<T, D> = {
+type BaseRegistry = Record<string, Workflow<any, any>>;
+
+export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     getDeps(): T
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
+    scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never): Promise<{ workflowId: string } | { error: string }>
     logger: DI._Logger
 }
 
-export type WorkflowStep<T, D> = {
+export type WorkflowStep<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     name: string;
     timeoutSeconds?: number;
-    execute(ctx: WorkflowStepContext<T, D>): Promise<WorkflowStepResult>
+    execute(ctx: WorkflowStepContext<T, D, Registry>): Promise<WorkflowStepResult>
 }
 
-export interface WorkflowDefinition<T, D> {
-    steps: WorkflowStep<T, D>[];
+export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRegistry> {
+    steps: WorkflowStep<T, D, Registry>[];
 }
 
 export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed';
@@ -45,17 +48,17 @@ export interface StepInstance {
     updatedAt: Date;
 }
 
-export class Workflow<T, D> {
+export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
     constructor(
         private deps: T,
         private data: WorkflowData<D>
     ) { }
-    private steps: WorkflowStep<T, D>[] = [];
-    setSteps(steps: WorkflowStep<T, D>[]): void {
+    private steps: WorkflowStep<T, D, Registry>[] = [];
+    setSteps(steps: WorkflowStep<T, D, Registry>[]): void {
         this.steps = steps;
     }
 
-    getSteps(): WorkflowStep<T, D>[] {
+    getSteps(): WorkflowStep<T, D, Registry>[] {
         return this.steps;
     }
 
@@ -63,7 +66,7 @@ export class Workflow<T, D> {
         return this.deps;
     }
 
-    getDefinition(): WorkflowDefinition<T, D> {
+    getDefinition(): WorkflowDefinition<T, D, Registry> {
         return { steps: this.steps };
     }
 

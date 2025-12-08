@@ -14,15 +14,25 @@ const dataSchema = z.object({
 });
 
 type exampleData = z.infer<typeof dataSchema>;
+const dataSchema2 = z.object({
+    bar: z.enum(['asd'])
+});
 
-let myworkflow = new Workflow<exampleDependencies, exampleData>({
+type exampleData2 = z.infer<typeof dataSchema2>;
+
+type MyWorkflowRegistry = {
+    'my-workflow-1': Workflow<exampleDependencies, exampleData>,
+    'my-workflow-2': Workflow<exampleDependencies, exampleData2>,
+}
+
+let myworkflow = new Workflow<exampleDependencies, exampleData, MyWorkflowRegistry>({
     mydep: () => { return 'foo' }
 }, new BasicWorkflowData(dataSchema));
 
 myworkflow.setSteps([
     {
         name: 'blah',
-        execute: async (ctx: WorkflowStepContext<exampleDependencies, exampleData>) => {
+        execute: async (ctx) => {
             if (ctx.getDeps().mydep() === 'foo') {
                 ctx.setData({ foo: 'update' })
             }
@@ -31,18 +41,16 @@ myworkflow.setSteps([
     },
     {
         name: 'blah2',
-        execute: async (ctx: WorkflowStepContext<exampleDependencies, exampleData>) => {
+        execute: async (ctx) => {
             if (ctx.getData().foo === 'update') {
                 ctx.logger.logger.info("Updated!")
             }
+
+            ctx.scheduleWorkflow('my-workflow-2', { bar: 'asd' })
             return {}
         }
     },
 ])
-
-type MyWorkflowRegistry = {
-    'my-workflow-1': Workflow<exampleDependencies, exampleData>
-}
 
 // Example usage:
 

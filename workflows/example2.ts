@@ -46,7 +46,11 @@ const dataSchema = z.object({
 
 type exampleData = z.infer<typeof dataSchema>;
 
-let myworkflow = new Workflow<exampleDependencies, exampleData>({
+type MyWorkflowRegistry = {
+    'my-workflow-1': Workflow<exampleDependencies, exampleData>
+}
+
+let myworkflow = new Workflow<exampleDependencies, exampleData, MyWorkflowRegistry>({
     llm: {} as LLMProvider,
     vectorDb: {} as VectorDb
 }, new BasicWorkflowData(dataSchema));
@@ -54,7 +58,7 @@ let myworkflow = new Workflow<exampleDependencies, exampleData>({
 myworkflow.setSteps([
     {
         name: 'query',
-        execute: async (ctx: WorkflowStepContext<exampleDependencies, exampleData>) => {
+        execute: async (ctx) => {  // ctx type is inferred automatically
             let embeddings = await ctx.getDeps().llm.generateEmbedding('software development nodejs')
 
             let result = await ctx.getDeps().vectorDb.runQuery(embeddings.vector)
@@ -64,10 +68,6 @@ myworkflow.setSteps([
     },
 
 ])
-
-type MyWorkflowRegistry = {
-    'my-workflow-1': Workflow<exampleDependencies, exampleData>
-}
 
 // Example usage:
 

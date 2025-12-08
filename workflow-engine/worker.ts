@@ -112,6 +112,7 @@ export class WorkflowWorker {
                     const serialized = JSON.stringify(newData);
                     await this.storage.updateWorkflowData(workflowId, serialized);
                 },
+                scheduleWorkflow: (name: any, initialData: any) => this.manager.scheduleWorkflow(name, initialData),
                 logger
             };
 

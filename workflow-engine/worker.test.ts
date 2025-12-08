@@ -19,7 +19,10 @@ describe('WorkflowWorker', () => {
 
     it('should process a workflow successfully', async () => {
         const dataSchema = z.object({ counter: z.number() });
-        const workflow = new Workflow(
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
             { dep: () => 'test' },
             new BasicWorkflowData(dataSchema)
         );
@@ -47,7 +50,10 @@ describe('WorkflowWorker', () => {
 
     it('should handle step failure', async () => {
         const schema = z.object({});
-        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof schema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof schema>, TestRegistry>({}, new BasicWorkflowData(schema));
         workflow.setSteps([
             {
                 name: 'failing-step',
@@ -70,7 +76,10 @@ describe('WorkflowWorker', () => {
 
     it('should run example workflow', async () => {
         const dataSchema = z.object({ foo: z.string() });
-        const workflow = new Workflow<{ mydep: () => string }, z.infer<typeof dataSchema>>(
+        type TestRegistry = {
+            'my-workflow-1': Workflow<{ mydep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ mydep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
             { mydep: () => 'foo' },
             new BasicWorkflowData(dataSchema)
         );
@@ -104,5 +113,61 @@ describe('WorkflowWorker', () => {
         const wf = storage.getWorkflows()[0];
         expect(wf.status).toBe('completed');
         expect(JSON.parse(wf.data)).toEqual({ foo: 'update' });
+    });
+
+    it('should allow scheduling workflows from within steps', async () => {
+        const dataSchema1 = z.object({ value: z.number() });
+        const dataSchema2 = z.object({ result: z.string() });
+
+        const workflow1 = new Workflow<{}, z.infer<typeof dataSchema1>>(
+            {},
+            new BasicWorkflowData(dataSchema1)
+        );
+        workflow1.setSteps([
+            {
+                name: 'schedule-second',
+                execute: async (ctx) => {
+                    // Schedule another workflow
+                    await ctx.scheduleWorkflow('second-workflow', { result: 'scheduled' });
+                    return {};
+                }
+            }
+        ]);
+
+        const workflow2 = new Workflow<{}, z.infer<typeof dataSchema2>>(
+            {},
+            new BasicWorkflowData(dataSchema2)
+        );
+        workflow2.setSteps([
+            {
+                name: 'process',
+                execute: async (ctx) => {
+                    // Just complete
+                    return {};
+                }
+            }
+        ]);
+
+        type TestRegistry = {
+            'first-workflow': Workflow<{}, z.infer<typeof dataSchema1>>;
+            'second-workflow': Workflow<{}, z.infer<typeof dataSchema2>>;
+        };
+
+        const typedManager = new WorkflowManager<TestRegistry>(storage);
+        const typedWorker = new WorkflowWorker(storage, typedManager, { concurrency: 1 });
+
+        typedManager.registerWorkflow('first-workflow', workflow1);
+        typedManager.registerWorkflow('second-workflow', workflow2);
+
+        const scheduleResult = await typedManager.scheduleWorkflow('first-workflow', { value: 42 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await typedWorker.runWorkflow(workflowId);
+
+        // Check that both workflows were scheduled
+        const workflows = storage.getWorkflows();
+        expect(workflows.length).toBe(2);
+        expect(workflows.some(w => w.name === 'first-workflow')).toBe(true);
+        expect(workflows.some(w => w.name === 'second-workflow')).toBe(true);
     });
 });
