@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { randomUUID } from 'crypto';
 import { WorkflowStorage } from './storage';
 
 export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage) {
@@ -78,7 +79,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should handle non-existent workflow gracefully', async () => {
                 // Should not throw - implementations should handle gracefully
-                await expect(storage.updateWorkflowStatus('non-existent', 'completed')).resolves.toBeUndefined();
+                await expect(storage.updateWorkflowStatus(randomUUID(), 'completed')).resolves.toBeUndefined();
             });
         });
 
@@ -93,7 +94,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should handle non-existent workflow gracefully', async () => {
-                await expect(storage.updateWorkflowData('non-existent', 'data')).resolves.toBeUndefined();
+                await expect(storage.updateWorkflowData(randomUUID(), 'data')).resolves.toBeUndefined();
             });
         });
 
@@ -209,7 +210,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should handle non-existent step gracefully', async () => {
-                await expect(storage.updateStepStatus('non-existent', 'completed')).resolves.toBeUndefined();
+                await expect(storage.updateStepStatus(randomUUID(), 'completed')).resolves.toBeUndefined();
             });
         });
 
@@ -229,7 +230,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should return null for non-existent workflow', async () => {
-                const result = await storage.getWorkflowInstance('non-existent');
+                const result = await storage.getWorkflowInstance(randomUUID());
                 expect(result).toBeNull();
             });
         });

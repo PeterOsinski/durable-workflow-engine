@@ -116,7 +116,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateStepStatus(stepId: string, status: StepStatus, data?: string): Promise<void> {
         const query = data !== undefined
             ? 'UPDATE step_instances SET status = $1, data = $2, updated_at = NOW() WHERE id = $3'
-            : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = $3';
+            : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = $2';
         const params = data !== undefined ? [status, data, stepId] : [status, stepId];
 
         await this.pool.query(query, params);
