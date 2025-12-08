@@ -1,0 +1,66 @@
+import { vi } from 'vitest';
+import { WorkflowStepContext, BaseRegistry } from './workflow';
+import { DI } from '../utils/di';
+
+export interface MockStepContextResult<T, D, Registry extends BaseRegistry = BaseRegistry> {
+    context: WorkflowStepContext<T, D, Registry>;
+    getDataChanges: () => D[];
+    getScheduledWorkflows: () => Array<{ name: keyof Registry, data: any }>;
+    getCurrentData: () => D;
+    getLogger: () => DI._Logger;
+}
+
+/**
+ * Creates a mock WorkflowStepContext for testing individual workflow steps in isolation.
+ * This allows testing step logic without running full workflows.
+ */
+export function createMockStepContext<T, D, Registry extends BaseRegistry = BaseRegistry>(options: {
+    deps: T;
+    initialData: D;
+    logger?: DI._Logger;
+    registry?: Registry;
+}): MockStepContextResult<T, D, Registry> {
+    const dataChanges: D[] = [];
+    const scheduledWorkflows: Array<{ name: keyof Registry, data: any }> = [];
+    let currentData = options.initialData;
+
+    // Create mock logger if not provided
+    const mockLogger = options.logger || {
+        logger: {
+            info: vi.fn(),
+            error: vi.fn(),
+            warn: vi.fn(),
+            debug: vi.fn(),
+            modules: {},
+            ctxId: 'test',
+            context: {},
+            formatLogEntry: vi.fn(),
+            setContext: vi.fn(),
+            clone: vi.fn(),
+            createChild: vi.fn()
+        }
+    } as unknown as DI._Logger;
+
+    const context: WorkflowStepContext<T, D, Registry> = {
+        getDeps: () => options.deps,
+        getData: () => currentData,
+        setData: async (data: D) => {
+            currentData = data;
+            dataChanges.push(data);
+            return {};
+        },
+        scheduleWorkflow: async (name, data) => {
+            scheduledWorkflows.push({ name, data });
+            return { workflowId: `mock-${String(name)}-${Date.now()}` };
+        },
+        logger: mockLogger
+    };
+
+    return {
+        context,
+        getDataChanges: () => [...dataChanges], // Return copy to prevent mutation
+        getScheduledWorkflows: () => [...scheduledWorkflows], // Return copy to prevent mutation
+        getCurrentData: () => currentData,
+        getLogger: () => mockLogger
+    };
+}

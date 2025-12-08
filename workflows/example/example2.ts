@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { Workflow, WorkflowStepContext } from "../workflow-engine/workflow";
-import { BasicWorkflowData } from "../workflow-engine/workflow-data";
-import { WorkflowManager } from "../workflow-engine/manager";
-import { WorkflowWorker } from "../workflow-engine/worker";
-import { MockWorkflowStorage } from "../workflow-engine/storage/mock/mock";
+import { Workflow, WorkflowStepContext } from "../../workflow-engine/workflow";
+import { BasicWorkflowData } from "../../workflow-engine/workflow-data";
+import { WorkflowManager } from "../../workflow-engine/manager";
+import { WorkflowWorker } from "../../workflow-engine/worker";
+import { MockWorkflowStorage } from "../../workflow-engine/storage/mock/mock";
 
 interface PromptResult { }
 
@@ -58,7 +58,7 @@ let myworkflow = new Workflow<exampleDependencies, exampleData, MyWorkflowRegist
 myworkflow.setSteps([
     {
         name: 'query',
-        execute: async (ctx) => {  // ctx type is inferred automatically
+        execute: async (ctx) => {
             let embeddings = await ctx.getDeps().llm.generateEmbedding('software development nodejs')
 
             let result = await ctx.getDeps().vectorDb.runQuery(embeddings.vector)

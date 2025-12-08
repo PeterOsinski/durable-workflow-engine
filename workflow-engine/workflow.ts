@@ -6,7 +6,7 @@ type WorkflowStepResult = {
     errorMessage?: string
 }
 
-type BaseRegistry = Record<string, Workflow<any, any>>;
+export type BaseRegistry = Record<string, Workflow<any, any>>;
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     getDeps(): T
