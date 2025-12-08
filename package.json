@@ -4,6 +4,7 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest",
+    "test:coverage": "vitest run --coverage",
     "test:psql": "vitest workflow-engine/storage/psql/storage.test.ts",
     "setup:test-db": "node workflow-engine/storage/psql/setup-test-db.js",
     "build": "tsc"
@@ -14,6 +15,7 @@
   "description": "",
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "@vitest/coverage-v8": "^4.0.15",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15"
   },

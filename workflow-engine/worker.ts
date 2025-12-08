@@ -60,7 +60,7 @@ export class WorkflowWorker {
         try {
             const workflow = this.manager.getWorkflow(wf.name);
             if (!workflow) {
-                this.logger.error(`Workflow definition '${wf.name}' not found for instance ${wf.id}`);
+                this.logger.error("Workflow definition not found for instance", { workflowName: wf.name, workflowId: wf.id });
                 await this.storage.updateWorkflowStatus(wf.id, 'failed');
                 await this.storage.updateWorkflowError(wf.id, 'Workflow definition not found');
                 return;
@@ -82,10 +82,10 @@ export class WorkflowWorker {
             }
 
             await this.storage.updateWorkflowStatus(wf.id, 'completed');
-            this.logger.info(`Workflow ${wf.id} completed`);
+            this.logger.info("Workflow completed", { workflowId: wf.id });
         } catch (error) {
             const errorMessage = (error as Error).message;
-            this.logger.error(`Workflow ${wf.id} failed: ${errorMessage}`);
+            this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
             await this.storage.updateWorkflowStatus(wf.id, 'failed');
             await this.storage.updateWorkflowError(wf.id, errorMessage, (error as Error).stack);
         }
@@ -99,7 +99,7 @@ export class WorkflowWorker {
         try {
             const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
             if (!stepDef) {
-                this.logger.error(`Step definition '${step.stepName}' not found for workflow ${workflowId}`);
+                this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
                 await this.storage.updateStepStatus(step.id, 'failed');
                 await this.storage.updateStepError(step.id, 'Step definition not found');
                 return;
@@ -143,17 +143,17 @@ export class WorkflowWorker {
                     const retryDelayMs = definition.retryDelayMs ?? 1000;
                     const retryAfter = new Date(Date.now() + retryDelayMs);
                     await this.storage.scheduleStepRetry(step.id, retryAfter);
-                    this.logger.warn(`Step ${step.stepName} failed, retrying in ${retryDelayMs}ms (attempt ${step.retryCount + 1}/${maxRetries})`, { error: result.errorMessage });
+                    this.logger.warn("Step failed, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: result.errorMessage });
                 } else {
                     // Max retries exceeded - mark as failed and record error
                     await this.storage.updateStepStatus(step.id, 'failed');
                     await this.storage.updateStepError(step.id, result.errorMessage, result.errorMessage ? undefined : (result as any).stack);
-                    this.logger.error(`Step ${step.stepName} failed permanently after ${maxRetries} retries`, { error: result.errorMessage });
+                    this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: result.errorMessage });
                 }
             } else {
                 // Step succeeded - only successful executions update workflow data
                 await this.storage.updateStepStatus(step.id, 'completed');
-                this.logger.info(`Step ${step.stepName} completed`);
+                this.logger.info("Step completed", { stepName: step.stepName });
             }
         } catch (error) {
             // Unexpected error - check if we should retry
@@ -166,13 +166,13 @@ export class WorkflowWorker {
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
                 const retryAfter = new Date(Date.now() + retryDelayMs);
                 await this.storage.scheduleStepRetry(step.id, retryAfter);
-                this.logger.warn(`Step ${step.stepName} threw exception, retrying in ${retryDelayMs}ms (attempt ${step.retryCount + 1}/${maxRetries})`, { error: (error as Error).message });
+                this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
             } else {
                 // Max retries exceeded - mark as failed and record error
                 await this.storage.updateStepStatus(step.id, 'failed');
                 const errorMessage = (error as Error).message;
                 await this.storage.updateStepError(step.id, errorMessage, (error as Error).stack);
-                this.logger.error(`Step ${step.stepName} failed permanently after ${maxRetries} retries`, { error: errorMessage });
+                this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
             }
         }
     }
