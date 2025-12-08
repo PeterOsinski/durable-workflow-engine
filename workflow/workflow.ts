@@ -1,0 +1,84 @@
+import { workerData } from "worker_threads";
+import { DI } from "../utils/di";
+
+type WorkflowStepResult = {
+    error?: boolean
+    errorMessage?: string
+}
+
+type WorkflowStepContext<T, D> = {
+    getDeps(): T
+    getData(): Readonly<D>
+    logger: DI._Logger
+}
+
+type WorkflowStep<T, D> = {
+    name: string;
+    timeoutSeconds?: number;
+    execute(ctx: WorkflowStepContext<T, D>): Promise<WorkflowStepResult>
+}
+
+interface WorkflowData<T> { serialize: () => Promise<string>, deserialize: (data: string) => Promise<T> }
+
+class Workflow<T, D> {
+    constructor(
+        private deps: T,
+        private data: WorkflowData<D>
+    ) { }
+    private steps: WorkflowStep<T, D>[] = [];
+    setSteps(steps: WorkflowStep<T, D>[]): void {
+        this.steps = steps
+    }
+
+    getSteps(): WorkflowStep<T, D>[] {
+        return this.steps
+    }
+}
+
+type mwf = {
+    mydep: () => string
+}
+
+type data = {
+    foo: string
+}
+
+class BasicWorkflowData<T> implements WorkflowData<T> {
+    constructor(
+        private data: T
+    ) { }
+
+    async serialize(): Promise<string> {
+        return JSON.stringify(this.data)
+    }
+
+    async deserialize(data: string): Promise<T> {
+        return JSON.parse(data) as T
+    }
+}
+
+let myworkflow = new Workflow<mwf, data>({
+    mydep: () => { return '' }
+}, new BasicWorkflowData({
+    foo: 'asd',
+})).setSteps([
+    {
+        name: 'blah',
+        execute: async (ctx: WorkflowStepContext<mwf, data>) => {
+            ctx.getDeps().mydep()
+            return {}
+        }
+    },
+    {
+        name: 'blah2',
+        execute: async (ctx: WorkflowStepContext<mwf, data>) => {
+            ctx.getDeps().mydep()
+            return {}
+        }
+    },
+])
+
+let storage = new PsqlWorkflowStorage(psqlDriver) // it should implement an interface so I can change storages for workflows
+let manager = WorkflowManager(storage)
+
+manager.scheduleWorkflow()
