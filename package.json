@@ -4,6 +4,8 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest",
+    "test:psql": "vitest workflow-engine/storage/psql/storage.test.ts",
+    "setup:test-db": "node workflow-engine/storage/psql/setup-test-db.js",
     "build": "tsc"
   },
   "keywords": [],

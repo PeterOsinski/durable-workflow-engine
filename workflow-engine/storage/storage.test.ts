@@ -283,26 +283,5 @@ describe('MockWorkflowStorage Implementation', () => {
     createWorkflowStorageTests(() => new MockWorkflowStorage());
 });
 
-// Example of how to add PostgreSQL tests when ready:
-// import { Pool } from 'pg';
-// import { PsqlWorkflowStorage } from './psql/storage';
-//
-// describe('PsqlWorkflowStorage Implementation', () => {
-//     let pool: Pool;
-//
-//     beforeAll(async () => {
-//         // Set up test database
-//         pool = new Pool({ /* test database config */ });
-//         // Run schema setup
-//     });
-//
-//     afterAll(async () => {
-//         await pool.end();
-//     });
-//
-//     beforeEach(async () => {
-//         // Clean up test data
-//     });
-//
-//     createWorkflowStorageTests(() => new PsqlWorkflowStorage(pool));
-// });
+// PostgreSQL tests are in a separate file: psql/storage.test.ts
+// This allows running PostgreSQL tests independently when the database is available
