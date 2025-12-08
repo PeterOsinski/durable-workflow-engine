@@ -1,0 +1,90 @@
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus } from '../../workflow';
+import { WorkflowStorage } from '../storage';
+
+
+// Mock WorkflowStorage
+export class MockWorkflowStorage implements WorkflowStorage {
+    private workflows: WorkflowInstance[] = [];
+    private steps: StepInstance[] = [];
+    private workflowIdCounter = 1;
+    private stepIdCounter = 1;
+
+    async scheduleWorkflow(workflowName: string, initialData: string): Promise<{ workflowId: string; }> {
+        const id = `wf-${this.workflowIdCounter++}`;
+        this.workflows.push({
+            id,
+            name: workflowName,
+            status: 'pending',
+            data: initialData,
+            createdAt: new Date(),
+            updatedAt: new Date()
+        });
+        return { workflowId: id };
+    }
+
+    async pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]> {
+        const pending = this.workflows.filter(w => w.status === 'pending').slice(0, limit);
+        pending.forEach(w => w.status = 'running');
+        return pending;
+    }
+
+    async updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void> {
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (wf) {
+            wf.status = status;
+            wf.updatedAt = new Date();
+        }
+    }
+
+    async updateWorkflowData(workflowId: string, data: string): Promise<void> {
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (wf) {
+            wf.data = data;
+            wf.updatedAt = new Date();
+        }
+    }
+
+    async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
+        const pending = this.steps.filter(s => s.workflowId === workflowId && s.status === 'pending').slice(0, limit);
+        pending.forEach(s => s.status = 'running');
+        return pending;
+    }
+
+    async updateStepStatus(stepId: string, status: StepStatus, data?: string): Promise<void> {
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.status = status;
+            if (data !== undefined) {
+                step.data = data;
+            }
+            step.updatedAt = new Date();
+        }
+    }
+
+    async createStepInstances(workflowId: string, steps: { name: string; data: string; }[]): Promise<void> {
+        for (const step of steps) {
+            this.steps.push({
+                id: `step-${this.stepIdCounter++}`,
+                workflowId,
+                stepName: step.name,
+                status: 'pending',
+                data: step.data,
+                createdAt: new Date(),
+                updatedAt: new Date()
+            });
+        }
+    }
+
+    async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
+        return this.workflows.find(w => w.id === workflowId) || null;
+    }
+
+    // Helper methods for testing
+    getWorkflows(): WorkflowInstance[] {
+        return this.workflows;
+    }
+
+    getSteps(): StepInstance[] {
+        return this.steps;
+    }
+}
