@@ -66,6 +66,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         private deps: T,
         private data: WorkflowData<D>
     ) { }
+
     private steps: WorkflowStep<T, D, Registry>[] = [];
     private maxRetries: number = 3;
     private retryDelayMs: number = 1000;

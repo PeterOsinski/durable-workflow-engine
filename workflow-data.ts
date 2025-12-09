@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export class BasicWorkflowData<S extends z.ZodTypeAny> implements WorkflowData<z.infer<S>> {
-    constructor(private schema: S) { }
+    constructor(public readonly schema: S) { }
 
     async serialize(data: z.infer<S>): Promise<string> {
         const result = this.schema.safeParse(data);
