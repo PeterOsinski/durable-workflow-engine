@@ -14,4 +14,5 @@ export interface WorkflowStorage {
     scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void>;
     createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
+    getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
 }

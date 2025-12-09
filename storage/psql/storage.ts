@@ -205,4 +205,31 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             ['pending', retryAfter, stepId]
         );
     }
+
+    async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
+        const result = await this.pool.query(
+            'SELECT id, workflow_id, step_name, status, data, error_message, error_details, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
+            [workflowId, stepName]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return {
+            id: row.id,
+            workflowId: row.workflow_id,
+            stepName: row.step_name,
+            status: row.status as StepStatus,
+            data: row.data,
+            errorMessage: row.error_message,
+            errorDetails: row.error_details,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
+            retryAfter: row.retry_after,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at
+        };
+    }
 }

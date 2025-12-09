@@ -11,8 +11,8 @@ describe('PsqlWorkflowStorage Implementation', () => {
     beforeAll(async () => {
         // Create database connection
         const connectionConfig: any = {
-            host: 'localhost',
-            port: 5432,
+            host: process.env.POSTGRES_HOST || 'localhost',
+            port: process.env.POSTGRES_PORT || 5432,
             database: 'workflow-unit-test',
             user: process.env.POSTGRES_USER || 'postgres',
             max: 5,

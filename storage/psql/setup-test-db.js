@@ -8,8 +8,8 @@ async function setupTestDatabase() {
     const dbName = 'workflow-unit-test';
     const user = process.env.POSTGRES_USER || 'postgres';
     const password = process.env.POSTGRES_PASSWORD || 'root';
-    const host = 'localhost';
-    const port = 5432;
+    const host = process.env.POSTGRES_HOST || 'localhost';
+    const port = process.env.POSTGRES_PORT || 5432;
 
     console.log('Setting up PostgreSQL test database...');
     console.log(`Connecting as user: ${user}`);

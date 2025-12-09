@@ -49,6 +49,31 @@ export class WorkflowWorker {
         }
     }
 
+    async executeStep(workflowId: string, stepName: string): Promise<void> {
+        const wf = await this.storage.getWorkflowInstance(workflowId);
+        if (!wf) {
+            throw new Error(`Workflow ${workflowId} not found`);
+        }
+
+        const workflow = this.manager.getWorkflow(wf.name);
+        if (!workflow) {
+            throw new Error(`Workflow definition '${wf.name}' not found`);
+        }
+
+        // Find the step instance
+        const step = await this.storage.getStepInstance(workflowId, stepName);
+        if (!step) {
+            throw new Error(`Step '${stepName}' not found for workflow ${workflowId}`);
+        }
+
+        this.activeWorkflows.add(wf.id);
+        try {
+            await this.processStep(step, workflow, workflowId);
+        } finally {
+            this.activeWorkflows.delete(wf.id);
+        }
+    }
+
     async stop(): Promise<void> {
         this.running = false;
         // Wait for active workflows to finish

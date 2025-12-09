@@ -341,4 +341,69 @@ describe('WorkflowWorker', () => {
         expect(steps[0].retryCount).toBe(1); // Should have retried once
         expect(steps[0].errorMessage).toBe('Unexpected error');
     });
+
+    it('should execute a single step successfully', async () => {
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'increment',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    ctx.setData({ counter: data.counter + 1 });
+                    return {};
+                }
+            },
+            {
+                name: 'multiply',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    ctx.setData({ counter: data.counter * 2 });
+                    return {};
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Execute only the first step
+        await worker.executeStep(workflowId, 'increment');
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.data).toEqual({ counter: 1 }); // Only increment step ran
+
+        const steps = storage.getSteps();
+        const incrementStep = steps.find(s => s.stepName === 'increment')!;
+        const multiplyStep = steps.find(s => s.stepName === 'multiply')!;
+
+        expect(incrementStep.status).toBe('completed');
+        expect(multiplyStep.status).toBe('pending'); // Second step not executed
+    });
+
+    it('should handle executeStep with non-existent workflow', async () => {
+        await expect(worker.executeStep('non-existent-workflow', 'some-step')).rejects.toThrow('Workflow non-existent-workflow not found');
+    });
+
+    it('should handle executeStep with non-existent step', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([{ name: 'existing-step', execute: async () => ({}) }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await expect(worker.executeStep(workflowId, 'non-existent-step')).rejects.toThrow('Step \'non-existent-step\' not found for workflow');
+    });
 });
