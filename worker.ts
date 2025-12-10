@@ -20,15 +20,24 @@ export class WorkflowWorker {
 
     async runLoop(): Promise<void> {
         while (this.running) {
-            const workflows = await this.storage.pullPendingWorkflows(this.options.concurrency);
+            // Calculate how many workflows we can start based on concurrency limit
+            const availableSlots = this.options.concurrency - this.activeWorkflows.size;
+            if (availableSlots > 0) {
+                const workflows = await this.storage.pullPendingWorkflows(availableSlots);
 
-            for (const wf of workflows) {
-                this.activeWorkflows.add(wf.id);
-                // Process workflow in background
-                this.processWorkflow(wf).finally(() => this.activeWorkflows.delete(wf.id));
-            }
+                for (const wf of workflows) {
+                    this.activeWorkflows.add(wf.id);
+                    // Process workflow in background
+                    this.processWorkflow(wf).finally(() => this.activeWorkflows.delete(wf.id));
+                }
 
-            if (workflows.length === 0) {
+                // If we couldn't fill all available slots, wait before checking again
+                if (workflows.length < availableSlots) {
+                    const delay = this.options.loopDelayMs ?? 5000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            } else {
+                // At concurrency limit, wait before checking again
                 const delay = this.options.loopDelayMs ?? 5000;
                 await new Promise(resolve => setTimeout(resolve, delay));
             }

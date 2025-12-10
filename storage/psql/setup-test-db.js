@@ -3,9 +3,12 @@
 const { Pool } = require('pg');
 const fs = require('fs');
 const path = require('path');
+require('dotenv').config();
+
 
 async function setupTestDatabase() {
     const dbName = 'workflow-unit-test';
+
     const user = process.env.POSTGRES_USER || 'postgres';
     const password = process.env.POSTGRES_PASSWORD || 'root';
     const host = process.env.POSTGRES_HOST || 'localhost';
