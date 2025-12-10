@@ -434,7 +434,7 @@ describe('WorkflowWorker', () => {
         }
 
         // Create worker with concurrency of 3
-        const concurrentWorker = new WorkflowWorker(storage, manager, { concurrency: 3 }, { logger: new Logger() });
+        const concurrentWorker = new WorkflowWorker(storage, manager, { concurrency: 3, loopDelayMs: 100 }, { logger: new Logger() });
 
         // Track active workflows over time
         const activeCounts: number[] = [];
