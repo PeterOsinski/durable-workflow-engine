@@ -18,6 +18,8 @@ export class WorkflowWorker {
         private deps: DI._Logger
     ) {
         this.logger = deps.logger.clone('workflow-worker');
+        this.options.concurrency = 5
+        this.options.loopDelayMs = 5000
         this.options.leaseDurationMs = this.options.leaseDurationMs ?? 5 * 60 * 1000; // 5 minutes default
         this.options.heartbeatIntervalMs = this.options.heartbeatIntervalMs ?? 60 * 1000; // 1 minute default
     }
@@ -37,12 +39,12 @@ export class WorkflowWorker {
 
                 // If we couldn't fill all available slots, wait before checking again
                 if (workflows.length < availableSlots) {
-                    const delay = this.options.loopDelayMs ?? 5000;
+                    const delay = this.options.loopDelayMs;
                     await new Promise(resolve => setTimeout(resolve, delay));
                 }
             } else {
                 // At concurrency limit, wait before checking again
-                const delay = this.options.loopDelayMs ?? 5000;
+                const delay = this.options.loopDelayMs;
                 await new Promise(resolve => setTimeout(resolve, delay));
             }
         }
