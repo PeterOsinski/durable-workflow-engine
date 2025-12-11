@@ -12,6 +12,7 @@ CREATE TABLE workflow_instances (
     error_details TEXT,
     retry_count INTEGER DEFAULT 0,
     retry_delay_ms INTEGER DEFAULT 1000,
+    leased_until TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -28,6 +29,7 @@ CREATE TABLE step_instances (
     retry_count INTEGER DEFAULT 0,
     retry_delay_ms INTEGER DEFAULT 1000,
     retry_after TIMESTAMP WITH TIME ZONE,
+    leased_until TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

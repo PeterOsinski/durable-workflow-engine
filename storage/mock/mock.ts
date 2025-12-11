@@ -127,6 +127,22 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.steps.find(s => s.workflowId === workflowId && s.stepName === stepName) || null;
     }
 
+    async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
+        // Mock implementation - just mark as updated
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (wf) {
+            wf.updatedAt = new Date();
+        }
+    }
+
+    async extendStepLease(stepId: string, leasedUntil: Date): Promise<void> {
+        // Mock implementation - just mark as updated
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.updatedAt = new Date();
+        }
+    }
+
     // Helper methods for testing
     getWorkflows(): WorkflowInstance[] {
         return this.workflows;

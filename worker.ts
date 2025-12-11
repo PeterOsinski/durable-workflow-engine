@@ -7,15 +7,19 @@ import { DI } from '../utils/di';
 export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
+    private activeSteps = new Set<string>();
     private logger: Logger;
+    private heartbeatInterval: NodeJS.Timeout | null = null;
 
     constructor(
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
-        private options: { concurrency: number, loopDelayMs?: number },
+        private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
         private deps: DI._Logger
     ) {
         this.logger = deps.logger.clone('workflow-worker');
+        this.options.leaseDurationMs = this.options.leaseDurationMs ?? 5 * 60 * 1000; // 5 minutes default
+        this.options.heartbeatIntervalMs = this.options.heartbeatIntervalMs ?? 60 * 1000; // 1 minute default
     }
 
     async runLoop(): Promise<void> {
@@ -94,6 +98,16 @@ export class WorkflowWorker {
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
+        // Start heartbeat timer for workflow lease
+        const heartbeatTimer = setInterval(async () => {
+            try {
+                const leasedUntil = new Date(Date.now() + this.options.leaseDurationMs!);
+                await this.storage.extendWorkflowLease(wf.id, leasedUntil);
+            } catch (error) {
+                this.logger.error("Failed to extend workflow lease", { workflowId: wf.id, error: (error as Error).message });
+            }
+        }, this.options.heartbeatIntervalMs!);
+
         try {
             const workflow = this.manager.getWorkflow(wf.name);
             if (!workflow) {
@@ -125,6 +139,9 @@ export class WorkflowWorker {
             this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
             await this.storage.updateWorkflowError(wf.id, errorMessage, (error as Error).stack);
             await this.storage.updateWorkflowStatus(wf.id, 'failed');
+        } finally {
+            // Clear heartbeat timer
+            clearInterval(heartbeatTimer);
         }
     }
 
@@ -132,6 +149,16 @@ export class WorkflowWorker {
         // CRITICAL: This logic must be aware that multiple workers may be running concurrently.
         // Race conditions must be prevented through proper database locking and atomic operations.
         // The retry count is stored in the database to ensure cross-worker coordination.
+
+        // Start heartbeat timer for step lease
+        const heartbeatTimer = setInterval(async () => {
+            try {
+                const leasedUntil = new Date(Date.now() + this.options.leaseDurationMs!);
+                await this.storage.extendStepLease(step.id, leasedUntil);
+            } catch (error) {
+                this.logger.error("Failed to extend step lease", { stepId: step.id, error: (error as Error).message });
+            }
+        }, this.options.heartbeatIntervalMs!);
 
         try {
             const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
@@ -211,6 +238,9 @@ export class WorkflowWorker {
                 await this.storage.updateStepError(step.id, errorMessage, (error as Error).stack);
                 this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
             }
+        } finally {
+            // Clear heartbeat timer
+            clearInterval(heartbeatTimer);
         }
     }
 }

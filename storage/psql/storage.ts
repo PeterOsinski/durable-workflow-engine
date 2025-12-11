@@ -32,15 +32,16 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, name, status, data, error_message, error_details, retry_count, retry_delay_ms, created_at, updated_at FROM workflow_instances WHERE status = $1 ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED',
-                ['pending', limit]
+                'SELECT id, name, status, data, error_message, error_details, retry_count, retry_delay_ms, leased_until, created_at, updated_at FROM workflow_instances WHERE (status = $1 OR (status = $2 AND (leased_until IS NULL OR leased_until < NOW()))) ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
+                ['pending', 'running', limit]
             );
 
             if (result.rows.length > 0) {
                 const ids = result.rows.map(r => r.id);
+                const leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
                 await client.query(
-                    'UPDATE workflow_instances SET status = $1, updated_at = NOW() WHERE id = ANY($2)',
-                    ['running', ids]
+                    'UPDATE workflow_instances SET status = $1, leased_until = $2, updated_at = NOW() WHERE id = ANY($3)',
+                    ['running', leasedUntil, ids]
                 );
             }
 
@@ -86,15 +87,16 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, workflow_id, step_name, status, data, error_message, error_details, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND status = $2 AND (retry_after IS NULL OR retry_after < NOW()) ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
-                [workflowId, 'pending', limit]
+                'SELECT id, workflow_id, step_name, status, data, error_message, error_details, retry_count, retry_delay_ms, retry_after, leased_until, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND (status = $2 OR (status = $3 AND (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after < NOW()) ORDER BY created_at LIMIT $4 FOR UPDATE SKIP LOCKED',
+                [workflowId, 'pending', 'running', limit]
             );
 
             if (result.rows.length > 0) {
                 const ids = result.rows.map(r => r.id);
+                const leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
                 await client.query(
-                    'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = ANY($2)',
-                    ['running', ids]
+                    'UPDATE step_instances SET status = $1, leased_until = $2, updated_at = NOW() WHERE id = ANY($3)',
+                    ['running', leasedUntil, ids]
                 );
             }
 
@@ -231,5 +233,19 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
+    }
+
+    async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
+        await this.pool.query(
+            'UPDATE workflow_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
+            [leasedUntil, workflowId]
+        );
+    }
+
+    async extendStepLease(stepId: string, leasedUntil: Date): Promise<void> {
+        await this.pool.query(
+            'UPDATE step_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
+            [leasedUntil, stepId]
+        );
     }
 }

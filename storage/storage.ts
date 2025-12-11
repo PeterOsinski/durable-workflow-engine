@@ -15,4 +15,6 @@ export interface WorkflowStorage {
     createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
+    extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
+    extendStepLease(stepId: string, leasedUntil: Date): Promise<void>;
 }
