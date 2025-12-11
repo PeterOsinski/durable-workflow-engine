@@ -18,8 +18,8 @@ export class WorkflowWorker {
         private deps: DI._Logger
     ) {
         this.logger = deps.logger.clone('workflow-worker');
-        this.options.concurrency = 5
-        this.options.loopDelayMs = 5000
+        this.options.concurrency = this.options.concurrency || 5
+        this.options.loopDelayMs = this.options.loopDelayMs || 5000
         this.options.leaseDurationMs = this.options.leaseDurationMs ?? 5 * 60 * 1000; // 5 minutes default
         this.options.heartbeatIntervalMs = this.options.heartbeatIntervalMs ?? 60 * 1000; // 1 minute default
     }
