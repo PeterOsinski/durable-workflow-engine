@@ -162,6 +162,8 @@ export class WorkflowWorker {
             }
         }, this.options.heartbeatIntervalMs!);
 
+        this.logger.info("Step starting", { stepName: step.stepName });
+
         try {
             const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
             if (!stepDef) {
