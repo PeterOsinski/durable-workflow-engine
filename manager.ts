@@ -24,9 +24,13 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
     constructor(
         private storage: WorkflowStorage,
         private deps: DI._Logger
-    ) { }
+    ) {
+
+    }
 
     registerWorkflow<K extends keyof Registry>(name: K, workflow: Registry[K]): void {
+        this.deps.logger.info("Registering workflow", { name })
+
         // Check if workflow name is unique
         if (this.workflows.has(name as string)) {
             throw new Error(`Workflow with name '${String(name)}' is already registered`);
@@ -49,6 +53,7 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         }
 
         try {
+            this.deps.logger.info("Scheduling workflow", { name })
             const result = await this.storage.scheduleWorkflow(name as string, initialData as any);
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
@@ -56,6 +61,7 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
             }
             return result;
         } catch (error) {
+            this.deps.logger.error("Failed to schedule workflow", { error, name })
             return { error: `Failed to schedule workflow: ${(error as Error).message}` };
         }
     }
