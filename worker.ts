@@ -84,11 +84,13 @@ export class WorkflowWorker {
     }
 
     async stop(): Promise<void> {
+        this.logger.info("Stopping worker...")
         this.running = false;
         // Wait for active workflows to finish
         while (this.activeWorkflows.size > 0) {
             await new Promise(resolve => setTimeout(resolve, 100));
         }
+        this.logger.info("No more active work")
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
