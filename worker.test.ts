@@ -76,8 +76,8 @@ describe('WorkflowWorker', () => {
 
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
-        expect(steps[0].retryCount).toBe(2); // Should have retried 2 times (maxRetries)
-        expect(steps[0].statusMessages).toBe('Workflow terminated by step error');
+        expect(steps[0].retryCount).toBe(0);
+        expect(steps[0].statusMessages).toBe('Test failure');
     });
 
     it('should succeed after retry', async () => {

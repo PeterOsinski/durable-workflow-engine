@@ -12,9 +12,9 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
     scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never): Promise<{ workflowId: string } | { error: string }>
-    error(message: string, data?: Record<string, unknown>): Promise<never>
-    complete(message: string, data?: Record<string, unknown>): Promise<never>
-    abort(message: string, data?: Record<string, unknown>): Promise<never>
+    error(message: string, data?: Record<string, unknown>): Promise<void>
+    complete(message: string, data?: Record<string, unknown>): Promise<void>
+    abort(message: string, data?: Record<string, unknown>): Promise<void>
     logger: DI._Logger
 }
 

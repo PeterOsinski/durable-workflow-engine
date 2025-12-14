@@ -158,95 +158,92 @@ export class WorkflowWorker {
             }
         }, this.options.heartbeatIntervalMs!);
 
+        this.logger.info("Step starting", { stepName: step.stepName });
+
+        const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
+        if (!stepDef) {
+            this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
+            await this.storage.updateStepStatus(step.id, 'failed');
+            await this.storage.updateStepStatusMessage(step.id, 'Step definition not found');
+            return;
+        }
+
+        // Get current workflow data
+        const wfInstance = await this.storage.getWorkflowInstance(workflowId);
+        if (!wfInstance) {
+            await this.storage.updateStepStatus(step.id, 'failed');
+            await this.storage.updateStepStatusMessage(step.id, 'Workflow instance not found');
+            return;
+        }
+
+        const data = wfInstance.data as WorkflowDataObject;
+
+        const loggerInstance = this.logger.clone('process-step');
+        loggerInstance.setContext({ workflow: wfInstance.name, step: step.stepName });
+        const logger = { logger: loggerInstance };
+
+        let helperMethodCalled: 'error' | 'complete' | 'abort' | undefined;
+        let helperMethodData: { message: string, data?: Record<string, unknown> }
+
+        const ctx = {
+            getDeps: () => workflow.getDeps(),
+            getData: () => data,
+            setData: async (newData: WorkflowDataObject) => {
+                await this.storage.updateWorkflowData(workflowId, newData);
+                return {};
+            },
+            scheduleWorkflow: (name: string, initialData: WorkflowDataObject) => this.manager.scheduleWorkflow(name, initialData),
+            error: async (message: string, data?: Record<string, unknown>) => {
+                if (helperMethodCalled) {
+                    return
+                }
+                helperMethodCalled = 'error'
+                helperMethodData = { message, data }
+            },
+            complete: async (message: string, data?: Record<string, unknown>) => {
+                if (helperMethodCalled) {
+                    return
+                }
+                helperMethodCalled = 'complete'
+                helperMethodData = { message, data }
+            },
+            abort: async (message: string, data?: Record<string, unknown>) => {
+                if (helperMethodCalled) {
+                    return
+                }
+                helperMethodCalled = 'abort'
+                helperMethodData = { message, data }
+            },
+            logger
+        };
+
         try {
-            this.logger.info("Step starting", { stepName: step.stepName });
+            await stepDef.execute(ctx);
 
-            const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
-            if (!stepDef) {
-                this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
-                await this.storage.updateStepStatus(step.id, 'failed');
-                await this.storage.updateStepStatusMessage(step.id, 'Step definition not found');
-                return;
-            }
-
-            // Get current workflow data
-            const wfInstance = await this.storage.getWorkflowInstance(workflowId);
-            if (!wfInstance) {
-                await this.storage.updateStepStatus(step.id, 'failed');
-                await this.storage.updateStepStatusMessage(step.id, 'Workflow instance not found');
-                return;
-            }
-
-            const data = wfInstance.data as WorkflowDataObject;
-
-            const loggerInstance = this.logger.clone('process-step');
-            loggerInstance.setContext({ workflow: wfInstance.name, step: step.stepName });
-            const logger = { logger: loggerInstance };
-
-            const ctx = {
-                getDeps: () => workflow.getDeps(),
-                getData: () => data,
-                setData: async (newData: WorkflowDataObject) => {
-                    await this.storage.updateWorkflowData(workflowId, newData);
-                    return {};
-                },
-                scheduleWorkflow: (name: string, initialData: WorkflowDataObject) => this.manager.scheduleWorkflow(name, initialData),
-                error: async (message: string, data?: Record<string, unknown>) => {
-                    await this.storage.updateStepStatus(step.id, 'failed');
-                    await this.storage.updateStepStatusMessage(step.id, message, data);
-                    await this.storage.updateWorkflowStatus(workflowId, 'failed');
-                    await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
-                    await this.storage.abortRemainingSteps(workflowId, step.id);
-                    this.logger.error("Step terminated workflow with error", { stepName: step.stepName, message, data });
-                    throw new Error('Workflow terminated by step error');
-                },
-                complete: async (message: string, data?: Record<string, unknown>) => {
-                    await this.storage.updateStepStatus(step.id, 'completed');
-                    await this.storage.updateStepStatusMessage(step.id, message, data);
-                    await this.storage.updateWorkflowStatus(workflowId, 'completed');
-                    await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
-                    await this.storage.abortRemainingSteps(workflowId, step.id);
-                    this.logger.info("Step completed workflow", { stepName: step.stepName, message, data });
-                    throw new Error('Workflow completed by step');
-                },
-                abort: async (message: string, data?: Record<string, unknown>) => {
-                    await this.storage.updateStepStatus(step.id, 'aborted');
-                    await this.storage.updateStepStatusMessage(step.id, message, data);
-                    await this.storage.updateWorkflowStatus(workflowId, 'aborted');
-                    await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
-                    await this.storage.abortRemainingSteps(workflowId, step.id);
-                    this.logger.info("Step aborted workflow", { stepName: step.stepName, message, data });
-                    throw new Error('Workflow aborted by step');
-                },
-                logger
-            };
-
-            try {
-                await stepDef.execute(ctx);
+            if (helperMethodCalled) {
+                let status: StepStatus
+                switch (helperMethodCalled) {
+                    case 'abort': status = 'aborted'; break
+                    case 'complete': status = 'completed'; break
+                    case 'error': status = 'failed'; break
+                }
+                const { message, data } = helperMethodData!
+                this.logger.info("Helper method called", { stepName: step.stepName, helperMethodCalled, message });
+                await this.storage.updateStepStatus(step.id, status);
+                await this.storage.updateStepStatusMessage(step.id, message, data);
+                await this.storage.updateWorkflowStatus(workflowId, status);
+                await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
+                await this.storage.abortRemainingSteps(workflowId, step.id);
+            } else {
                 await this.storage.updateStepStatus(step.id, 'completed');
                 this.logger.info("Step completed", { stepName: step.stepName });
-            } catch (error) {
-                if ((error as Error).message.includes('terminated') || (error as Error).message.includes('completed') || (error as Error).message.includes('aborted')) {
-                    throw error;
-                }
-
-                const definition = workflow.getDefinition();
-                const maxRetries = definition.maxRetries ?? 3;
-
-                if (step.retryCount < maxRetries) {
-                    await this.storage.incrementStepRetryCount(step.id);
-                    const retryDelayMs = definition.retryDelayMs ?? 1000;
-                    const retryAfter = new Date(Date.now() + retryDelayMs);
-                    await this.storage.scheduleStepRetry(step.id, retryAfter);
-                    this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
-                } else {
-                    await this.storage.updateStepStatus(step.id, 'failed');
-                    const errorMessage = (error as Error).message;
-                    await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
-                    this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
-                }
             }
+
         } catch (error) {
+            if ((error as Error).message.includes('terminated') || (error as Error).message.includes('completed') || (error as Error).message.includes('aborted')) {
+                throw error;
+            }
+
             const definition = workflow.getDefinition();
             const maxRetries = definition.maxRetries ?? 3;
 
@@ -262,7 +259,8 @@ export class WorkflowWorker {
                 await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
             }
-        } finally {
+        }
+        finally {
             clearInterval(heartbeatTimer);
         }
     }
