@@ -1,8 +1,6 @@
 import { DI } from "../utils/di";
 import { WorkflowData } from "./workflow-data";
 
-
-
 export type WorkflowDataObject = Record<string, unknown>;
 
 export type BaseRegistry = Record<string, Workflow<any, any>>;
