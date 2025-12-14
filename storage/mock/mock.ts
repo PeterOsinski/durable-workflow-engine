@@ -46,13 +46,22 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+    async updateWorkflowStatusMessage(workflowId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         const wf = this.workflows.find(w => w.id === workflowId);
         if (wf) {
-            wf.errorMessage = errorMessage;
-            wf.errorDetails = errorDetails;
+            wf.statusMessages = statusMessage;
+            wf.statusData = statusData;
             wf.updatedAt = new Date();
         }
+    }
+
+    async abortRemainingSteps(workflowId: string, currentStepId?: string): Promise<void> {
+        this.steps
+            .filter(s => s.workflowId === workflowId && s.id !== currentStepId && s.status !== 'completed' && s.status !== 'failed' && s.status !== 'aborted')
+            .forEach(s => {
+                s.status = 'aborted';
+                s.updatedAt = new Date();
+            });
     }
 
     async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
@@ -75,11 +84,11 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+    async updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         const step = this.steps.find(s => s.id === stepId);
         if (step) {
-            step.errorMessage = errorMessage;
-            step.errorDetails = errorDetails;
+            step.statusMessages = statusMessage;
+            step.statusData = statusData;
             step.updatedAt = new Date();
         }
     }

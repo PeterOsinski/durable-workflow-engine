@@ -53,6 +53,15 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
             scheduledWorkflows.push({ name, data });
             return { workflowId: `mock-${String(name)}-${Date.now()}` };
         },
+        error: async (message: string, data?: Record<string, unknown>) => {
+            throw new Error(`Workflow terminated by step error: ${message}`);
+        },
+        complete: async (message: string, data?: Record<string, unknown>) => {
+            throw new Error(`Workflow completed by step: ${message}`);
+        },
+        abort: async (message: string, data?: Record<string, unknown>) => {
+            throw new Error(`Workflow aborted by step: ${message}`);
+        },
         logger: mockLogger
     };
 

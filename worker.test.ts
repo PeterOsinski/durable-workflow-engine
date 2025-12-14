@@ -33,7 +33,6 @@ describe('WorkflowWorker', () => {
                 execute: async (ctx) => {
                     const data = ctx.getData();
                     ctx.setData({ counter: data.counter + 1 });
-                    return {};
                 }
             }
         ]);
@@ -60,7 +59,9 @@ describe('WorkflowWorker', () => {
         workflow.setSteps([
             {
                 name: 'failing-step',
-                execute: async () => ({ error: true, errorMessage: 'Test failure' })
+                execute: async (ctx) => {
+                    await ctx.error('Test failure', {});
+                }
             }
         ]);
 
@@ -76,7 +77,7 @@ describe('WorkflowWorker', () => {
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
         expect(steps[0].retryCount).toBe(2); // Should have retried 2 times (maxRetries)
-        expect(steps[0].errorMessage).toBe('Test failure');
+        expect(steps[0].statusMessages).toBe('Workflow terminated by step error');
     });
 
     it('should succeed after retry', async () => {
@@ -94,10 +95,9 @@ describe('WorkflowWorker', () => {
                 execute: async (ctx) => {
                     attemptCount++;
                     if (attemptCount < 2) {
-                        return { error: true, errorMessage: 'Temporary failure' };
+                        throw new Error('Temporary failure');
                     }
                     ctx.setData({ success: true });
-                    return {};
                 }
             }
         ]);
@@ -133,7 +133,6 @@ describe('WorkflowWorker', () => {
                     if (ctx.getDeps().mydep() === 'foo') {
                         ctx.setData({ foo: 'update' });
                     }
-                    return {};
                 }
             },
             {
@@ -142,7 +141,6 @@ describe('WorkflowWorker', () => {
                     if (ctx.getData().foo === 'update') {
                         ctx.logger.logger.info("Updated!");
                     }
-                    return {};
                 }
             },
         ]);
@@ -172,7 +170,6 @@ describe('WorkflowWorker', () => {
                 execute: async (ctx) => {
                     // Schedule another workflow
                     await ctx.scheduleWorkflow('second-workflow', { result: 'scheduled' });
-                    return {};
                 }
             }
         ]);
@@ -186,7 +183,6 @@ describe('WorkflowWorker', () => {
                 name: 'process',
                 execute: async (ctx) => {
                     // Just complete
-                    return {};
                 }
             }
         ]);
@@ -239,14 +235,14 @@ describe('WorkflowWorker', () => {
 
         const wf = storage.getWorkflows()[0];
         expect(wf.status).toBe('failed');
-        expect(wf.errorMessage).toBe('Workflow definition not found');
+        expect(wf.statusMessages).toBe('Workflow definition not found');
     });
 
     it('should handle exceptions during workflow processing', async () => {
 
         class TestMockStorage extends MockWorkflowStorage {
             updateWorkflowStatus = vi.fn().mockRejectedValue(new Error('Storage error'));
-            updateWorkflowError = vi.fn()
+            updateWorkflowStatusMessage = vi.fn()
         }
 
         const mockStorage = new TestMockStorage();
@@ -273,7 +269,7 @@ describe('WorkflowWorker', () => {
         await expect(workerWithMock.runWorkflow(workflowId)).rejects.toThrow('Storage error');
 
         expect(mockStorage.updateWorkflowStatus).toHaveBeenCalledWith(workflowId, 'failed');
-        expect(mockStorage.updateWorkflowError).toHaveBeenCalledWith(workflowId, 'Storage error', expect.any(String));
+        expect(mockStorage.updateWorkflowStatusMessage).toHaveBeenCalledWith(workflowId, 'Storage error', expect.any(Object));
     });
 
     it('should handle step definition not found', async () => {
@@ -285,7 +281,7 @@ describe('WorkflowWorker', () => {
         workflow.setSteps([
             {
                 name: 'existing-step',
-                execute: async () => ({})
+                execute: async () => { }
             }
         ]);
 
@@ -307,7 +303,7 @@ describe('WorkflowWorker', () => {
 
         const step = storage.getSteps()[0];
         expect(step.status).toBe('failed');
-        expect(step.errorMessage).toBe('Step definition not found');
+        expect(step.statusMessages).toBe('Step definition not found');
     });
 
     it('should handle unexpected step errors exceeding max retries', async () => {
@@ -339,7 +335,7 @@ describe('WorkflowWorker', () => {
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
         expect(steps[0].retryCount).toBe(1); // Should have retried once
-        expect(steps[0].errorMessage).toBe('Unexpected error');
+        expect(steps[0].statusMessages).toBe('Unexpected error');
     });
 
     it('should execute a single step successfully', async () => {
@@ -357,7 +353,6 @@ describe('WorkflowWorker', () => {
                 execute: async (ctx) => {
                     const data = ctx.getData();
                     ctx.setData({ counter: data.counter + 1 });
-                    return {};
                 }
             },
             {
@@ -365,7 +360,6 @@ describe('WorkflowWorker', () => {
                 execute: async (ctx) => {
                     const data = ctx.getData();
                     ctx.setData({ counter: data.counter * 2 });
-                    return {};
                 }
             }
         ]);
@@ -398,7 +392,7 @@ describe('WorkflowWorker', () => {
             'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
         }
         const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
-        workflow.setSteps([{ name: 'existing-step', execute: async () => ({}) }]);
+        workflow.setSteps([{ name: 'existing-step', execute: async () => { } }]);
 
         manager.registerWorkflow('test-workflow', workflow);
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
@@ -419,7 +413,6 @@ describe('WorkflowWorker', () => {
                 execute: async () => {
                     // Simulate slow processing
                     await new Promise(resolve => setTimeout(resolve, 100));
-                    return {};
                 }
             }
         ]);
@@ -496,7 +489,6 @@ describe('WorkflowWorker', () => {
                         await new Promise(resolve => setTimeout(resolve, 100));
                         const data = ctx.getData();
                         ctx.setData({ counter: data.counter + 1 });
-                        return {};
                     }
                 }
             ]);
@@ -545,7 +537,6 @@ describe('WorkflowWorker', () => {
                         await new Promise(resolve => setTimeout(resolve, 100));
                         const data = ctx.getData();
                         ctx.setData({ counter: data.counter + 1 });
-                        return {};
                     }
                 }
             ]);
@@ -590,7 +581,6 @@ describe('WorkflowWorker', () => {
                     execute: async (ctx) => {
                         const data = ctx.getData();
                         ctx.setData({ counter: data.counter + 1 });
-                        return {};
                     }
                 }
             ]);
@@ -635,7 +625,6 @@ describe('WorkflowWorker', () => {
                     execute: async (ctx) => {
                         const data = ctx.getData();
                         ctx.setData({ counter: data.counter + 1 });
-                        return {};
                     }
                 }
             ]);

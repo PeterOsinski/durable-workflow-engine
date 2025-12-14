@@ -1,10 +1,7 @@
 import { DI } from "../utils/di";
 import { WorkflowData } from "./workflow-data";
 
-type WorkflowStepResult = {
-    error?: boolean
-    errorMessage?: string
-}
+
 
 export type WorkflowDataObject = Record<string, unknown>;
 
@@ -15,13 +12,16 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
     scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never): Promise<{ workflowId: string } | { error: string }>
+    error(message: string, data?: Record<string, unknown>): Promise<never>
+    complete(message: string, data?: Record<string, unknown>): Promise<never>
+    abort(message: string, data?: Record<string, unknown>): Promise<never>
     logger: DI._Logger
 }
 
 export type WorkflowStep<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     name: string;
     timeoutSeconds?: number;
-    execute(ctx: WorkflowStepContext<T, D, Registry>): Promise<WorkflowStepResult>
+    execute(ctx: WorkflowStepContext<T, D, Registry>): Promise<void>
 }
 
 export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRegistry> {
@@ -30,16 +30,16 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
     retryDelayMs?: number;
 }
 
-export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry';
-export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry';
+export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
 
 export interface WorkflowInstance {
     id: string;
     name: string;
     status: WorkflowStatus;
     data: WorkflowDataObject;
-    errorMessage?: string;
-    errorDetails?: string;
+    statusMessages?: string;
+    statusData?: Record<string, unknown>;
     retryCount: number;
     retryDelayMs: number;
     createdAt: Date;
@@ -52,8 +52,8 @@ export interface StepInstance {
     stepName: string;
     status: StepStatus;
     data: WorkflowDataObject;
-    errorMessage?: string;
-    errorDetails?: string;
+    statusMessages?: string;
+    statusData?: Record<string, unknown>;
     retryCount: number;
     retryDelayMs: number;
     retryAfter?: Date;
