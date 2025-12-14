@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { z } from 'zod';
 import { WorkflowManager } from './manager';
 import { WorkflowWorker } from './worker';
-import { Workflow } from './workflow';
+import { Workflow, WorkflowInstance } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
@@ -330,7 +330,7 @@ describe('WorkflowWorker', () => {
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
-        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail
+        expect(wf.status).toBe('failed'); // Workflow fails when step fails permanently
 
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
@@ -399,6 +399,247 @@ describe('WorkflowWorker', () => {
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
         await expect(worker.executeStep(workflowId, 'non-existent-step')).rejects.toThrow('Step \'non-existent-step\' not found for workflow');
+    });
+
+    it('should gracefully shutdown with stop() method', async () => {
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+
+        // Slow step to ensure it's running when stop() is called
+        workflow.setSteps([
+            {
+                name: 'slow-step',
+                execute: async (ctx) => {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    ctx.setData({ counter: 1 });
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        // Schedule multiple workflows
+        const workflowIds: string[] = [];
+        for (let i = 0; i < 3; i++) {
+            const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+            workflowIds.push((scheduleResult as { workflowId: string }).workflowId);
+        }
+
+        // Start runLoop in background
+        const runLoopPromise = worker.runLoop();
+
+        // Wait a bit for workflows to start processing
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        // Call stop() - should wait for active workflows to complete
+        const stopPromise = worker.stop();
+
+        // Stop should complete within reasonable time
+        await expect(stopPromise).resolves.toBeUndefined();
+
+        // runLoop should also complete
+        await expect(runLoopPromise).resolves.toBeUndefined();
+
+        // Verify that workflows were processed (some should have completed)
+        const workflows = storage.getWorkflows();
+        const completedWorkflows = workflows.filter(w => w.status === 'completed');
+        expect(completedWorkflows.length).toBeGreaterThan(0);
+    });
+
+    it('should handle runWorkflow with non-existent workflow', async () => {
+        await expect(worker.runWorkflow('non-existent-workflow-id')).rejects.toThrow('Workflow non-existent-workflow-id not found');
+    });
+
+    it('should handle executeStep with non-existent workflow definition', async () => {
+        // Create a workflow instance but don't register the definition
+        const workflowId = 'test-workflow-id';
+        const mockWorkflow: WorkflowInstance = {
+            id: workflowId,
+            name: 'non-existent-workflow-name',
+            status: 'pending',
+            data: {},
+            retryCount: 0,
+            retryDelayMs: 1000,
+            createdAt: new Date(),
+            updatedAt: new Date()
+        };
+
+        // Manually add to storage
+        (storage as any).workflows.push(mockWorkflow);
+
+        await expect(worker.executeStep(workflowId, 'some-step')).rejects.toThrow('Workflow definition \'non-existent-workflow-name\' not found');
+    });
+
+    it('should propagate step errors to workflow status', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            {
+                name: 'first-step',
+                execute: async (ctx) => {
+                    // This step succeeds
+                }
+            },
+            {
+                name: 'failing-step',
+                execute: async (ctx) => {
+                    throw new Error('Step failed');
+                }
+            },
+            {
+                name: 'never-reached-step',
+                execute: async (ctx) => {
+                    // This should not execute
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('failed'); // Workflow should fail due to step error
+
+        const steps = storage.getSteps();
+        expect(steps.length).toBe(3); // All steps are created upfront
+
+        const firstStep = steps.find(s => s.stepName === 'first-step')!;
+        const failingStep = steps.find(s => s.stepName === 'failing-step')!;
+        const neverStep = steps.find(s => s.stepName === 'never-reached-step')!;
+
+        expect(firstStep.status).toBe('completed');
+        expect(failingStep.status).toBe('failed');
+        expect(failingStep.statusMessages).toBe('Step failed');
+        expect(neverStep.status).toBe('pending')
+    });
+
+    it('should filter special exceptions in processStep', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            {
+                name: 'special-exception-step',
+                execute: async (ctx) => {
+                    // Throw an exception that contains special keywords
+                    throw new Error('Operation terminated successfully');
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('failed'); // Workflow should fail due to special exception being re-thrown
+
+        const steps = storage.getSteps();
+        expect(steps[0].status).toBe('failed'); // Step should fail due to special exception
+    });
+
+    it('should handle workflow instance not found during step processing', async () => {
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            {
+                name: 'step-requiring-workflow',
+                execute: async (ctx) => {
+                    // This step will try to access workflow data
+                    ctx.getData();
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Create the step instance manually since mock storage doesn't auto-create them
+        await storage.createStepInstances(workflowId, [{ name: 'step-requiring-workflow', data: {} }]);
+
+        // Get the workflow instance
+        const wf = await storage.getWorkflowInstance(workflowId);
+        expect(wf).toBeTruthy();
+
+        // Mock getWorkflowInstance to return null during step processing
+        const originalGetWorkflowInstance = storage.getWorkflowInstance;
+        storage.getWorkflowInstance = vi.fn().mockImplementation(async (id: string) => {
+            return null;
+        });
+
+        // Process the workflow - during step processing, getWorkflowInstance will return null
+        await (worker as any)['processWorkflow'](wf!);
+
+        // Restore original method
+        storage.getWorkflowInstance = originalGetWorkflowInstance;
+
+        const steps = storage.getSteps();
+        expect(steps[0].status).toBe('failed');
+        expect(steps[0].statusMessages).toBe('Workflow instance not found');
+    });
+
+    it('should clean up heartbeat timers on step failure', async () => {
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+
+        workflow.setSteps([
+            {
+                name: 'failing-step',
+                execute: async (ctx) => {
+                    // Set some data first
+                    ctx.setData({ counter: 1 });
+                    // Then fail
+                    throw new Error('Step failed');
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Spy on clearInterval to verify cleanup
+        const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
+
+        await worker.runWorkflow(workflowId);
+
+        // Verify clearInterval was called (heartbeat timer cleanup)
+        expect(clearIntervalSpy).toHaveBeenCalled();
+
+        clearIntervalSpy.mockRestore();
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('failed');
+
+        const steps = storage.getSteps();
+        expect(steps[0].status).toBe('failed');
+        expect(steps[0].statusMessages).toBe('Step failed');
     });
 
     it('should respect concurrency limit in runLoop', async () => {

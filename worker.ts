@@ -39,15 +39,29 @@ export class WorkflowWorker {
 
                 // If we couldn't fill all available slots, wait before checking again
                 if (workflows.length < availableSlots) {
-                    const delay = this.options.loopDelayMs;
-                    await new Promise(resolve => setTimeout(resolve, delay));
+                    await this.sleep(this.options.loopDelayMs!);
                 }
             } else {
                 // At concurrency limit, wait before checking again
-                const delay = this.options.loopDelayMs;
-                await new Promise(resolve => setTimeout(resolve, delay));
+                await this.sleep(this.options.loopDelayMs!);
             }
         }
+    }
+
+    private async sleep(ms: number): Promise<void> {
+        return new Promise(resolve => {
+            const timeout = setTimeout(resolve, ms);
+            // Clear timeout if we're stopping
+            const checkStop = () => {
+                if (!this.running) {
+                    clearTimeout(timeout);
+                    resolve();
+                } else {
+                    setTimeout(checkStop, 10); // Check every 10ms
+                }
+            };
+            checkStop();
+        });
     }
 
     async runWorkflow(workflowId: string): Promise<void> {
@@ -122,6 +136,7 @@ export class WorkflowWorker {
             // Process steps sequentially for now (can be parallelized later)
             // Keep processing available steps until none remain
             let hasMoreSteps = true;
+            let workflowFailed = false;
             while (hasMoreSteps) {
                 const pendingSteps = await this.storage.pullPendingSteps(wf.id, 1);
                 if (pendingSteps.length === 0) {
@@ -130,15 +145,27 @@ export class WorkflowWorker {
                 }
 
                 for (const step of pendingSteps) {
-                    await this.processStep(step, workflow, wf.id);
+                    try {
+                        await this.processStep(step, workflow, wf.id);
+                    } catch (error) {
+                        // If a step fails, mark workflow as failed and stop processing
+                        workflowFailed = true;
+                        hasMoreSteps = false;
+                        break;
+                    }
                 }
             }
 
             // Check current workflow status - don't override if already set by a step (e.g., aborted)
             const currentWorkflow = await this.storage.getWorkflowInstance(wf.id);
             if (currentWorkflow && (currentWorkflow.status === 'running' || currentWorkflow.status === 'pending')) {
-                await this.storage.updateWorkflowStatus(wf.id, 'completed');
-                this.logger.info("Workflow completed", { workflowId: wf.id });
+                if (workflowFailed) {
+                    await this.storage.updateWorkflowStatus(wf.id, 'failed');
+                    this.logger.error("Workflow failed due to step error", { workflowId: wf.id });
+                } else {
+                    await this.storage.updateWorkflowStatus(wf.id, 'completed');
+                    this.logger.info("Workflow completed", { workflowId: wf.id });
+                }
             }
         } catch (error) {
             const errorMessage = (error as Error).message;
@@ -245,6 +272,9 @@ export class WorkflowWorker {
 
         } catch (error) {
             if ((error as Error).message.includes('terminated') || (error as Error).message.includes('completed') || (error as Error).message.includes('aborted')) {
+                // Mark step as failed before re-throwing
+                await this.storage.updateStepStatus(step.id, 'failed');
+                await this.storage.updateStepStatusMessage(step.id, (error as Error).message);
                 throw error;
             }
 
@@ -262,6 +292,8 @@ export class WorkflowWorker {
                 const errorMessage = (error as Error).message;
                 await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
+                // Throw exception to fail the workflow
+                throw new Error(`Step '${step.stepName}' failed permanently after ${maxRetries} retries: ${errorMessage}`);
             }
         }
         finally {
