@@ -134,8 +134,12 @@ export class WorkflowWorker {
                 }
             }
 
-            await this.storage.updateWorkflowStatus(wf.id, 'completed');
-            this.logger.info("Workflow completed", { workflowId: wf.id });
+            // Check current workflow status - don't override if already set by a step (e.g., aborted)
+            const currentWorkflow = await this.storage.getWorkflowInstance(wf.id);
+            if (currentWorkflow && (currentWorkflow.status === 'running' || currentWorkflow.status === 'pending')) {
+                await this.storage.updateWorkflowStatus(wf.id, 'completed');
+                this.logger.info("Workflow completed", { workflowId: wf.id });
+            }
         } catch (error) {
             const errorMessage = (error as Error).message;
             this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
