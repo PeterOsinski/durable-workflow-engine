@@ -148,8 +148,9 @@ export class WorkflowWorker {
                     try {
                         await this.processStep(step, workflow, wf.id);
                     } catch (error) {
-                        // If a step fails, mark workflow as failed and stop processing
+                        // If a step fails, mark workflow as failed, abort remaining steps, and stop processing
                         workflowFailed = true;
+                        await this.storage.abortRemainingSteps(wf.id);
                         hasMoreSteps = false;
                         break;
                     }

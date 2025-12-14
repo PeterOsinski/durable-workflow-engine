@@ -522,7 +522,7 @@ describe('WorkflowWorker', () => {
         expect(firstStep.status).toBe('completed');
         expect(failingStep.status).toBe('failed');
         expect(failingStep.statusMessages).toBe('Step failed');
-        expect(neverStep.status).toBe('pending')
+        expect(neverStep.status).toBe('aborted'); // Remaining steps should be aborted when a step fails
     });
 
     it('should filter special exceptions in processStep', async () => {
@@ -777,7 +777,7 @@ describe('WorkflowWorker', () => {
 
         // Check that remaining steps were aborted
         const abortedSteps = steps.filter(s => s.status === 'aborted');
-        expect(abortedSteps.length).toBeGreaterThan(0);
+        expect(abortedSteps.length).toBe(2)
     });
 
     it('should respect helper method precedence - same method calls', async () => {
