@@ -1,11 +1,31 @@
 import { Pool } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject } from '../../workflow';
 import { WorkflowStorage } from "../storage";
+import { generateSchemaSQL } from './schema';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
+    private initialized = false;
+
     constructor(private pool: Pool) { }
 
+    /**
+     * Initialize the storage by creating necessary tables and indexes
+     */
+    async initialize(): Promise<void> {
+        if (this.initialized) return;
+
+        const schemas = generateSchemaSQL();
+
+        for (const schemaSQL of schemas) {
+            await this.pool.query(schemaSQL);
+        }
+
+        this.initialized = true;
+    }
+
     async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject): Promise<{ workflowId: string }> {
+        await this.initialize();
+
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
@@ -27,6 +47,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]> {
+        await this.initialize();
+
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
@@ -68,6 +90,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE workflow_instances SET status = $1, updated_at = NOW() WHERE id = $2',
             [status, workflowId]
@@ -75,6 +99,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE workflow_instances SET data = $1, updated_at = NOW() WHERE id = $2',
             [data, workflowId]
@@ -82,6 +108,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateWorkflowStatusMessage(workflowId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE workflow_instances SET status_messages = $1, status_data = $2, updated_at = NOW() WHERE id = $3',
             [statusMessage, statusData, workflowId]
@@ -89,6 +117,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async abortRemainingSteps(workflowId: string, currentStepId?: string): Promise<void> {
+        await this.initialize();
+
         const query = currentStepId
             ? 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE workflow_id = $2 AND id != $3 AND status NOT IN ($4, $5, $6)'
             : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE workflow_id = $2 AND status NOT IN ($3, $4, $5)';
@@ -100,6 +130,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
+        await this.initialize();
+
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
@@ -143,6 +175,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
+        await this.initialize();
+
         const query = data !== undefined
             ? 'UPDATE step_instances SET status = $1, data = $2, updated_at = NOW() WHERE id = $3'
             : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = $2';
@@ -152,6 +186,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE step_instances SET status_messages = $1, status_data = $2, updated_at = NOW() WHERE id = $3',
             [statusMessage, statusData, stepId]
@@ -160,6 +196,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
     // Additional methods for managing steps
     async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject }[]): Promise<void> {
+        await this.initialize();
+
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
@@ -181,6 +219,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
+        await this.initialize();
+
         const result = await this.pool.query(
             'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, created_at, updated_at FROM workflow_instances WHERE id = $1',
             [workflowId]
@@ -206,6 +246,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE workflow_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
             [errorMessage, errorDetails, workflowId]
@@ -213,6 +255,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE step_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
             [errorMessage, errorDetails, stepId]
@@ -220,6 +264,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async incrementStepRetryCount(stepId: string): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE step_instances SET retry_count = retry_count + 1, updated_at = NOW() WHERE id = $1',
             [stepId]
@@ -227,6 +273,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE step_instances SET status = $1, retry_after = $2, updated_at = NOW() WHERE id = $3',
             ['pending', retryAfter, stepId]
@@ -234,6 +282,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
+        await this.initialize();
+
         const result = await this.pool.query(
             'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
             [workflowId, stepName]
@@ -261,6 +311,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE workflow_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
             [leasedUntil, workflowId]
@@ -268,6 +320,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     async extendStepLease(stepId: string, leasedUntil: Date): Promise<void> {
+        await this.initialize();
+
         await this.pool.query(
             'UPDATE step_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
             [leasedUntil, stepId]
