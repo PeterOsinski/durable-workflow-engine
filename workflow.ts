@@ -105,3 +105,11 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         return this.data.deserialize(data);
     }
 }
+
+// Helper function that creates workflows with the registry type
+export function CreateWorkflowForRegistry<Deps, Data, Registry extends BaseRegistry>(
+    deps: Deps,
+    data: WorkflowData<Data>
+): Workflow<Deps, Data, Registry> {
+    return new Workflow<Deps, Data, Registry>(deps, data);
+}

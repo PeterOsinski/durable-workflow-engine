@@ -247,11 +247,12 @@ export class WorkflowWorker {
                 helperMethodData = { message, data }
             },
             // @todo waitUntil(date: Date)
-            // @todo waitForInput(schema: z.object({....}), message: string, data: Record<>,) // message,data will be presented when asking for input
+            // @todo waitForInput(inputId: string, schema: z.object({....}), template: string, data: Record<>) // template is {{}} template,data will be presented when asking for input
             // the way it would work is you have to return from the step
             // a new status will be assigned ("WAIT" or "WAIT_FOR_INPUT")
             // for the former an additional field columns should be added like "resume_after" timestamp
             // which means that worker will pick it up after that timestamp. 
+            // inputId is used in case 
 
             // Be careful though as the step will be run again so whatever run before the "wait" call should be idempotent
             // if the wait wait happened the call will not block anymore
@@ -269,8 +270,8 @@ export class WorkflowWorker {
             // // block assuming the date from the argument is alreaedy in the past
             // await this.waitUntil(new Date() + 2 days) 
             // ... some code
-            // let input = await this.waitForInput(z.object({ approved: z.boolean() }), 'Provide a foo number', { details: 'foo' })
-            // if(input.approved){
+            // let input = await this.waitForInput('input-identifier-1', z.object({ value: z.string() }), 'Provide a value for: {{details}}', { details: 'foo' })
+            // if(input.value){
             //     //blah
             // }else {
             //     //blah2
