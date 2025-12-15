@@ -246,6 +246,38 @@ export class WorkflowWorker {
                 helperMethodCalled = 'abort'
                 helperMethodData = { message, data }
             },
+            // @todo waitUntil(date: Date)
+            // @todo waitForInput(schema: z.object({....}), message: string, data: Record<>,) // message,data will be presented when asking for input
+            // the way it would work is you have to return from the step
+            // a new status will be assigned ("WAIT" or "WAIT_FOR_INPUT")
+            // for the former an additional field columns should be added like "resume_after" timestamp
+            // which means that worker will pick it up after that timestamp. 
+
+            // Be careful though as the step will be run again so whatever run before the "wait" call should be idempotent
+            // if the wait wait happened the call will not block anymore
+            // Core Concept
+            // When wait() is called, you should:
+
+            // Throw a special exception containing the resume time
+            // Catch it in your executor and persist the workflow state
+            // Schedule a timer to resume execution later
+            // When resumed, replay from the beginning but skip the wait
+            // example: (ctx)=>{
+            // ... some code
+            // // this will throw error underneath, then the worker will 
+            // // pick it up in two days and the call to that function will not 
+            // // block assuming the date from the argument is alreaedy in the past
+            // await this.waitUntil(new Date() + 2 days) 
+            // ... some code
+            // let input = await this.waitForInput(z.object({ approved: z.boolean() }), 'Provide a foo number', { details: 'foo' })
+            // if(input.approved){
+            //     //blah
+            // }else {
+            //     //blah2
+            // }
+            // the above, will also throw error to break the promise, will gather the input and execute the step again
+            // but this time not blocking the execution since the data is there (validated too)
+            //}
             logger
         };
 
