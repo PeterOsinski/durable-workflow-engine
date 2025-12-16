@@ -107,7 +107,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
 }
 
 // Helper function that creates workflows with the registry type
-export function CreateWorkflowForRegistry<Deps, Data, Registry extends BaseRegistry>(
+export function CreateWorkflow<Deps, Data, Registry extends BaseRegistry>(
     deps: Deps,
     data: WorkflowData<Data>
 ): Workflow<Deps, Data, Registry> {
