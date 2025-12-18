@@ -247,7 +247,19 @@ export class WorkflowWorker {
                 helperMethodData = { message, data }
             },
             // @todo waitUntil(date: Date)
-            // @todo waitForInput(inputId: string, schema: z.object({....}), template: string, data: Record<>) // template is {{}} template,data will be presented when asking for input
+
+            // @todo waitForInput()
+
+            // in step define inputs: [{
+            // id: 'name', 
+            // input: z.object({mothers_name: z.string()}), 
+            // template: 'What is your mother\'s name {{your_name}}', 
+            // data: z.object({your_name: z.string()})
+            //}]
+            // then reference with const input = await ctx.waitForInput('name', {your_name: 'Fred'}, {waitUntil: now().add(5,'days')})
+            // this will hold execution for 5 days
+            // the return value will be {timeout: boolean, input: {mothers_name: 'Lucy'}}
+
             // the way it would work is you have to return from the step
             // a new status will be assigned ("WAIT" or "WAIT_FOR_INPUT")
             // for the former an additional field columns should be added like "resume_after" timestamp
@@ -270,7 +282,7 @@ export class WorkflowWorker {
             // // block assuming the date from the argument is alreaedy in the past
             // await this.waitUntil(new Date() + 2 days) 
             // ... some code
-            // let input = await this.waitForInput('input-identifier-1', z.object({ value: z.string() }), 'Provide a value for: {{details}}', { details: 'foo' })
+            // let input = await this.waitForInput('input-identifier-1', {blah: 'foobar'}, {waitUntil: now().add(1,'hour')})
             // if(input.value){
             //     //blah
             // }else {
