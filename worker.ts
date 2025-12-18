@@ -7,9 +7,7 @@ import { DI } from '../utils/di';
 export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
-    private activeSteps = new Set<string>();
     private logger: Logger;
-    private heartbeatInterval: NodeJS.Timeout | null = null;
 
     constructor(
         private storage: WorkflowStorage,
