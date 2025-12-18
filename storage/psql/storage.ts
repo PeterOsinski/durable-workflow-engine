@@ -23,7 +23,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         this.initialized = true;
     }
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject): Promise<{ workflowId: string }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, customId?: string): Promise<{ workflowId: string }> {
         await this.initialize();
 
         const client = await this.pool.connect();
@@ -31,8 +31,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000]
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000, customId]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -54,7 +54,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, leased_until, created_at, updated_at FROM workflow_instances WHERE (status = $1 OR (status = $2 AND (leased_until IS NULL OR leased_until < NOW()))) ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
+                'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, leased_until, created_at, updated_at FROM workflow_instances WHERE (status = $1 OR (status = $2 AND (leased_until IS NULL OR leased_until < NOW()))) ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED',
                 ['pending', 'running', limit]
             );
 
@@ -78,6 +78,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 statusData: row.status_data,
                 retryCount: row.retry_count,
                 retryDelayMs: row.retry_delay_ms,
+                customId: row.custom_id || undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at
             }));
@@ -222,7 +223,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.pool.query(
-            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, created_at, updated_at FROM workflow_instances WHERE id = $1',
+            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, created_at, updated_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
 
@@ -240,6 +241,52 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             statusData: row.status_data,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
+            customId: row.custom_id || undefined,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at
+        };
+    }
+
+    async findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null> {
+        await this.initialize();
+
+        if (!id && !customId) {
+            return null;
+        }
+
+        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, created_at, updated_at FROM workflow_instances WHERE ';
+        const params: any[] = [];
+        const conditions: string[] = [];
+
+        if (id) {
+            conditions.push('id = $' + (params.length + 1));
+            params.push(id);
+        }
+
+        if (customId) {
+            conditions.push('custom_id = $' + (params.length + 1));
+            params.push(customId);
+        }
+
+        query += conditions.join(' OR ');
+
+        const result = await this.pool.query(query, params);
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return {
+            id: row.id,
+            name: row.name,
+            status: row.status as WorkflowStatus,
+            data: row.data,
+            statusMessages: row.status_messages,
+            statusData: row.status_data,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
+            customId: row.custom_id || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };

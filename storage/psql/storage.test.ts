@@ -39,19 +39,6 @@ describe('PsqlWorkflowStorage Implementation', () => {
             throw new Error('PostgreSQL connection failed. Skipping PostgreSQL tests.');
         }
 
-        // Read and execute schema
-        const schemaPath = path.join(__dirname, 'schema.sql');
-        const schemaSQL = fs.readFileSync(schemaPath, 'utf8');
-
-        // Execute the entire schema file as one statement
-        try {
-            await pool.query(schemaSQL);
-        } catch (error: any) {
-            // Ignore "already exists" errors for tables/indexes
-            if (!error.message.includes('already exists') && !error.message.includes('does not exist')) {
-                throw error;
-            }
-        }
     }, 30000); // 30 second timeout for setup
 
     afterAll(async () => {
@@ -61,12 +48,12 @@ describe('PsqlWorkflowStorage Implementation', () => {
     });
 
     beforeEach(async () => {
-        // Clean up test data between tests
+        // Clean up test data between tests and recreate tables to ensure schema is up to date
         try {
-            await pool.query('DELETE FROM step_instances');
-            await pool.query('DELETE FROM workflow_instances');
+            await pool.query('DROP TABLE IF EXISTS step_instances');
+            await pool.query('DROP TABLE IF EXISTS workflow_instances');
         } catch (error) {
-            // Ignore errors if tables don't exist yet
+            // Ignore errors if tables don't exist
         }
     });
 

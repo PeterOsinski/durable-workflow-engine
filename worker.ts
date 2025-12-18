@@ -222,7 +222,8 @@ export class WorkflowWorker {
                 await this.storage.updateWorkflowData(workflowId, newData);
                 return {};
             },
-            scheduleWorkflow: (name: string, initialData: WorkflowDataObject) => this.manager.scheduleWorkflow(name, initialData),
+            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, customId?: string) => this.manager.scheduleWorkflow(name, initialData, customId),
+            findWorkflow: (id?: string, customId?: string) => this.storage.findWorkflow(id, customId),
             error: async (message: string, data?: Record<string, unknown>) => {
                 if (helperMethodCalled) {
                     return
@@ -249,9 +250,9 @@ export class WorkflowWorker {
             // @todo waitForInput()
 
             // in step define inputs: [{
-            // id: 'name', 
-            // input: z.object({mothers_name: z.string()}), 
-            // template: 'What is your mother\'s name {{your_name}}', 
+            // id: 'name',
+            // input: z.object({mothers_name: z.string()}),
+            // template: 'What is your mother\'s name {{your_name}}',
             // data: z.object({your_name: z.string()})
             //}]
             // then reference with const input = await ctx.waitForInput('name', {your_name: 'Fred'}, {waitUntil: now().add(5,'days')})
@@ -261,8 +262,8 @@ export class WorkflowWorker {
             // the way it would work is you have to return from the step
             // a new status will be assigned ("WAIT" or "WAIT_FOR_INPUT")
             // for the former an additional field columns should be added like "resume_after" timestamp
-            // which means that worker will pick it up after that timestamp. 
-            // inputId is used in case 
+            // which means that worker will pick it up after that timestamp.
+            // inputId is used in case
 
             // Be careful though as the step will be run again so whatever run before the "wait" call should be idempotent
             // if the wait wait happened the call will not block anymore
@@ -275,10 +276,10 @@ export class WorkflowWorker {
             // When resumed, replay from the beginning but skip the wait
             // example: (ctx)=>{
             // ... some code
-            // // this will throw error underneath, then the worker will 
-            // // pick it up in two days and the call to that function will not 
+            // // this will throw error underneath, then the worker will
+            // // pick it up in two days and the call to that function will not
             // // block assuming the date from the argument is alreaedy in the past
-            // await this.waitUntil(new Date() + 2 days) 
+            // await this.waitUntil(new Date() + 2 days)
             // ... some code
             // let input = await this.waitForInput('input-identifier-1', {blah: 'foobar'}, {waitUntil: now().add(1,'hour')})
             // if(input.value){

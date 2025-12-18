@@ -25,6 +25,21 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
                 expect(result1.workflowId).not.toBe(result2.workflowId);
             });
+
+            it('should store customId when provided', async () => {
+                const customId = 'my-custom-id-123';
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.customId).toBe(customId);
+            });
+
+            it('should allow customId to be undefined', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.customId).toBeUndefined();
+            });
         });
 
         describe('pullPendingWorkflows', () => {
@@ -231,6 +246,54 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should return null for non-existent workflow', async () => {
                 const result = await storage.getWorkflowInstance(randomUUID());
+                expect(result).toBeNull();
+            });
+        });
+
+        describe('findWorkflow', () => {
+            it('should find workflow by id', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                const result = await storage.findWorkflow(workflowId);
+
+                expect(result).not.toBeNull();
+                expect(result?.id).toBe(workflowId);
+                expect(result?.name).toBe('test-workflow');
+            });
+
+            it('should find workflow by customId', async () => {
+                const customId = 'my-custom-id-456';
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+
+                const result = await storage.findWorkflow(undefined, customId);
+
+                expect(result).not.toBeNull();
+                expect(result?.id).toBe(workflowId);
+                expect(result?.customId).toBe(customId);
+            });
+
+            it('should find workflow by id when both id and customId are provided', async () => {
+                const customId = 'my-custom-id-789';
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+
+                const result = await storage.findWorkflow(workflowId, 'non-existent-custom-id');
+
+                expect(result).not.toBeNull();
+                expect(result?.id).toBe(workflowId);
+            });
+
+            it('should return null when neither id nor customId is provided', async () => {
+                const result = await storage.findWorkflow();
+                expect(result).toBeNull();
+            });
+
+            it('should return null for non-existent workflow', async () => {
+                const result = await storage.findWorkflow(randomUUID());
+                expect(result).toBeNull();
+            });
+
+            it('should return null for non-existent customId', async () => {
+                const result = await storage.findWorkflow(undefined, 'non-existent-custom-id');
                 expect(result).toBeNull();
             });
         });

@@ -9,7 +9,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
     private workflowIdCounter = 1;
     private stepIdCounter = 1;
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject): Promise<{ workflowId: string; }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, customId?: string): Promise<{ workflowId: string; }> {
         const id = `wf-${this.workflowIdCounter++}`;
         this.workflows.push({
             id,
@@ -18,6 +18,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             data: initialData,
             retryCount: 0,
             retryDelayMs: 1000,
+            customId,
             createdAt: new Date(),
             updatedAt: new Date()
         });
@@ -130,6 +131,16 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
         return this.workflows.find(w => w.id === workflowId) || null;
+    }
+
+    async findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null> {
+        if (!id && !customId) {
+            return null;
+        }
+
+        return this.workflows.find(w =>
+            (id && w.id === id) || (customId && w.customId === customId)
+        ) || null;
     }
 
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
