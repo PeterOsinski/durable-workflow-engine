@@ -19,8 +19,8 @@ describe('WorkflowManager', () => {
         const schema = z.object({});
         const workflow = new Workflow({}, new BasicWorkflowData(schema));
         workflow.setSteps([
-            { name: 'step1', execute: async () => ({}) },
-            { name: 'step2', execute: async () => ({}) }
+            { name: 'step1', execute: async () => { } },
+            { name: 'step2', execute: async () => { } }
         ]);
 
         expect(() => manager.registerWorkflow('test-workflow', workflow)).not.toThrow();
@@ -29,7 +29,7 @@ describe('WorkflowManager', () => {
     it('should throw error for duplicate workflow names', () => {
         const schema = z.object({});
         const workflow = new Workflow({}, new BasicWorkflowData(schema));
-        workflow.setSteps([{ name: 'step1', execute: async () => ({}) }]);
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
 
         manager.registerWorkflow('test-workflow', workflow);
         expect(() => manager.registerWorkflow('test-workflow', workflow)).toThrow();
@@ -39,8 +39,8 @@ describe('WorkflowManager', () => {
         const schema = z.object({});
         const workflow = new Workflow({}, new BasicWorkflowData(schema));
         workflow.setSteps([
-            { name: 'step1', execute: async () => ({}) },
-            { name: 'step1', execute: async () => ({}) }
+            { name: 'step1', execute: async () => { } },
+            { name: 'step1', execute: async () => { } }
         ]);
 
         expect(() => manager.registerWorkflow('test-workflow', workflow)).toThrow();
@@ -50,7 +50,7 @@ describe('WorkflowManager', () => {
         const schema = z.object({});
         const workflow = new Workflow({}, new BasicWorkflowData(schema));
         workflow.setSteps([
-            { name: 'step1', timeoutSeconds: -1, execute: async () => ({}) }
+            { name: 'step1', timeoutSeconds: -1, execute: async () => { } }
         ]);
 
         expect(() => manager.registerWorkflow('test-workflow', workflow)).toThrow();
@@ -59,7 +59,7 @@ describe('WorkflowManager', () => {
     it('should schedule a workflow successfully', async () => {
         const schema = z.object({});
         const workflow = new Workflow({}, new BasicWorkflowData(schema));
-        workflow.setSteps([{ name: 'step1', execute: async () => ({}) }]);
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
 
         manager.registerWorkflow('test-workflow', workflow);
         const result = await manager.scheduleWorkflow('test-workflow', {});
@@ -73,5 +73,21 @@ describe('WorkflowManager', () => {
         //@ts-expect-error
         const result = await manager.scheduleWorkflow('unknown-workflow');
         expect(result).toHaveProperty('error');
+    });
+
+    it('should pass executeAfter option to storage', async () => {
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const executeAfter = new Date(Date.now() + 60000); // 1 minute from now
+        const result = await manager.scheduleWorkflow('test-workflow', {}, { executeAfter });
+
+        expect(result).toHaveProperty('workflowId');
+        // Verify the workflow was stored with executeAfter
+        const storedWorkflow = storage.getWorkflows().find(w => w.id === (result as { workflowId: string }).workflowId);
+        expect(storedWorkflow?.executeAfter).toEqual(executeAfter);
     });
 });

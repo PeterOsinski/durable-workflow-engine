@@ -19,6 +19,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             retryCount: 0,
             retryDelayMs: 1000,
             customId: options?.customId,
+            executeAfter: options?.executeAfter,
             createdAt: new Date(),
             updatedAt: new Date()
         });
@@ -26,7 +27,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     async pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]> {
-        const pending = this.workflows.filter(w => w.status === 'pending').slice(0, limit);
+        const now = new Date();
+        const pending = this.workflows
+            .filter(w => w.status === 'pending' && (!w.executeAfter || w.executeAfter <= now))
+            .slice(0, limit);
         pending.forEach(w => w.status = 'running');
         return pending;
     }

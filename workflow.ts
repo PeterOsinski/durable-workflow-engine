@@ -7,6 +7,7 @@ export type BaseRegistry = Record<string, Workflow<any, any>>;
 
 export type ScheduleWorkflowOptions = {
     customId?: string,
+    executeAfter?: Date,
 }
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
@@ -46,6 +47,7 @@ export interface WorkflowInstance {
     retryCount: number;
     retryDelayMs: number;
     customId?: string;
+    executeAfter?: Date;
     createdAt: Date;
     updatedAt: Date;
 }

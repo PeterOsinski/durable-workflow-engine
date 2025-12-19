@@ -17,6 +17,7 @@ export function createWorkflowInstancesTable(): string {
             retry_count INTEGER DEFAULT 0,
             retry_delay_ms INTEGER DEFAULT 1000,
             custom_id VARCHAR(32),
+            execute_after TIMESTAMP WITH TIME ZONE,
             leased_until TIMESTAMP WITH TIME ZONE,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()

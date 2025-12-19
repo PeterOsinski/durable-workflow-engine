@@ -40,6 +40,21 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.customId).toBeUndefined();
             });
+
+            it('should store executeAfter when provided', async () => {
+                const executeAfter = new Date(Date.now() + 60000); // 1 minute from now
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { executeAfter });
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.executeAfter).toEqual(executeAfter);
+            });
+
+            it('should allow executeAfter to be undefined', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.executeAfter).toBeUndefined();
+            });
         });
 
         describe('pullPendingWorkflows', () => {
@@ -79,6 +94,34 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 // Pull second batch - should only get remaining pending
                 const secondBatch = await storage.pullPendingWorkflows(10);
                 expect(secondBatch).toHaveLength(1);
+            });
+
+            it('should not pull workflows with future executeAfter', async () => {
+                const futureDate = new Date(Date.now() + 60000); // 1 minute from now
+                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: futureDate });
+                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No executeAfter
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(1);
+                expect(pending[0].name).toBe('workflow2');
+            });
+
+            it('should pull workflows with past executeAfter', async () => {
+                const pastDate = new Date(Date.now() - 60000); // 1 minute ago
+                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: pastDate });
+                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No executeAfter
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(2);
+                expect(pending.map(w => w.name).sort()).toEqual(['workflow1', 'workflow2']);
+            });
+
+            it('should pull workflows with null executeAfter', async () => {
+                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: undefined });
+                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No options
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(2);
             });
         });
 
