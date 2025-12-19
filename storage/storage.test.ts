@@ -123,6 +123,82 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(2);
             });
+
+            it('should handle exact current time boundary for executeAfter', async () => {
+                const now = new Date();
+                // Schedule workflow with executeAfter exactly at current time
+                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: now });
+
+                // Should pull the workflow since executeAfter <= NOW()
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(1);
+                expect(pending[0].name).toBe('workflow1');
+            });
+
+            it('should handle multiple workflows with different executeAfter times', async () => {
+                const pastTime = new Date(Date.now() - 60000); // 1 minute ago
+                const futureTime = new Date(Date.now() + 60000); // 1 minute from now
+                const now = new Date();
+
+                await storage.scheduleWorkflow('past', { data: 1 }, { executeAfter: pastTime });
+                await storage.scheduleWorkflow('future', { data: 2 }, { executeAfter: futureTime });
+                await storage.scheduleWorkflow('now', { data: 3 }, { executeAfter: now });
+                await storage.scheduleWorkflow('none', { data: 4 }); // No executeAfter
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(3); // past, now, and none should be pulled
+                const names = pending.map(w => w.name).sort();
+                expect(names).toEqual(['none', 'now', 'past']);
+            });
+
+            it('should correctly handle NULL executeAfter values in query', async () => {
+                // Schedule workflows with explicit undefined executeAfter
+                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: undefined });
+                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No options object
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(2);
+                expect(pending.map(w => w.name).sort()).toEqual(['workflow1', 'workflow2']);
+            });
+
+            it('should work correctly with lease expiration and executeAfter combined', async () => {
+                const pastTime = new Date(Date.now() - 60000);
+                const futureTime = new Date(Date.now() + 60000);
+
+                // Schedule workflows
+                await storage.scheduleWorkflow('past', { data: 1 }, { executeAfter: pastTime });
+                await storage.scheduleWorkflow('future', { data: 2 }, { executeAfter: futureTime });
+
+                // Pull once to mark as running and set lease
+                const firstPull = await storage.pullPendingWorkflows(10);
+                expect(firstPull).toHaveLength(1);
+                expect(firstPull[0].name).toBe('past');
+
+                // Immediately try to pull again - should not get the workflow back due to lease
+                const secondPull = await storage.pullPendingWorkflows(10);
+                expect(secondPull).toHaveLength(0);
+
+                // But future workflow should still not be available
+                const thirdPull = await storage.pullPendingWorkflows(10);
+                expect(thirdPull).toHaveLength(0);
+            });
+
+            it('should handle executeAfter with very old dates', async () => {
+                const veryOldDate = new Date('2000-01-01');
+                await storage.scheduleWorkflow('old', { data: 1 }, { executeAfter: veryOldDate });
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(1);
+                expect(pending[0].name).toBe('old');
+            });
+
+            it('should handle executeAfter with far future dates', async () => {
+                const farFutureDate = new Date('2050-01-01');
+                await storage.scheduleWorkflow('future', { data: 1 }, { executeAfter: farFutureDate });
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending).toHaveLength(0);
+            });
         });
 
         describe('updateWorkflowStatus', () => {
