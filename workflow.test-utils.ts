@@ -62,6 +62,9 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
         abort: async (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow aborted by step: ${message}`);
         },
+        findWorkflow(id, customId) {
+            throw new Error('Not implemented')
+        },
         logger: mockLogger
     };
 
