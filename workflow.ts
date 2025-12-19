@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { DI } from "../utils/di";
 import { WorkflowData } from "./workflow-data";
 
@@ -5,10 +6,12 @@ export type WorkflowDataObject = Record<string, unknown>;
 
 export type BaseRegistry = Record<string, Workflow<any, any>>;
 
-export type ScheduleWorkflowOptions = {
-    customId?: string,
-    executeAfter?: Date,
-}
+export const ScheduleWorkflowOptionsSchema = z.object({
+    customId: z.string().optional(),
+    executeAfter: z.date().optional()
+})
+
+export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSchema>
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     getDeps(): T

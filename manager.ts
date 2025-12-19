@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
-import { ScheduleWorkflowOptions, Workflow } from './workflow';
+import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow } from './workflow';
 import { DI } from '../utils/di';
 
 const workflowStepSchema = z.object({
@@ -57,6 +57,11 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         }
 
         try {
+
+            if (options) {
+                ScheduleWorkflowOptionsSchema.parse(options, { reportInput: true })
+            }
+
             this.deps.logger.info("Scheduling workflow", { name, options })
             const result = await this.storage.scheduleWorkflow(name as string, initialData as any, options);
             if (result.workflowId) {
