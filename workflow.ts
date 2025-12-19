@@ -5,11 +5,15 @@ export type WorkflowDataObject = Record<string, unknown>;
 
 export type BaseRegistry = Record<string, Workflow<any, any>>;
 
+export type ScheduleWorkflowOptions = {
+    customId?: string,
+}
+
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     getDeps(): T
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
-    scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never, customId?: string): Promise<{ workflowId: string } | { error: string }>
+    scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string } | { error: string }>
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>
     error(message: string, data?: Record<string, unknown>): Promise<void>
     complete(message: string, data?: Record<string, unknown>): Promise<void>

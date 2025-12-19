@@ -1,8 +1,8 @@
-import { WorkflowInstance, WorkflowStatus, StepInstance, StepStatus, WorkflowDataObject } from "../workflow";
+import { WorkflowInstance, WorkflowStatus, StepInstance, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from "../workflow";
 
 
 export interface WorkflowStorage {
-    scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, customId?: string): Promise<{ workflowId: string; }>;
+    scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
     pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;

@@ -28,7 +28,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should store customId when provided', async () => {
                 const customId = 'my-custom-id-123';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.customId).toBe(customId);
@@ -263,7 +263,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should find workflow by customId', async () => {
                 const customId = 'my-custom-id-456';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
 
                 const result = await storage.findWorkflow(undefined, customId);
 
@@ -274,7 +274,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should find workflow by id when both id and customId are provided', async () => {
                 const customId = 'my-custom-id-789';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, customId);
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
 
                 const result = await storage.findWorkflow(workflowId, 'non-existent-custom-id');
 

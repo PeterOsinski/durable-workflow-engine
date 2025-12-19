@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
-import { Workflow } from './workflow';
+import { ScheduleWorkflowOptions, Workflow } from './workflow';
 import { DI } from '../utils/di';
 
 const workflowStepSchema = z.object({
@@ -46,23 +46,27 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         this.workflows.set(name as string, workflow);
     }
 
-    async scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer D> ? D : never, customId?: string): Promise<{ workflowId: string } | { error: string }> {
+    async scheduleWorkflow<K extends keyof Registry>(
+        name: K,
+        initialData: Registry[K] extends Workflow<any, infer D> ? D : never,
+        options?: ScheduleWorkflowOptions
+    ): Promise<{ workflowId: string } | { error: string }> {
         const workflow = this.workflows.get(name as string);
         if (!workflow) {
             return { error: `Workflow '${String(name)}' not found` };
         }
 
         try {
-            this.deps.logger.info("Scheduling workflow", { name, customId })
-            const result = await this.storage.scheduleWorkflow(name as string, initialData as any, customId);
+            this.deps.logger.info("Scheduling workflow", { name, options })
+            const result = await this.storage.scheduleWorkflow(name as string, initialData as any, options);
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
                 await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData as any })));
-                this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId, customId })
+                this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId })
             }
             return result;
         } catch (error) {
-            this.deps.logger.error("Failed to schedule workflow", { error, name, customId })
+            this.deps.logger.error("Failed to schedule workflow", { error, name })
             return { error: `Failed to schedule workflow: ${(error as Error).message}` };
         }
     }

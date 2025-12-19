@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
 
@@ -23,7 +23,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         this.initialized = true;
     }
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, customId?: string): Promise<{ workflowId: string }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string }> {
         await this.initialize();
 
         const client = await this.pool.connect();
@@ -32,7 +32,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
             const workflowResult = await client.query(
                 'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, customId]
+                [workflowName, 'pending', initialData, 0, 1000, options?.customId]
             );
             const workflowId = workflowResult.rows[0].id;
 

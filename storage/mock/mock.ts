@@ -1,4 +1,4 @@
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
 import { WorkflowStorage } from '../storage';
 
 
@@ -9,7 +9,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
     private workflowIdCounter = 1;
     private stepIdCounter = 1;
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, customId?: string): Promise<{ workflowId: string; }> {
+    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }> {
         const id = `wf-${this.workflowIdCounter++}`;
         this.workflows.push({
             id,
@@ -18,7 +18,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             data: initialData,
             retryCount: 0,
             retryDelayMs: 1000,
-            customId,
+            customId: options?.customId,
             createdAt: new Date(),
             updatedAt: new Date()
         });

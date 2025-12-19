@@ -1,4 +1,4 @@
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow, WorkflowStep, WorkflowDataObject } from './workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
@@ -222,7 +222,7 @@ export class WorkflowWorker {
                 await this.storage.updateWorkflowData(workflowId, newData);
                 return {};
             },
-            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, customId?: string) => this.manager.scheduleWorkflow(name, initialData, customId),
+            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => this.manager.scheduleWorkflow(name, initialData, options),
             findWorkflow: (id?: string, customId?: string) => this.storage.findWorkflow(id, customId),
             error: async (message: string, data?: Record<string, unknown>) => {
                 if (helperMethodCalled) {
