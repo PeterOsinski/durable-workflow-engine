@@ -27,10 +27,12 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return { workflowId: id };
     }
 
-    async pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]> {
+    async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         const now = new Date();
         const pending = this.workflows
-            .filter(w => w.status === 'pending' && (!w.executeAfter || w.executeAfter <= now))
+            .filter(w => w.status === 'pending' &&
+                (!w.executeAfter || w.executeAfter <= now) &&
+                (!workflowName || w.name === workflowName))
             .slice(0, limit);
         pending.forEach(w => w.status = 'running');
         return pending;

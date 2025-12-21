@@ -79,4 +79,8 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
     getWorkflow(name: string): Workflow<any, any> | undefined {
         return this.workflows.get(name);
     }
+
+    getRegisteredWorkflowNames(): string[] {
+        return Array.from(this.workflows.keys());
+    }
 }

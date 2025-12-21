@@ -1,0 +1,366 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { z } from 'zod';
+import { WorkflowManager } from './manager';
+import { WorkflowWorker } from './worker';
+import { Workflow } from './workflow';
+import { BasicWorkflowData } from "./workflow-data";
+import { MockWorkflowStorage } from './storage/mock/mock';
+import { Logger } from '../utils/logger';
+import { InMemoryRateLimiter, WorkflowRateLimits } from './rate-limiter';
+
+// Test registry for our workflows
+type TestRegistry = {
+    'workflow-a': Workflow<{ dep: () => string }, { counter: number }>,
+    'workflow-b': Workflow<{ dep: () => string }, { counter: number }>,
+    'workflow-c': Workflow<{ dep: () => string }, { counter: number }>
+};
+
+describe('WorkflowWorker with Rate Limiter', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager<TestRegistry>;
+    let rateLimiter: InMemoryRateLimiter;
+    let worker: WorkflowWorker;
+    let limits: WorkflowRateLimits<TestRegistry>;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager<TestRegistry>(storage, { logger: new Logger });
+
+        // Set up rate limits
+        limits = {
+            'workflow-a': { maxConcurrent: 2 },
+            'workflow-b': { maxConcurrent: 1 },
+            'workflow-c': { maxConcurrent: 0 } // No capacity
+        };
+        rateLimiter = new InMemoryRateLimiter(limits, 10);
+
+        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger() }, rateLimiter);
+
+        // Register test workflows
+        setupTestWorkflows();
+    });
+
+    const setupTestWorkflows = () => {
+        const dataSchema = z.object({ counter: z.number() });
+
+        // Workflow A
+        const workflowA = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflowA.setSteps([{
+            name: 'increment-a',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1 });
+                // Add a longer delay to keep workflows active during tests
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        }]);
+        manager.registerWorkflow('workflow-a', workflowA);
+
+        // Workflow B
+        const workflowB = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflowB.setSteps([{
+            name: 'increment-b',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 10 });
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        }]);
+        manager.registerWorkflow('workflow-b', workflowB);
+
+        // Workflow C
+        const workflowC = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflowC.setSteps([{
+            name: 'increment-c',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 100 });
+            }
+        }]);
+        manager.registerWorkflow('workflow-c', workflowC);
+    };
+
+    describe('Manual workflow execution', () => {
+        it('should respect rate limits when manually starting workflows', async () => {
+            // Schedule workflows
+            const resultA1 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const resultA2 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const resultA3 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const resultB1 = await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+
+            const workflowA1Id = (resultA1 as { workflowId: string }).workflowId;
+            const workflowA2Id = (resultA2 as { workflowId: string }).workflowId;
+            const workflowA3Id = (resultA3 as { workflowId: string }).workflowId;
+            const workflowB1Id = (resultB1 as { workflowId: string }).workflowId;
+
+            // Start workflows and check active count immediately
+            const promiseA1 = worker.runWorkflow(workflowA1Id);
+            await new Promise(resolve => setTimeout(resolve, 1));
+            expect(rateLimiter.getActiveCount('workflow-a')).toBe(1);
+
+            const promiseA2 = worker.runWorkflow(workflowA2Id);
+            await new Promise(resolve => setTimeout(resolve, 1));
+            expect(rateLimiter.getActiveCount('workflow-a')).toBe(2);
+
+            // Third workflow-a should be rejected due to rate limit
+            await expect(worker.runWorkflow(workflowA3Id)).rejects.toThrow('cannot be started due to rate limit');
+
+            // Workflow-b should still be allowed
+            const promiseB1 = worker.runWorkflow(workflowB1Id);
+            await new Promise(resolve => setTimeout(resolve, 1));
+            expect(rateLimiter.getActiveCount('workflow-b')).toBe(1);
+
+            // Wait for completion
+            await Promise.all([promiseA1, promiseA2, promiseB1]);
+        });
+
+        it('should respect rate limits when manually executing steps', async () => {
+            // Schedule and start two workflows to fill the limit
+            const resultA1 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const workflowA1Id = (resultA1 as { workflowId: string }).workflowId;
+
+            const resultA2 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const workflowA2Id = (resultA2 as { workflowId: string }).workflowId;
+
+            const resultA3 = await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            const workflowA3Id = (resultA3 as { workflowId: string }).workflowId;
+
+            // Start the first workflow (this should succeed)
+            worker.runWorkflow(workflowA1Id);
+            worker.runWorkflow(workflowA2Id);
+            await new Promise(resolve => setTimeout(resolve, 1));
+
+            // Check that it's active
+            expect(rateLimiter.getActiveCount('workflow-a')).toBe(2);
+
+            // Now try to execute a step on the second workflow-a (should fail due to limit)
+            await expect(worker.executeStep(workflowA3Id, 'increment-a')).rejects.toThrow('cannot be started due to rate limit');
+        });
+    });
+
+    describe('Automatic workflow processing (runLoop)', () => {
+        it('should process workflows fairly across different types', async () => {
+            // Schedule many workflows of different types
+            for (let i = 0; i < 5; i++) {
+                await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+                await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+                await manager.scheduleWorkflow('workflow-c', { counter: 0 }); // Should not be processed
+            }
+
+            // Monitor active counts during execution
+            let maxActiveA = 0;
+            let maxActiveB = 0;
+            let maxActiveC = 0;
+
+            const monitorInterval = setInterval(() => {
+                maxActiveA = Math.max(maxActiveA, rateLimiter.getActiveCount('workflow-a'));
+                maxActiveB = Math.max(maxActiveB, rateLimiter.getActiveCount('workflow-b'));
+                maxActiveC = Math.max(maxActiveC, rateLimiter.getActiveCount('workflow-c'));
+            }, 10);
+
+            // Start worker loop briefly
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            clearInterval(monitorInterval);
+
+            // Check that rate limits were respected during execution
+            expect(maxActiveA).toBeLessThanOrEqual(2); // Should never exceed limit of 2
+            expect(maxActiveB).toBeLessThanOrEqual(1); // Should never exceed limit of 1
+            expect(maxActiveC).toBe(0); // Should never process workflow-c (limit of 0)
+
+            // Should have processed some workflows
+            const workflows = storage.getWorkflows();
+            const completedWorkflows = workflows.filter(w => w.status === 'completed');
+            expect(completedWorkflows.length).toBeGreaterThan(0);
+        });
+
+        it('should not process workflows when at capacity', async () => {
+            // Fill capacity for workflow-a
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Start and let them run
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 50);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            // Check that workflow-a instances were processed
+            const workflowsA = storage.getWorkflows().filter(w => w.name === 'workflow-a');
+            const runningA = workflowsA.filter(w => w.status === 'running');
+            expect(runningA.length).toBe(2); // Should be running (leased)
+
+            // Now add more workflow-a - should not be processed
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Run loop again briefly
+            worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger() }, rateLimiter);
+
+            const stopPromise2 = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 50);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise2
+            ]);
+
+            // Additional workflow-a should still be pending
+            const pendingA = storage.getWorkflows().filter(w => w.name === 'workflow-a' && w.status === 'pending');
+            expect(pendingA.length).toBeGreaterThan(0);
+        });
+
+        it('should handle workflow completion and free up capacity', async () => {
+            // Mock processWorkflow to complete quickly
+            const originalProcessWorkflow = worker['processWorkflow'];
+            worker['processWorkflow'] = vi.fn().mockImplementation(async (wf) => {
+                // Mark as completed immediately
+                await storage.updateWorkflowStatus(wf.id, 'completed');
+                rateLimiter.recordWorkflowEnd(wf.name);
+            });
+
+            // Schedule workflows
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 }); // Should be processed after first two complete
+
+            // Run loop briefly
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            // All workflow-a should be completed (since mocked to complete immediately)
+            const completedA = storage.getWorkflows().filter(w => w.name === 'workflow-a' && w.status === 'completed');
+            expect(completedA.length).toBe(3);
+
+            // Restore original method
+            worker['processWorkflow'] = originalProcessWorkflow;
+        });
+    });
+
+    describe('Rate limiter integration', () => {
+        it('should use registered workflow names from manager', () => {
+            const registeredNames = manager.getRegisteredWorkflowNames();
+            expect(registeredNames).toContain('workflow-a');
+            expect(registeredNames).toContain('workflow-b');
+            expect(registeredNames).toContain('workflow-c');
+        });
+
+        it('should get available workflow types with capacity', () => {
+            // Initially all types should have capacity
+            const availableTypes = (worker as any).getWorkflowTypesWithCapacity();
+            expect(availableTypes).toContain('workflow-a');
+            expect(availableTypes).toContain('workflow-b');
+            expect(availableTypes).not.toContain('workflow-c'); // No capacity
+
+            // Fill workflow-b capacity
+            rateLimiter.recordWorkflowStart('workflow-b');
+
+            // Now workflow-b should not have capacity
+            const availableTypesAfter = (worker as any).getWorkflowTypesWithCapacity();
+            expect(availableTypesAfter).toContain('workflow-a');
+            expect(availableTypesAfter).not.toContain('workflow-b');
+            expect(availableTypesAfter).not.toContain('workflow-c');
+        });
+
+        it('should calculate available slots correctly', () => {
+            // Initially full capacity
+            expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(2);
+            expect((worker as any).getAvailableSlotsForType('workflow-b')).toBe(1);
+            expect((worker as any).getAvailableSlotsForType('workflow-c')).toBe(0);
+
+            // Use some capacity
+            rateLimiter.recordWorkflowStart('workflow-a');
+            expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(1);
+
+            // Fill workflow-a
+            rateLimiter.recordWorkflowStart('workflow-a');
+            expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(0);
+        });
+    });
+
+    describe('Starvation prevention', () => {
+        it('should prevent starvation by pulling from multiple workflow types', async () => {
+            // Schedule many workflow-a first (simulating FIFO queue)
+            for (let i = 0; i < 10; i++) {
+                await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            }
+
+            // Then schedule workflow-b
+            await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+
+            // Monitor active counts during execution
+            let maxActiveA = 0;
+            let maxActiveB = 0;
+
+            const monitorInterval = setInterval(() => {
+                maxActiveA = Math.max(maxActiveA, rateLimiter.getActiveCount('workflow-a'));
+                maxActiveB = Math.max(maxActiveB, rateLimiter.getActiveCount('workflow-b'));
+            }, 10);
+
+            // Run loop briefly
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            clearInterval(monitorInterval);
+
+            // Check that rate limits were respected during execution
+            expect(maxActiveA).toBeLessThanOrEqual(2); // Should never exceed limit of 2
+            expect(maxActiveB).toBeLessThanOrEqual(1); // Should never exceed limit of 1
+
+            // Should have processed workflow-b even though it came after many workflow-a
+            const completedB = storage.getWorkflows().filter(w => w.name === 'workflow-b' && w.status === 'completed');
+            expect(completedB.length).toBe(1);
+
+            // May or may not have processed workflow-a depending on timing, but that's OK
+            // The important thing is that workflow-b wasn't starved
+        });
+    });
+});

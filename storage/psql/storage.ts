@@ -46,15 +46,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async pullPendingWorkflows(limit: number): Promise<WorkflowInstance[]> {
+    async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         await this.initialize();
 
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
 
-            const result = await client.query(
-                `SELECT id,
+            let query = `SELECT id,
                     name,
                     status,
                     data,
@@ -72,13 +71,22 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 WHERE (status = $1 OR (
                     status = $2 AND (leased_until IS NULL OR leased_until < Now()))
                 ) AND
-                    (execute_after IS NULL OR execute_after <= Now())
-                ORDER BY created_at
-                LIMIT $3
-                FOR
-                UPDATE SKIP LOCKED`,
-                ['pending', 'running', limit]
-            );
+                    (execute_after IS NULL OR execute_after <= Now())`;
+
+            const params: any[] = ['pending', 'running'];
+
+            if (workflowName) {
+                query += ' AND name = $' + (params.length + 1);
+                params.push(workflowName);
+            }
+
+            query += ` ORDER BY created_at
+                LIMIT $${params.length + 1}
+                FOR UPDATE SKIP LOCKED`;
+
+            params.push(limit);
+
+            const result = await client.query(query, params);
 
             if (result.rows.length > 0) {
                 const ids = result.rows.map(r => r.id);

@@ -4,6 +4,7 @@ import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
 import { DI } from '../utils/di';
+import { RateLimiter } from './rate-limiter';
 
 export class WorkflowWorker {
     private running = true;
@@ -14,7 +15,8 @@ export class WorkflowWorker {
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
         private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
-        private deps: DI._Logger
+        private deps: DI._Logger,
+        private rateLimiter?: RateLimiter
     ) {
         this.logger = deps.logger.clone('workflow-worker');
         this.options.concurrency = this.options.concurrency || 5
@@ -25,25 +27,114 @@ export class WorkflowWorker {
 
     async runLoop(): Promise<void> {
         while (this.running) {
-            // Calculate how many workflows we can start based on concurrency limit
-            const availableSlots = this.options.concurrency - this.activeWorkflows.size;
-            if (availableSlots > 0) {
-                const workflows = await this.storage.pullPendingWorkflows(availableSlots);
-
-                for (const wf of workflows) {
-                    this.activeWorkflows.add(wf.id);
-                    // Process workflow in background
-                    this.processWorkflow(wf).finally(() => this.activeWorkflows.delete(wf.id));
-                }
-
-                // If we couldn't fill all available slots, wait before checking again
-                if (workflows.length < availableSlots) {
-                    await this.sleep(this.options.loopDelayMs!);
-                }
+            if (this.rateLimiter) {
+                // Use rate limiter for per-workflow concurrency control
+                await this.runLoopWithRateLimiter();
             } else {
-                // At concurrency limit, wait before checking again
+                // Fallback to global concurrency limit
+                await this.runLoopWithGlobalConcurrency();
+            }
+        }
+    }
+
+    private async runLoopWithRateLimiter(): Promise<void> {
+        // Find workflow types that have available capacity
+        const availableTypes = this.getWorkflowTypesWithCapacity();
+
+        if (availableTypes.length === 0) {
+            // No workflow types have capacity, wait before checking again
+            await this.sleep(this.options.loopDelayMs!);
+            return;
+        }
+
+        // Pull and start workflows one by one to ensure rate limits are respected
+        let processedAny = false;
+        for (const workflowType of availableTypes) {
+            const availableSlots = this.getAvailableSlotsForType(workflowType);
+            if (availableSlots > 0) {
+                // Pull one workflow at a time and check capacity again before starting
+                const workflows = await this.storage.pullPendingWorkflows(1, workflowType);
+                if (workflows.length > 0 && this.rateLimiter!.canStartWorkflow(workflowType)) {
+                    const wf = workflows[0];
+                    this.rateLimiter!.recordWorkflowStart(wf.name);
+                    this.activeWorkflows.add(wf.id);
+                    processedAny = true;
+                    // Process workflow in background
+                    this.processWorkflow(wf).finally(() => {
+                        this.activeWorkflows.delete(wf.id);
+                        this.rateLimiter!.recordWorkflowEnd(wf.name);
+                    });
+                }
+            }
+        }
+
+        if (!processedAny) {
+            // No workflows were processed, wait before checking again
+            await this.sleep(this.options.loopDelayMs!);
+        }
+    }
+
+    private getWorkflowTypesWithCapacity(): string[] {
+        // Get all registered workflow types from the manager
+        const registeredTypes = this.manager.getRegisteredWorkflowNames();
+
+        // Filter to only those that have available capacity according to the rate limiter
+        return registeredTypes.filter(type => this.rateLimiter!.canStartWorkflow(type));
+    }
+
+    private getAvailableSlotsForType(workflowType: string): number {
+        // Calculate how many workflows of this type can be started
+        const currentActive = this.rateLimiter!.getActiveCount(workflowType);
+        const globalActive = this.rateLimiter!.getTotalActiveCount();
+        const globalLimit = this.rateLimiter!.getGlobalLimit() ?? this.options.concurrency;
+
+        // Get workflow-specific limit
+        const workflowLimit = this.rateLimiter!.getWorkflowLimit(workflowType);
+
+        // If we can't start any workflows of this type, return 0
+        if (!this.rateLimiter!.canStartWorkflow(workflowType)) {
+            return 0;
+        }
+
+        // Calculate available slots for this workflow type
+        let availableForType: number;
+        if (workflowLimit === undefined) {
+            // No workflow-specific limit, so unlimited for this type
+            availableForType = Infinity;
+        } else if (workflowLimit <= 0) {
+            // Zero or negative limit means unlimited
+            availableForType = Infinity;
+        } else {
+            // Positive limit - calculate remaining capacity
+            availableForType = workflowLimit - currentActive;
+        }
+
+        // Also respect global limit
+        const availableGlobal = globalLimit - globalActive;
+
+        // Return the minimum of workflow-specific and global available slots
+        return Math.max(0, Math.min(availableForType, availableGlobal));
+    }
+
+    private async runLoopWithGlobalConcurrency(): Promise<void> {
+        // Calculate how many workflows we can start based on concurrency limit
+        const availableSlots = this.options.concurrency - this.activeWorkflows.size;
+        if (availableSlots > 0) {
+            const workflows = await this.storage.pullPendingWorkflows(availableSlots);
+
+            for (const wf of workflows) {
+                this.activeWorkflows.add(wf.id);
+                // Process workflow in background
+                this.processWorkflow(wf).finally(() => this.activeWorkflows.delete(wf.id));
+            }
+
+            // If we couldn't fill all available slots, wait before checking again
+            if (workflows.length < availableSlots) {
                 await this.sleep(this.options.loopDelayMs!);
             }
+        } else {
+            // At concurrency limit, wait before checking again
+            await this.sleep(this.options.loopDelayMs!);
         }
     }
 
@@ -69,11 +160,23 @@ export class WorkflowWorker {
             throw new Error(`Workflow ${workflowId} not found`);
         }
 
+        // Check rate limit before starting
+        if (this.rateLimiter && !this.rateLimiter.canStartWorkflow(wf.name)) {
+            throw new Error(`Workflow '${wf.name}' cannot be started due to rate limit`);
+        }
+
         this.activeWorkflows.add(wf.id);
+        if (this.rateLimiter) {
+            this.rateLimiter.recordWorkflowStart(wf.name);
+        }
+
         try {
             await this.processWorkflow(wf);
         } finally {
             this.activeWorkflows.delete(wf.id);
+            if (this.rateLimiter) {
+                this.rateLimiter.recordWorkflowEnd(wf.name);
+            }
         }
     }
 
@@ -94,11 +197,23 @@ export class WorkflowWorker {
             throw new Error(`Step '${stepName}' not found for workflow ${workflowId}`);
         }
 
+        // Check rate limit before starting
+        if (this.rateLimiter && !this.rateLimiter.canStartWorkflow(wf.name)) {
+            throw new Error(`Workflow '${wf.name}' cannot be started due to rate limit`);
+        }
+
         this.activeWorkflows.add(wf.id);
+        if (this.rateLimiter) {
+            this.rateLimiter.recordWorkflowStart(wf.name);
+        }
+
         try {
             await this.processStep(step, workflow, workflowId);
         } finally {
             this.activeWorkflows.delete(wf.id);
+            if (this.rateLimiter) {
+                this.rateLimiter.recordWorkflowEnd(wf.name);
+            }
         }
     }
 
