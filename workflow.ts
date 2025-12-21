@@ -8,7 +8,8 @@ export type BaseRegistry = Record<string, Workflow<any, any>>;
 
 export const ScheduleWorkflowOptionsSchema = z.object({
     customId: z.string().optional(),
-    executeAfter: z.date().optional()
+    executeAfter: z.date().optional(),
+    traceId: z.string().uuid().optional()
 })
 
 export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSchema>
@@ -51,6 +52,7 @@ export interface WorkflowInstance {
     retryDelayMs: number;
     customId?: string;
     executeAfter?: Date;
+    traceId?: string;
     createdAt: Date;
     updatedAt: Date;
 }

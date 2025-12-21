@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
@@ -112,6 +113,12 @@ export class WorkflowWorker {
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
+        // Ensure workflow has a traceId (for backward compatibility)
+        if (!wf.traceId) {
+            wf.traceId = randomUUID();
+            this.logger.info("Generated traceId for existing workflow", { workflowId: wf.id, traceId: wf.traceId });
+        }
+
         // Start heartbeat timer for workflow lease
         const heartbeatTimer = setInterval(async () => {
             try {
@@ -222,7 +229,14 @@ export class WorkflowWorker {
                 await this.storage.updateWorkflowData(workflowId, newData);
                 return {};
             },
-            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => this.manager.scheduleWorkflow(name, initialData, options),
+            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => {
+                // Inherit traceId from parent workflow if not explicitly provided
+                const childOptions = options || {};
+                if (!childOptions.traceId && wfInstance.traceId) {
+                    childOptions.traceId = wfInstance.traceId;
+                }
+                return this.manager.scheduleWorkflow(name, initialData, childOptions);
+            },
             findWorkflow: (id?: string, customId?: string) => this.storage.findWorkflow(id, customId),
             error: async (message: string, data?: Record<string, unknown>) => {
                 if (helperMethodCalled) {

@@ -67,7 +67,7 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
             if (result.workflowId) {
                 const steps = workflow.getDefinition().steps;
                 await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData as any })));
-                this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId })
+                this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId, traceId: options?.traceId })
             }
             return result;
         } catch (error) {

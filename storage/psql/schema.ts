@@ -17,11 +17,13 @@ export function createWorkflowInstancesTable(): string {
             retry_count INTEGER DEFAULT 0,
             retry_delay_ms INTEGER DEFAULT 1000,
             custom_id VARCHAR(32),
-            execute_after TIMESTAMP WITH TIME ZONE,
             leased_until TIMESTAMP WITH TIME ZONE,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-        );
+            );
+            
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS trace_id UUID;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS execute_after TIMESTAMP WITH TIME ZONE
     `;
 }
 
@@ -55,6 +57,7 @@ export function createIndexes(): string {
     return `
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_status ON workflow_instances(status);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_custom_id ON workflow_instances(custom_id);
+        CREATE INDEX IF NOT EXISTS idx_workflow_instances_trace_id ON workflow_instances(trace_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_workflow_id ON step_instances(workflow_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_status ON step_instances(status);
     `;

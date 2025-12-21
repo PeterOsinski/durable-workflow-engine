@@ -20,6 +20,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             retryDelayMs: 1000,
             customId: options?.customId,
             executeAfter: options?.executeAfter,
+            traceId: options?.traceId,
             createdAt: new Date(),
             updatedAt: new Date()
         });

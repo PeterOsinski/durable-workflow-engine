@@ -31,8 +31,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter]
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -64,13 +64,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     retry_delay_ms,
                     custom_id,
                     execute_after,
+                    trace_id,
                     leased_until,
                     created_at,
                     updated_at
                 FROM workflow_instances
                 WHERE (status = $1 OR (
                     status = $2 AND (leased_until IS NULL OR leased_until < Now()))
-                ) AND 
+                ) AND
                     (execute_after IS NULL OR execute_after <= Now())
                 ORDER BY created_at
                 LIMIT $3
@@ -101,6 +102,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 retryDelayMs: row.retry_delay_ms,
                 customId: row.custom_id || undefined,
                 executeAfter: row.execute_after || undefined,
+                traceId: row.trace_id || undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at
             }));
@@ -245,7 +247,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.pool.query(
-            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, created_at, updated_at FROM workflow_instances WHERE id = $1',
+            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, created_at, updated_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
 
@@ -265,6 +267,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryDelayMs: row.retry_delay_ms,
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
+            traceId: row.trace_id || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
@@ -277,7 +280,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             return null;
         }
 
-        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, created_at, updated_at FROM workflow_instances WHERE ';
+        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, created_at, updated_at FROM workflow_instances WHERE ';
         const params: any[] = [];
         const conditions: string[] = [];
 
@@ -311,6 +314,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryDelayMs: row.retry_delay_ms,
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
+            traceId: row.trace_id || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
