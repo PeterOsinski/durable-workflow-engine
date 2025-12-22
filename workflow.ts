@@ -36,6 +36,7 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
     steps: WorkflowStep<T, D, Registry>[];
     maxRetries?: number;
     retryDelayMs?: number;
+    tracingContextExtractor?: (data: D) => Record<string, unknown>;
 }
 
 export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
@@ -81,6 +82,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
     private steps: WorkflowStep<T, D, Registry>[] = [];
     private maxRetries: number = 3;
     private retryDelayMs: number = 1000;
+    private tracingContextExtractor?: (data: D) => Record<string, unknown>;
 
     setSteps(steps: WorkflowStep<T, D, Registry>[]): void {
         this.steps = steps;
@@ -94,6 +96,11 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         this.retryDelayMs = retryDelayMs;
     }
 
+    setTracingContextExtractor(extractor: (data: D) => Record<string, unknown>): this {
+        this.tracingContextExtractor = extractor;
+        return this;
+    }
+
     getSteps(): WorkflowStep<T, D, Registry>[] {
         return this.steps;
     }
@@ -102,11 +109,16 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         return this.deps;
     }
 
+    getTracingContextExtractor(): ((data: D) => Record<string, unknown>) | undefined {
+        return this.tracingContextExtractor;
+    }
+
     getDefinition(): WorkflowDefinition<T, D, Registry> {
         return {
             steps: this.steps,
             maxRetries: this.maxRetries,
-            retryDelayMs: this.retryDelayMs
+            retryDelayMs: this.retryDelayMs,
+            tracingContextExtractor: this.tracingContextExtractor
         };
     }
 

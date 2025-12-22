@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions } from './workflow';
+import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions, StepStatus } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
 import { DI } from '../utils/di';
 import { RateLimiter } from './rate-limiter';
+import { Tracer, createTracedDeps } from './workflow-tracing';
 
 export class WorkflowWorker {
     private running = true;
@@ -16,7 +17,8 @@ export class WorkflowWorker {
         private manager: WorkflowManager,
         private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
         private deps: DI._Logger,
-        private rateLimiter?: RateLimiter
+        private rateLimiter?: RateLimiter,
+        private tracer?: Tracer
     ) {
         this.logger = deps.logger.clone('workflow-worker');
         this.options.concurrency = this.options.concurrency || 5
@@ -234,6 +236,8 @@ export class WorkflowWorker {
             this.logger.info("Generated traceId for existing workflow", { workflowId: wf.id, traceId: wf.traceId });
         }
 
+        this.tracer?.startWorkflow(wf.id, wf.name, wf.traceId);
+
         // Start heartbeat timer for workflow lease
         const heartbeatTimer = setInterval(async () => {
             try {
@@ -296,6 +300,12 @@ export class WorkflowWorker {
         } finally {
             // Clear heartbeat timer
             clearInterval(heartbeatTimer);
+
+            // Get final workflow status for tracing
+            const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+            if (finalWorkflow) {
+                this.tracer?.endWorkflow(wf.id, finalWorkflow.status);
+            }
         }
     }
 
@@ -311,6 +321,8 @@ export class WorkflowWorker {
         }, this.options.heartbeatIntervalMs!);
 
         this.logger.info("Step starting", { stepName: step.stepName });
+
+        this.tracer?.startStep(step.id, step.stepName, workflowId);
 
         const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
         if (!stepDef) {
@@ -337,8 +349,17 @@ export class WorkflowWorker {
         let helperMethodCalled: 'error' | 'complete' | 'abort' | undefined;
         let helperMethodData: { message: string, data?: Record<string, unknown> }
 
+        // Extract tracing metadata from workflow data if extractor is defined
+        const extractor = workflow.getTracingContextExtractor();
+        const tracingMetadata = extractor ? extractor(wfInstance.data as any) : undefined;
+
         const ctx = {
-            getDeps: () => workflow.getDeps(),
+            getDeps: () => createTracedDeps(workflow.getDeps(), {
+                workflowId,
+                stepId: step.id,
+                traceId: wfInstance.traceId!,
+                metadata: tracingMetadata
+            }, this.tracer),
             getData: () => data,
             setData: async (newData: WorkflowDataObject) => {
                 await this.storage.updateWorkflowData(workflowId, newData);
@@ -350,6 +371,7 @@ export class WorkflowWorker {
                 if (!childOptions.traceId && wfInstance.traceId) {
                     childOptions.traceId = wfInstance.traceId;
                 }
+                this.tracer?.scheduleWorkflow(name, initialData, childOptions);
                 return this.manager.scheduleWorkflow(name, initialData, childOptions);
             },
             findWorkflow: (id?: string, customId?: string) => this.storage.findWorkflow(id, customId),
@@ -359,6 +381,7 @@ export class WorkflowWorker {
                 }
                 helperMethodCalled = 'error'
                 helperMethodData = { message, data }
+                this.tracer?.error(message, data);
             },
             complete: async (message: string, data?: Record<string, unknown>) => {
                 if (helperMethodCalled) {
@@ -366,6 +389,7 @@ export class WorkflowWorker {
                 }
                 helperMethodCalled = 'complete'
                 helperMethodData = { message, data }
+                this.tracer?.complete(message, data);
             },
             abort: async (message: string, data?: Record<string, unknown>) => {
                 if (helperMethodCalled) {
@@ -373,6 +397,7 @@ export class WorkflowWorker {
                 }
                 helperMethodCalled = 'abort'
                 helperMethodData = { message, data }
+                this.tracer?.abort(message, data);
             },
             // @todo waitUntil(date: Date)
 
@@ -472,6 +497,12 @@ export class WorkflowWorker {
         }
         finally {
             clearInterval(heartbeatTimer);
+
+            // Get final step status for tracing
+            const finalStep = await this.storage.getStepInstance(workflowId, step.stepName);
+            if (finalStep) {
+                this.tracer?.endStep(step.id, finalStep.status);
+            }
         }
     }
 }
