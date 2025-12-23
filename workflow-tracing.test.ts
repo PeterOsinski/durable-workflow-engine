@@ -6,10 +6,9 @@ import {
     type DependencyTracingPlugin,
     type TracingContext
 } from './workflow-tracing';
-import { WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, Workflow } from './workflow';
+import { WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, Workflow, CreateWorkflow } from './workflow';
 import { BasicWorkflowData } from './workflow-data';
 import { LLMTracingPlugin } from '../workflow-plugins/llm-tracing-plugin';
-import { CreateWorkflowForRegistry } from '../apps/matching/create-workflow';
 import { z } from 'zod';
 
 // Mock plugin for testing
@@ -427,9 +426,9 @@ describe('BaseTracer', () => {
             expect(definition.tracingContextExtractor).toBeUndefined();
         });
 
-        it('should work with CreateWorkflowForRegistry fluent API', () => {
+        it('should work with CreateWorkflow fluent API', () => {
             const extractor = (data: any) => ({ companyId: data.companyId });
-            const workflow = CreateWorkflowForRegistry({}, new BasicWorkflowData(z.object({ companyId: z.string() })))
+            const workflow = CreateWorkflow({}, new BasicWorkflowData(z.object({ companyId: z.string() })))
                 .setTracingContextExtractor(extractor);
 
             expect(workflow.getTracingContextExtractor()).toBe(extractor);
