@@ -433,6 +433,11 @@ export class WorkflowWorker {
                 id: string,
                 options: WaitOptions = {}
             ): Promise<WaitResult<T>> => {
+                // Check if wait has already been resolved (e.g., after resume)
+                if ((data as any).waitResult) {
+                    return (data as any).waitResult as WaitResult<T>;
+                }
+
                 // Import waitRegistry here to avoid circular dependencies
                 const { waitRegistry } = await import('./wait-registry');
                 const handler = waitRegistry.get(type);
@@ -509,10 +514,13 @@ export class WorkflowWorker {
                 throw error;
             }
 
+            // Don't retry configuration errors (like unknown wait types)
+            const isConfigurationError = (error as Error).message.includes('Unknown wait type');
+
             const definition = workflow.getDefinition();
             const maxRetries = definition.maxRetries ?? 3;
 
-            if (step.retryCount < maxRetries) {
+            if (!isConfigurationError && step.retryCount < maxRetries) {
                 await this.storage.incrementStepRetryCount(step.id);
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
                 const retryAfter = new Date(Date.now() + retryDelayMs);

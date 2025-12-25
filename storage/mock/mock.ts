@@ -208,6 +208,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         if (group) {
             group.completedTasks++;
             if (group.completedTasks + group.failedTasks >= group.totalTasks) {
+                // Group completes when all tasks are done, regardless of failures
                 group.status = 'completed';
             }
         }
@@ -218,7 +219,8 @@ export class MockWorkflowStorage implements WorkflowStorage {
         if (group) {
             group.failedTasks++;
             if (group.completedTasks + group.failedTasks >= group.totalTasks) {
-                group.status = 'failed';
+                // Group fails only if ALL tasks failed, otherwise it completes
+                group.status = group.completedTasks === 0 ? 'failed' : 'completed';
             }
         }
     }
