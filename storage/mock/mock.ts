@@ -1,13 +1,16 @@
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
-import { WorkflowStorage } from '../storage';
+import { WorkflowStorage, WorkflowGroup } from '../storage';
 
 
 // Mock WorkflowStorage
 export class MockWorkflowStorage implements WorkflowStorage {
     private workflows: WorkflowInstance[] = [];
     private steps: StepInstance[] = [];
+    private groups: WorkflowGroup[] = [];
+    private groupMembers: { groupId: string; workflowId: string }[] = [];
     private workflowIdCounter = 1;
     private stepIdCounter = 1;
+    private groupIdCounter = 1;
 
     async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }> {
         const id = `wf-${this.workflowIdCounter++}`;
@@ -170,6 +173,81 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
+    // Group management methods
+    async createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string> {
+        const id = `group-${this.groupIdCounter++}`;
+        this.groups.push({
+            id,
+            name,
+            totalTasks: 0,
+            completedTasks: 0,
+            failedTasks: 0,
+            waitingWorkflowId,
+            status: 'active'
+        });
+        return id;
+    }
+
+    async addWorkflowToGroup(groupId: string, workflowId: string): Promise<void> {
+        // Check if already exists (mock doesn't enforce unique constraint strictly)
+        const existing = this.groupMembers.find(m => m.groupId === groupId && m.workflowId === workflowId);
+        if (!existing) {
+            this.groupMembers.push({ groupId, workflowId });
+        }
+    }
+
+    async updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void> {
+        const group = this.groups.find(g => g.id === groupId);
+        if (group) {
+            group.totalTasks = totalTasks;
+        }
+    }
+
+    async incrementGroupCompletedTasks(groupId: string): Promise<void> {
+        const group = this.groups.find(g => g.id === groupId);
+        if (group) {
+            group.completedTasks++;
+            if (group.completedTasks + group.failedTasks >= group.totalTasks) {
+                group.status = 'completed';
+            }
+        }
+    }
+
+    async incrementGroupFailedTasks(groupId: string): Promise<void> {
+        const group = this.groups.find(g => g.id === groupId);
+        if (group) {
+            group.failedTasks++;
+            if (group.completedTasks + group.failedTasks >= group.totalTasks) {
+                group.status = 'failed';
+            }
+        }
+    }
+
+    async getWorkflowGroup(groupId: string): Promise<WorkflowGroup | null> {
+        return this.groups.find(g => g.id === groupId) || null;
+    }
+
+    async getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]> {
+        const memberWorkflowIds = this.groupMembers
+            .filter(m => m.groupId === groupId)
+            .map(m => m.workflowId);
+
+        return this.workflows.filter(w => memberWorkflowIds.includes(w.id));
+    }
+
+    async setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void> {
+        const group = this.groups.find(g => g.id === groupId);
+        if (group) {
+            group.waitingWorkflowId = workflowId;
+        }
+    }
+
+    async getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]> {
+        return this.groupMembers
+            .filter(m => m.workflowId === workflowId)
+            .map(m => m.groupId);
+    }
+
     // Helper methods for testing
     getWorkflows(): WorkflowInstance[] {
         return this.workflows;
@@ -177,5 +255,13 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     getSteps(): StepInstance[] {
         return this.steps;
+    }
+
+    getGroups(): WorkflowGroup[] {
+        return this.groups;
+    }
+
+    getGroupMembers(): { groupId: string; workflowId: string }[] {
+        return this.groupMembers;
     }
 }

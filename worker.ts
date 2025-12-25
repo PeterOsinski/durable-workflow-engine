@@ -6,11 +6,14 @@ import { Logger } from '../utils/logger';
 import { DI } from '../utils/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
+import { WorkflowSuspendedError } from './workflow-errors';
+import { WaitOptions, WaitResult, WaitType } from './wait-registry';
 
 export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
     private logger: Logger;
+    private groupManager: any; // WorkflowGroupManager
 
     constructor(
         private storage: WorkflowStorage,
@@ -229,6 +232,31 @@ export class WorkflowWorker {
         this.logger.info("No more active work")
     }
 
+    // Resume a suspended workflow with wait results
+    async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData?: any): Promise<void> {
+        const workflow = await this.storage.getWorkflowInstance(workflowId);
+        if (!workflow || workflow.status !== 'waiting') {
+            return;
+        }
+
+        const waitingFor = (workflow.data as any).waitingFor;
+        if (!waitingFor || waitingFor.type !== triggerType || waitingFor.id !== triggerId) {
+            return; // Not waiting for this trigger
+        }
+
+        // Update workflow data with resume information
+        const { waitingFor: _, ...cleanData } = workflow.data;
+        await this.storage.updateWorkflowData(workflowId, {
+            ...cleanData,
+            waitResult: resumeData
+        });
+
+        // Mark as running so it gets picked up by the normal processing loop
+        await this.storage.updateWorkflowStatus(workflowId, 'running');
+
+        this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
+    }
+
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
         // Ensure workflow has a traceId (for backward compatibility)
         if (!wf.traceId) {
@@ -354,6 +382,7 @@ export class WorkflowWorker {
         const tracingMetadata = extractor ? extractor(wfInstance.data as any) : undefined;
 
         const ctx = {
+            workflowId,
             getDeps: () => createTracedDeps(workflow.getDeps(), {
                 workflowId,
                 stepId: step.id,
@@ -399,51 +428,54 @@ export class WorkflowWorker {
                 helperMethodData = { message, data }
                 this.tracer?.abort(message, data);
             },
-            // @todo waitUntil(date: Date)
+            waitFor: async <T extends WaitType>(
+                type: T,
+                id: string,
+                options: WaitOptions = {}
+            ): Promise<WaitResult<T>> => {
+                // Import waitRegistry here to avoid circular dependencies
+                const { waitRegistry } = await import('./wait-registry');
+                const handler = waitRegistry.get(type);
+                if (!handler) {
+                    throw new Error(`Unknown wait type: ${type}`);
+                }
 
-            // @todo waitForInput()
+                // Check if already complete
+                const result = await handler.checkCompletion(id, ctx);
+                if (result) {
+                    return result as WaitResult<T>;
+                }
 
-            // in step define inputs: [{
-            // id: 'name',
-            // input: z.object({mothers_name: z.string()}),
-            // template: 'What is your mother\'s name {{your_name}}',
-            // data: z.object({your_name: z.string()})
-            //}]
-            // then reference with const input = await ctx.waitForInput('name', {your_name: 'Fred'}, {waitUntil: now().add(5,'days')})
-            // this will hold execution for 5 days
-            // the return value will be {timeout: boolean, input: {mothers_name: 'Lucy'}}
+                // Not complete - setup waiting
+                await handler.setupWait(id, options, ctx);
 
-            // the way it would work is you have to return from the step
-            // a new status will be assigned ("WAIT" or "WAIT_FOR_INPUT")
-            // for the former an additional field columns should be added like "resume_after" timestamp
-            // which means that worker will pick it up after that timestamp.
-            // inputId is used in case
+                const timeoutSeconds = handler.getTimeoutSeconds(options);
 
-            // Be careful though as the step will be run again so whatever run before the "wait" call should be idempotent
-            // if the wait wait happened the call will not block anymore
-            // Core Concept
-            // When wait() is called, you should:
+                // Store wait information
+                await this.storage.updateWorkflowData(workflowId, {
+                    ...data,
+                    waitingFor: {
+                        type,
+                        id,
+                        timeoutAt: new Date(Date.now() + timeoutSeconds * 1000),
+                        options
+                    }
+                });
 
-            // Throw a special exception containing the resume time
-            // Catch it in your executor and persist the workflow state
-            // Schedule a timer to resume execution later
-            // When resumed, replay from the beginning but skip the wait
-            // example: (ctx)=>{
-            // ... some code
-            // // this will throw error underneath, then the worker will
-            // // pick it up in two days and the call to that function will not
-            // // block assuming the date from the argument is alreaedy in the past
-            // await this.waitUntil(new Date() + 2 days)
-            // ... some code
-            // let input = await this.waitForInput('input-identifier-1', {blah: 'foobar'}, {waitUntil: now().add(1,'hour')})
-            // if(input.value){
-            //     //blah
-            // }else {
-            //     //blah2
-            // }
-            // the above, will also throw error to break the promise, will gather the input and execute the step again
-            // but this time not blocking the execution since the data is there (validated too)
-            //}
+                // Mark workflow as waiting
+                await this.storage.updateWorkflowStatus(workflowId, 'waiting');
+
+                // Import WorkflowSuspendedError here to avoid circular dependencies
+
+                // Suspend execution
+                throw new WorkflowSuspendedError(`Waiting for ${type}: ${id}`);
+            },
+            createWorkflowGroup: async (name?: string) => {
+                return this.storage.createWorkflowGroup(name);
+            },
+            addWorkflowToGroup: async (groupId: string, workflowIdToAdd: string) => {
+                await this.storage.addWorkflowToGroup(groupId, workflowIdToAdd);
+            },
             logger
         };
 

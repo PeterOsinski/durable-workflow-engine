@@ -509,6 +509,279 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(workflow?.data).toEqual({ updated: 'data' });
             });
         });
+
+        describe('Workflow Group Management', () => {
+            describe('createWorkflowGroup', () => {
+                it('should create a workflow group and return groupId', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    expect(typeof groupId).toBe('string');
+                    expect(groupId.length).toBeGreaterThan(0);
+                });
+
+                it('should create a workflow group with waiting workflow', async () => {
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const groupId = await storage.createWorkflowGroup('test-group', workflowId);
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.waitingWorkflowId).toBe(workflowId);
+                });
+
+                it('should allow creating a group without name', async () => {
+                    const groupId = await storage.createWorkflowGroup();
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.name).toBeUndefined();
+                });
+            });
+
+            describe('addWorkflowToGroup', () => {
+                it('should add workflow to group', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                    await storage.addWorkflowToGroup(groupId, workflowId);
+
+                    const workflows = await storage.getWorkflowsInGroup(groupId);
+                    expect(workflows).toHaveLength(1);
+                    expect(workflows[0].id).toBe(workflowId);
+                });
+
+                it('should handle non-existent group gracefully', async () => {
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.addWorkflowToGroup(randomUUID(), workflowId)).resolves.toBeUndefined();
+                });
+
+                it('should handle non-existent workflow gracefully', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.addWorkflowToGroup(groupId, randomUUID())).resolves.toBeUndefined();
+                });
+            });
+
+            describe('updateGroupTaskCount', () => {
+                it('should update group task count', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    await storage.updateGroupTaskCount(groupId, 5);
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.totalTasks).toBe(5);
+                });
+
+                it('should handle non-existent group gracefully', async () => {
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.updateGroupTaskCount(randomUUID(), 5)).resolves.toBeUndefined();
+                });
+            });
+
+            describe('incrementGroupCompletedTasks', () => {
+                it('should increment completed tasks counter', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    await storage.incrementGroupCompletedTasks(groupId);
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.completedTasks).toBe(1);
+
+                    await storage.incrementGroupCompletedTasks(groupId);
+
+                    const updatedGroup = await storage.getWorkflowGroup(groupId);
+                    expect(updatedGroup?.completedTasks).toBe(2);
+                });
+
+                it('should handle non-existent group gracefully', async () => {
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.incrementGroupCompletedTasks(randomUUID())).resolves.toBeUndefined();
+                });
+            });
+
+            describe('incrementGroupFailedTasks', () => {
+                it('should increment failed tasks counter', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    await storage.incrementGroupFailedTasks(groupId);
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.failedTasks).toBe(1);
+
+                    await storage.incrementGroupFailedTasks(groupId);
+
+                    const updatedGroup = await storage.getWorkflowGroup(groupId);
+                    expect(updatedGroup?.failedTasks).toBe(2);
+                });
+
+                it('should handle non-existent group gracefully', async () => {
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.incrementGroupFailedTasks(randomUUID())).resolves.toBeUndefined();
+                });
+            });
+
+            describe('getWorkflowGroup', () => {
+                it('should return workflow group for existing group', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    const group = await storage.getWorkflowGroup(groupId);
+
+                    expect(group).not.toBeNull();
+                    expect(group?.id).toBe(groupId);
+                    expect(group?.name).toBe('test-group');
+                    expect(group?.totalTasks).toBe(0);
+                    expect(group?.completedTasks).toBe(0);
+                    expect(group?.failedTasks).toBe(0);
+                    expect(group?.status).toBe('active');
+                });
+
+                it('should return null for non-existent group', async () => {
+                    const group = await storage.getWorkflowGroup(randomUUID());
+                    expect(group).toBeNull();
+                });
+            });
+
+            describe('getWorkflowsInGroup', () => {
+                it('should return empty array for group with no workflows', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    const workflows = await storage.getWorkflowsInGroup(groupId);
+                    expect(workflows).toEqual([]);
+                });
+
+                it('should return workflows in group', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+
+                    await storage.addWorkflowToGroup(groupId, workflowId1);
+                    await storage.addWorkflowToGroup(groupId, workflowId2);
+
+                    const workflows = await storage.getWorkflowsInGroup(groupId);
+                    expect(workflows).toHaveLength(2);
+                    const workflowIds = workflows.map(w => w.id).sort();
+                    expect(workflowIds).toEqual([workflowId1, workflowId2].sort());
+                });
+
+                it('should return empty array for non-existent group', async () => {
+                    const workflows = await storage.getWorkflowsInGroup(randomUUID());
+                    expect(workflows).toEqual([]);
+                });
+            });
+
+            describe('setGroupWaitingWorkflow', () => {
+                it('should set waiting workflow for group', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                    await storage.setGroupWaitingWorkflow(groupId, workflowId);
+
+                    const group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.waitingWorkflowId).toBe(workflowId);
+                });
+
+                it('should handle non-existent group gracefully', async () => {
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.setGroupWaitingWorkflow(randomUUID(), workflowId)).resolves.toBeUndefined();
+                });
+
+                it('should handle non-existent workflow gracefully', async () => {
+                    const groupId = await storage.createWorkflowGroup('test-group');
+
+                    // Should not throw - implementations should handle gracefully
+                    await expect(storage.setGroupWaitingWorkflow(groupId, randomUUID())).resolves.toBeUndefined();
+                });
+            });
+
+            describe('getWorkflowGroupsForWorkflow', () => {
+                it('should return empty array for workflow not in any groups', async () => {
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                    const groups = await storage.getWorkflowGroupsForWorkflow(workflowId);
+                    expect(groups).toEqual([]);
+                });
+
+                it('should return groups containing the workflow', async () => {
+                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const groupId1 = await storage.createWorkflowGroup('group1');
+                    const groupId2 = await storage.createWorkflowGroup('group2');
+
+                    await storage.addWorkflowToGroup(groupId1, workflowId);
+                    await storage.addWorkflowToGroup(groupId2, workflowId);
+
+                    const groups = await storage.getWorkflowGroupsForWorkflow(workflowId);
+                    expect(groups).toHaveLength(2);
+                    expect(groups.sort()).toEqual([groupId1, groupId2].sort());
+                });
+
+                it('should return only groups containing the specific workflow', async () => {
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                    const groupId1 = await storage.createWorkflowGroup('group1');
+                    const groupId2 = await storage.createWorkflowGroup('group2');
+
+                    await storage.addWorkflowToGroup(groupId1, workflowId1);
+                    await storage.addWorkflowToGroup(groupId2, workflowId2);
+
+                    const groups1 = await storage.getWorkflowGroupsForWorkflow(workflowId1);
+                    expect(groups1).toEqual([groupId1]);
+
+                    const groups2 = await storage.getWorkflowGroupsForWorkflow(workflowId2);
+                    expect(groups2).toEqual([groupId2]);
+                });
+
+                it('should return empty array for non-existent workflow', async () => {
+                    const groups = await storage.getWorkflowGroupsForWorkflow(randomUUID());
+                    expect(groups).toEqual([]);
+                });
+            });
+
+            describe('workflow group lifecycle', () => {
+                it('should support complete workflow group lifecycle', async () => {
+                    // Create group
+                    const groupId = await storage.createWorkflowGroup('lifecycle-group');
+
+                    // Create waiting workflow
+                    const { workflowId: waitingWorkflowId } = await storage.scheduleWorkflow('waiting-workflow', { data: 'wait' });
+                    await storage.setGroupWaitingWorkflow(groupId, waitingWorkflowId);
+
+                    // Create and add child workflows
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('child1', { data: 1 });
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('child2', { data: 2 });
+
+                    await storage.addWorkflowToGroup(groupId, workflowId1);
+                    await storage.addWorkflowToGroup(groupId, workflowId2);
+
+                    // Set total tasks
+                    await storage.updateGroupTaskCount(groupId, 2);
+
+                    // Verify initial state
+                    let group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.totalTasks).toBe(2);
+                    expect(group?.completedTasks).toBe(0);
+                    expect(group?.failedTasks).toBe(0);
+                    expect(group?.status).toBe('active');
+                    expect(group?.waitingWorkflowId).toBe(waitingWorkflowId);
+
+                    // Complete one workflow
+                    await storage.incrementGroupCompletedTasks(groupId);
+
+                    // Fail one workflow
+                    await storage.incrementGroupFailedTasks(groupId);
+
+                    // Verify final state
+                    group = await storage.getWorkflowGroup(groupId);
+                    expect(group?.completedTasks).toBe(1);
+                    expect(group?.failedTasks).toBe(1);
+
+                    // Verify workflows in group
+                    const workflows = await storage.getWorkflowsInGroup(groupId);
+                    expect(workflows).toHaveLength(2);
+                });
+            });
+        });
     });
 }
 

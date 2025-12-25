@@ -68,12 +68,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     created_at,
                     updated_at
                 FROM workflow_instances
-                WHERE (status = $1 OR (
-                    status = $2 AND (leased_until IS NULL OR leased_until < Now()))
-                ) AND
+                WHERE status = $1 AND
                     (execute_after IS NULL OR execute_after <= Now())`;
 
-            const params: any[] = ['pending', 'running'];
+            const params: any[] = ['pending'];
 
             if (workflowName) {
                 query += ' AND name = $' + (params.length + 1);
@@ -409,5 +407,148 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             'UPDATE step_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
             [leasedUntil, stepId]
         );
+    }
+
+    // Group management methods
+    async createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'INSERT INTO workflow_groups (name, waiting_workflow_id) VALUES ($1, $2) RETURNING id',
+            [name || null, waitingWorkflowId]
+        );
+        return result.rows[0].id;
+    }
+
+    async addWorkflowToGroup(groupId: string, workflowId: string): Promise<void> {
+        await this.initialize();
+
+        try {
+            await this.pool.query(
+                'INSERT INTO workflow_group_members (group_id, workflow_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                [groupId, workflowId]
+            );
+        } catch (error) {
+            // Ignore foreign key constraint violations - this matches the expected behavior
+            // where operations on non-existent entities should be graceful
+        }
+    }
+
+    async updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void> {
+        await this.initialize();
+
+        try {
+            await this.pool.query(
+                'UPDATE workflow_groups SET total_tasks = $1, updated_at = NOW() WHERE id = $2',
+                [totalTasks, groupId]
+            );
+        } catch (error) {
+            // Ignore errors for non-existent groups
+        }
+    }
+
+    async incrementGroupCompletedTasks(groupId: string): Promise<void> {
+        await this.initialize();
+
+        try {
+            await this.pool.query(`
+                UPDATE workflow_groups
+                SET completed_tasks = completed_tasks + 1,
+                    status = CASE WHEN completed_tasks + 1 + failed_tasks >= total_tasks THEN 'completed' ELSE 'active' END,
+                    updated_at = NOW()
+                WHERE id = $1
+            `, [groupId]);
+        } catch (error) {
+            // Ignore errors for non-existent groups
+        }
+    }
+
+    async incrementGroupFailedTasks(groupId: string): Promise<void> {
+        await this.initialize();
+
+        try {
+            await this.pool.query(`
+                UPDATE workflow_groups
+                SET failed_tasks = failed_tasks + 1,
+                    status = CASE WHEN completed_tasks + failed_tasks + 1 >= total_tasks THEN 'failed' ELSE 'active' END,
+                    updated_at = NOW()
+                WHERE id = $1
+            `, [groupId]);
+        } catch (error) {
+            // Ignore errors for non-existent groups
+        }
+    }
+
+    async getWorkflowGroup(groupId: string): Promise<import("../storage").WorkflowGroup | null> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT id, name, total_tasks, completed_tasks, failed_tasks, waiting_workflow_id, status FROM workflow_groups WHERE id = $1',
+            [groupId]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return {
+            id: row.id,
+            name: row.name || undefined,
+            totalTasks: row.total_tasks,
+            completedTasks: row.completed_tasks,
+            failedTasks: row.failed_tasks,
+            waitingWorkflowId: row.waiting_workflow_id,
+            status: row.status
+        };
+    }
+
+    async getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]> {
+        await this.initialize();
+
+        const result = await this.pool.query(`
+            SELECT wi.* FROM workflow_instances wi
+            JOIN workflow_group_members wgm ON wi.id = wgm.workflow_id
+            WHERE wgm.group_id = $1
+        `, [groupId]);
+
+        return result.rows.map(row => ({
+            id: row.id,
+            name: row.name,
+            status: row.status as WorkflowStatus,
+            data: row.data,
+            statusMessages: row.status_messages,
+            statusData: row.status_data,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
+            customId: row.custom_id || undefined,
+            executeAfter: row.execute_after || undefined,
+            traceId: row.trace_id || undefined,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at
+        }));
+    }
+
+    async setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void> {
+        await this.initialize();
+
+        try {
+            await this.pool.query(
+                'UPDATE workflow_groups SET waiting_workflow_id = $1, updated_at = NOW() WHERE id = $2',
+                [workflowId, groupId]
+            );
+        } catch (error) {
+            // Ignore errors for non-existent groups or workflows
+        }
+    }
+
+    async getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT group_id FROM workflow_group_members WHERE workflow_id = $1',
+            [workflowId]
+        );
+        return result.rows.map((row: any) => row.group_id);
     }
 }

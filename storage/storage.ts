@@ -1,5 +1,14 @@
 import { WorkflowInstance, WorkflowStatus, StepInstance, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from "../workflow";
 
+export interface WorkflowGroup {
+    id: string;
+    name?: string;
+    totalTasks: number;
+    completedTasks: number;
+    failedTasks: number;
+    waitingWorkflowId?: string;
+    status: 'active' | 'completed' | 'failed';
+}
 
 export interface WorkflowStorage {
     scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
@@ -19,4 +28,15 @@ export interface WorkflowStorage {
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
     extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
     extendStepLease(stepId: string, leasedUntil: Date): Promise<void>;
+
+    // Group management
+    createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string>;
+    addWorkflowToGroup(groupId: string, workflowId: string): Promise<void>;
+    updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void>;
+    incrementGroupCompletedTasks(groupId: string): Promise<void>;
+    incrementGroupFailedTasks(groupId: string): Promise<void>;
+    getWorkflowGroup(groupId: string): Promise<WorkflowGroup | null>;
+    getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]>;
+    setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void>;
+    getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]>;
 }

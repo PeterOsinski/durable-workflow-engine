@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DI } from "../utils/di";
 import { WorkflowData } from "./workflow-data";
+import { WaitType, WaitResult, WaitOptions } from "./wait-registry";
 
 export type WorkflowDataObject = Record<string, unknown>;
 
@@ -15,6 +16,7 @@ export const ScheduleWorkflowOptionsSchema = z.object({
 export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSchema>
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
+    workflowId: string
     getDeps(): T
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
@@ -23,6 +25,9 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     error(message: string, data?: Record<string, unknown>): Promise<void>
     complete(message: string, data?: Record<string, unknown>): Promise<void>
     abort(message: string, data?: Record<string, unknown>): Promise<void>
+    waitFor<Type extends WaitType>(type: Type, id: string, options?: WaitOptions): Promise<WaitResult<Type>>
+    createWorkflowGroup(name?: string): Promise<string>
+    addWorkflowToGroup(groupId: string, workflowId: string): Promise<void>
     logger: DI._Logger
 }
 
@@ -39,7 +44,7 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
     tracingContextExtractor?: (data: D) => Record<string, unknown>;
 }
 
-export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
+export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted' | 'waiting';
 export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
 
 export interface WorkflowInstance {
