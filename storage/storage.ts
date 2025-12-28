@@ -37,6 +37,6 @@ export interface WorkflowStorage {
     incrementGroupFailedTasks(groupId: string): Promise<void>;
     getWorkflowGroup(groupId: string): Promise<WorkflowGroup | null>;
     getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]>;
-    setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void>;
+    setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void>;
     getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]>;
 }

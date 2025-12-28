@@ -62,7 +62,7 @@ export interface WaitHandler<T extends WaitType> {
     type: T;
     checkCompletion(id: string, context: WorkflowStepContext<any, any>): Promise<WaitResult<T> | null>;
     setupWait(id: string, options: WaitOptions, context: WorkflowStepContext<any, any>): Promise<void>;
-    cancelWait(id: string, context: WorkflowStepContext<any, any>): Promise<void>;
+    cancelWait(id: string, context: { getDeps(): { storage: import('./storage/storage').WorkflowStorage } }): Promise<void>;
 }
 
 export class WaitRegistry {

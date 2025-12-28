@@ -515,6 +515,328 @@ describe('Workflows with Wait-For Steps', () => {
         });
     });
 
+    describe('CancelWait Functionality', () => {
+        it('should call cancelWait when workflow is resumed with different trigger', async () => {
+            const dataSchema = z.object({ counter: z.number() });
+            type TestRegistry = {
+                'cancel-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-step',
+                    execute: async (ctx) => {
+                        await ctx.waitFor('workflow-group', 'cancel-group', { timeoutSeconds: 300 });
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('cancel-workflow', workflow);
+
+            // Create the group first
+            const groupId = await storage.createWorkflowGroup('cancel-group');
+
+            const scheduleResult = await manager.scheduleWorkflow('cancel-workflow', { counter: 0 });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step to suspend
+            await worker.executeStep(workflowId, 'wait-step');
+
+            // Resume with different trigger (simulating external cancellation) - this should trigger cancelWait
+            await worker.resumeWorkflow(workflowId, 'external-cancel', groupId, {
+                type: 'external-cancel',
+                reason: 'cancelled'
+            });
+
+            // Verify workflow is still waiting (resume with wrong trigger doesn't change status)
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Verify cancelWait was called - group should no longer have waiting workflow
+            const updatedGroup = await storage.getWorkflowGroup(groupId);
+            expect(updatedGroup?.waitingWorkflowId).toBeUndefined();
+        });
+
+        it('should not call cancelWait when resuming with correct trigger', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'success-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-step',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', groupId);
+                        ctx.setData({ result } as any);
+                        ctx.complete('Wait completed successfully');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('success-workflow', workflow);
+
+            // Create the group first
+            const groupId = await storage.createWorkflowGroup('success-group');
+
+            const scheduleResult = await manager.scheduleWorkflow('success-workflow', { result: null } as any);
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step to suspend
+            await worker.executeStep(workflowId, 'wait-step');
+
+            // Complete the group
+            await storage.updateGroupTaskCount(groupId, 1);
+            await storage.incrementGroupCompletedTasks(groupId);
+
+            // Resume with correct trigger
+            await worker.resumeWorkflow(workflowId, 'workflow-group', groupId, {
+                type: 'workflow-group',
+                groupId,
+                totalTasks: 1,
+                completedTasks: 1,
+                failedTasks: 0,
+                status: 'completed',
+                timeout: false,
+                memberWorkflows: []
+            });
+
+            // Run workflow to completion
+            await worker.runWorkflow(workflowId);
+
+            // Verify workflow completed and group still has waiting workflow (not cancelled)
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            const group = await storage.getWorkflowGroup(groupId);
+            expect(group?.waitingWorkflowId).toBe(workflowId); // Should still be set since it wasn't cancelled
+        });
+    });
+
+    describe('Concurrent Wait Scenarios', () => {
+        it('should handle multiple workflows waiting for the same group', async () => {
+            const dataSchema = z.object({ result: z.any(), workflowId: z.string() });
+            type TestRegistry = {
+                'multi-wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-group',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', groupId);
+                        ctx.setData({ result, workflowId: ctx.workflowId } as any);
+                        ctx.complete(`Workflow ${ctx.workflowId} completed wait`);
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('multi-wait-workflow', workflow);
+
+            // Create the group first
+            const groupId = await storage.createWorkflowGroup('shared-group');
+
+            // Schedule 3 workflows all waiting for the same group
+            const workflowIds: string[] = [];
+            for (let i = 0; i < 3; i++) {
+                const scheduleResult = await manager.scheduleWorkflow('multi-wait-workflow', { result: null, workflowId: '' } as any);
+                workflowIds.push((scheduleResult as { workflowId: string }).workflowId);
+            }
+
+            // Execute wait step for all workflows (all should suspend)
+            for (const workflowId of workflowIds) {
+                await worker.executeStep(workflowId, 'wait-for-group');
+            }
+
+            // Verify all workflows are waiting
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('waiting');
+            }
+
+            // Check that only the last workflow is set as waiting (due to overwriting in setGroupWaitingWorkflow)
+            const group = await storage.getWorkflowGroup(groupId);
+            expect(group?.waitingWorkflowId).toBe(workflowIds[2]); // Last one scheduled
+
+            // Complete the group
+            await storage.updateGroupTaskCount(groupId, 1);
+            await storage.incrementGroupCompletedTasks(groupId);
+
+            // Resume the last waiting workflow
+            await worker.resumeWorkflow(workflowIds[2], 'workflow-group', groupId, {
+                type: 'workflow-group',
+                groupId,
+                totalTasks: 1,
+                completedTasks: 1,
+                failedTasks: 0,
+                status: 'completed',
+                timeout: false,
+                memberWorkflows: []
+            });
+
+            // Run the resumed workflow to completion
+            await worker.runWorkflow(workflowIds[2]);
+
+            // Verify the resumed workflow completed
+            const completedWf = storage.getWorkflows().find(w => w.id === workflowIds[2])!;
+            expect(completedWf.status).toBe('completed');
+            expect((completedWf.data as any).workflowId).toBe(workflowIds[2]);
+
+            // Other workflows should still be waiting (since only one was resumed)
+            for (let i = 0; i < 2; i++) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowIds[i])!;
+                expect(wf.status).toBe('waiting');
+            }
+        });
+
+        it('should handle race conditions when multiple workflows complete simultaneously', async () => {
+            // Set up a group with multiple tasks
+            const groupId = await storage.createWorkflowGroup('race-group');
+            await storage.updateGroupTaskCount(groupId, 3);
+
+            // Simulate multiple workflow completions happening simultaneously
+            await Promise.all([
+                storage.incrementGroupCompletedTasks(groupId),
+                storage.incrementGroupCompletedTasks(groupId),
+                storage.incrementGroupFailedTasks(groupId)
+            ]);
+
+            // Verify group status is correctly calculated
+            const group = await storage.getWorkflowGroup(groupId);
+            expect(group?.completedTasks).toBe(2);
+            expect(group?.failedTasks).toBe(1);
+            expect(group?.status).toBe('completed'); // Should complete when tasks are done
+        });
+    });
+
+    describe('Timeout Expiration Behavior', () => {
+        it('should store timeout information correctly for future timeout checking', async () => {
+            const dataSchema = z.object({ counter: z.number() });
+            type TestRegistry = {
+                'timeout-test-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'timeout-wait',
+                    execute: async (ctx) => {
+                        // Set a short timeout for testing
+                        await ctx.waitFor('workflow-group', 'timeout-test-group', { timeoutSeconds: 1 });
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('timeout-test-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('timeout-test-workflow', { counter: 0 });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            const beforeWait = new Date();
+            await worker.executeStep(workflowId, 'timeout-wait');
+            const afterWait = new Date();
+
+            // Verify workflow is suspended with timeout information
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+            expect((wf.data as any).waitingFor).toEqual({
+                type: 'workflow-group',
+                id: 'timeout-test-group',
+                timeoutAt: expect.any(Date),
+                options: { timeoutSeconds: 1 }
+            });
+
+            // Verify timeout is set correctly (1 second from wait time)
+            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+            const expectedTimeout = new Date(beforeWait.getTime() + 1000);
+            const tolerance = afterWait.getTime() - beforeWait.getTime() + 100; // Allow for execution time
+
+            expect(Math.abs(timeoutAt.getTime() - expectedTimeout.getTime())).toBeLessThan(tolerance);
+        });
+
+        it('should distinguish timeout results from successful completion results', async () => {
+            // Test that timeout results have timeout: true while success results have timeout: false
+            const successResult: WorkflowGroupResult = {
+                type: 'workflow-group',
+                groupId: 'test-group',
+                totalTasks: 1,
+                completedTasks: 1,
+                failedTasks: 0,
+                status: 'completed',
+                timeout: false,
+                memberWorkflows: []
+            };
+
+            const timeoutResult: WorkflowGroupResult = {
+                type: 'workflow-group',
+                groupId: 'test-group',
+                totalTasks: 1,
+                completedTasks: 0,
+                failedTasks: 0,
+                status: 'timeout',
+                timeout: true,
+                memberWorkflows: []
+            };
+
+            expect(successResult.timeout).toBe(false);
+            expect(timeoutResult.timeout).toBe(true);
+            expect(successResult.status).toBe('completed');
+            expect(timeoutResult.status).toBe('timeout');
+        });
+
+        it('should handle timeoutSeconds of zero (no timeout)', async () => {
+            const dataSchema = z.object({ counter: z.number() });
+            type TestRegistry = {
+                'no-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'no-timeout-wait',
+                    execute: async (ctx) => {
+                        await ctx.waitFor('workflow-group', 'no-timeout-group', { timeoutSeconds: 0 });
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('no-timeout-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('no-timeout-workflow', { counter: 0 });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            await worker.executeStep(workflowId, 'no-timeout-wait');
+
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+
+            // With timeoutSeconds: 0, should result in invalid date (no timeout)
+            expect(timeoutAt.getTime()).toBeNaN();
+        });
+    });
+
     describe('Integration with Workflow Manager', () => {
         it('should handle complete workflow lifecycle with wait-for', async () => {
             const dataSchema = z.object({

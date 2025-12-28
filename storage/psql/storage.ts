@@ -529,7 +529,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }));
     }
 
-    async setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void> {
+    async setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void> {
         await this.initialize();
 
         try {

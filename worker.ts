@@ -240,7 +240,23 @@ export class WorkflowWorker {
         }
 
         const waitingFor = (workflow.data as any).waitingFor;
-        if (!waitingFor || waitingFor.type !== triggerType || waitingFor.id !== triggerId) {
+        if (!waitingFor) {
+            return; // Not waiting
+        }
+
+        if (waitingFor.type !== triggerType || waitingFor.id !== triggerId) {
+            // Not waiting for this trigger - call cancelWait to clean up
+            const { waitRegistry } = await import('./wait-registry');
+            const handler = waitRegistry.get(waitingFor.type);
+            if (handler) {
+                try {
+                    await handler.cancelWait(waitingFor.id, {
+                        getDeps: () => ({ storage: this.storage })
+                    });
+                } catch (error) {
+                    this.logger.error("Failed to cancel wait", { workflowId, error: (error as Error).message });
+                }
+            }
             return; // Not waiting for this trigger
         }
 

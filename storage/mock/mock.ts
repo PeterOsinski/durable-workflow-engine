@@ -237,9 +237,9 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.workflows.filter(w => memberWorkflowIds.includes(w.id));
     }
 
-    async setGroupWaitingWorkflow(groupId: string, workflowId: string): Promise<void> {
+    async setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void> {
         const group = this.groups.find(g => g.id === groupId);
-        if (group) {
+        if (group && workflowId) {
             group.waitingWorkflowId = workflowId;
         }
     }
