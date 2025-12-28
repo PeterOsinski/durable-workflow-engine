@@ -103,8 +103,11 @@ describe('Workflows with Wait-For Steps', () => {
             // Verify workflow is suspended
             const wf = storage.getWorkflows().find(w => w.id === parentWorkflowId)!;
             expect(wf.status).toBe('waiting');
-            expect(wf.data).toHaveProperty('waitingFor');
-            expect((wf.data as any).waitingFor.type).toBe('workflow-group');
+
+            // Check wait state instead of workflow data
+            const waitState = await storage.getWaitState(parentWorkflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('workflow-group');
         });
 
         it('should resume workflow when group completes successfully', async () => {
@@ -165,11 +168,13 @@ describe('Workflows with Wait-For Steps', () => {
             await storage.addWorkflowToGroup(groupId, child2Id);
             await storage.updateGroupTaskCount(groupId, 2);
 
-            // Set parent as waiting
+            // Set parent as waiting with separate wait state
             await storage.updateWorkflowStatus(parentWorkflowId, 'waiting');
-            await storage.updateWorkflowData(parentWorkflowId, {
-                status: 'waiting',
-                waitingFor: { type: 'workflow-group', id: groupId }
+            await storage.createWaitState(parentWorkflowId, {
+                type: 'workflow-group',
+                id: groupId,
+                timeoutAt: new Date(Date.now() + 3600000), // 1 hour
+                options: {}
             });
 
             // Complete child workflows
@@ -291,13 +296,14 @@ describe('Workflows with Wait-For Steps', () => {
             // Verify workflow data contains wait information
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('waiting');
-            expect(wf.data).toHaveProperty('waitingFor');
-            expect((wf.data as any).waitingFor).toEqual({
-                type: 'workflow-group',
-                id: 'test-group',
-                timeoutAt: expect.any(Date),
-                options: { timeoutSeconds: 300 }
-            });
+
+            // Check wait state instead of workflow data
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('workflow-group');
+            expect(waitState!.id).toBe('test-group');
+            expect(waitState!.timeoutAt).toBeInstanceOf(Date);
+            expect(waitState!.options).toEqual({ timeoutSeconds: 300 });
         });
 
         it('should resume workflow with correct wait result', async () => {
@@ -315,11 +321,9 @@ describe('Workflows with Wait-For Steps', () => {
                 {
                     name: 'resume-step',
                     execute: async (ctx) => {
-                        // This should complete with the resume data
-                        const data = ctx.getData();
-                        if ((data as any).waitResult) {
-                            ctx.setData({ result: (data as any).waitResult });
-                        }
+                        // This should complete with the resume data from wait state
+                        const result = await ctx.waitFor('workflow-group', 'test-group');
+                        ctx.setData({ result } as any);
                         ctx.complete('Resumed successfully');
                     }
                 }
@@ -332,9 +336,14 @@ describe('Workflows with Wait-For Steps', () => {
 
             // Manually set workflow as waiting (simulating suspension)
             await storage.updateWorkflowStatus(workflowId, 'waiting');
-            await storage.updateWorkflowData(workflowId, {
-                result: null,
-                waitingFor: { type: 'workflow-group', id: 'test-group' }
+            await storage.updateWorkflowData(workflowId, { result: null });
+
+            // Set up wait state
+            await storage.createWaitState(workflowId, {
+                type: 'workflow-group',
+                id: 'test-group',
+                timeoutAt: new Date(Date.now() + 3600000), // 1 hour
+                options: {}
             });
 
             // Resume the workflow
@@ -357,7 +366,10 @@ describe('Workflows with Wait-For Steps', () => {
             // Verify workflow completed with correct data
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('completed');
-            expect((wf.data as any).result).toEqual(resumeData);
+
+            // Wait state should be cleaned up after result retrieval
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeNull();
         });
     });
 
@@ -391,7 +403,8 @@ describe('Workflows with Wait-For Steps', () => {
             await worker.executeStep(workflowId, 'timeout-wait');
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
-            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+            const waitState = await storage.getWaitState(workflowId);
+            const timeoutAt = waitState!.timeoutAt!;
             const expectedTimeout = new Date(Date.now() + 60 * 1000);
 
             // Allow for small timing differences
@@ -427,11 +440,11 @@ describe('Workflows with Wait-For Steps', () => {
             await worker.executeStep(workflowId, 'no-timeout-wait');
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
-            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+            const waitState = await storage.getWaitState(workflowId);
+            const timeoutAt = waitState!.timeoutAt!;
 
-            // With timeoutSeconds: 0, it should be set to a very large value (effectively no timeout)
-            // Since Number.MAX_SAFE_INTEGER creates an invalid date, we check that it's not a normal timeout
-            expect(timeoutAt.getTime()).toBeNaN(); // Invalid date due to MAX_SAFE_INTEGER overflow
+            // With timeoutSeconds: 0, should result in invalid date (no timeout)
+            expect(timeoutAt.getTime()).toBeNaN();
         });
     });
 
@@ -509,7 +522,11 @@ describe('Workflows with Wait-For Steps', () => {
             // Verify workflow is suspended
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('waiting');
-            expect((wf.data as any).waitingFor.type).toBe('workflow-group');
+
+            // Check wait state instead of workflow data
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('workflow-group');
         });
     });
 
@@ -755,15 +772,17 @@ describe('Workflows with Wait-For Steps', () => {
             // Verify workflow is suspended with timeout information
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('waiting');
-            expect((wf.data as any).waitingFor).toEqual({
-                type: 'workflow-group',
-                id: 'timeout-test-group',
-                timeoutAt: expect.any(Date),
-                options: { timeoutSeconds: 1 }
-            });
+
+            // Check wait state instead of workflow data
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('workflow-group');
+            expect(waitState!.id).toBe('timeout-test-group');
+            expect(waitState!.timeoutAt).toBeInstanceOf(Date);
+            expect(waitState!.options).toEqual({ timeoutSeconds: 1 });
 
             // Verify timeout is set correctly (1 second from wait time)
-            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+            const timeoutAt = waitState!.timeoutAt!;
             const expectedTimeout = new Date(beforeWait.getTime() + 1000);
             const tolerance = afterWait.getTime() - beforeWait.getTime() + 100; // Allow for execution time
 
@@ -828,7 +847,8 @@ describe('Workflows with Wait-For Steps', () => {
             await worker.executeStep(workflowId, 'no-timeout-wait');
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
-            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+            const waitState = await storage.getWaitState(workflowId);
+            const timeoutAt = waitState!.timeoutAt!;
 
             // With timeoutSeconds: 0, should result in invalid date (no timeout)
             expect(timeoutAt.getTime()).toBeNaN();

@@ -39,4 +39,17 @@ export interface WorkflowStorage {
     getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]>;
     setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void>;
     getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]>;
+
+    // Time delay management
+    createTimeDelay(delay: { id: string; workflowId: string; completionTime: Date; createdAt: Date }): Promise<void>;
+    getTimeDelay(delayId: string): Promise<{ id: string; workflowId: string; completionTime: Date; createdAt: Date } | null>;
+    getTimeDelaysDueBefore(dueBefore: Date): Promise<Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }>>;
+    deleteTimeDelay(delayId: string): Promise<void>;
+
+    // Wait state management (separate from workflow data)
+    createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: any }): Promise<void>;
+    getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null>;
+    updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date }>): Promise<void>;
+    deleteWaitState(workflowId: string): Promise<void>;
+    deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void>;
 }

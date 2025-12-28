@@ -85,6 +85,41 @@ export function createWorkflowGroupMembersTable(): string {
 }
 
 /**
+ * Generate schema creation SQL for time_delays table
+ */
+export function createTimeDelaysTable(): string {
+    return `
+        CREATE TABLE IF NOT EXISTS time_delays (
+            id VARCHAR(255) PRIMARY KEY,
+            workflow_id UUID NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
+            completion_time TIMESTAMP WITH TIME ZONE NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+    `;
+}
+
+/**
+ * Generate schema creation SQL for wait_states table
+ */
+export function createWaitStatesTable(): string {
+    return `
+        CREATE TABLE IF NOT EXISTS wait_states (
+            workflow_id UUID PRIMARY KEY REFERENCES workflow_instances(id) ON DELETE CASCADE,
+            wait_type VARCHAR(50) NOT NULL,
+            wait_id VARCHAR(255) NOT NULL,
+            timeout_at TIMESTAMP WITH TIME ZONE,
+            options JSONB,
+            status VARCHAR(50) NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'completed', 'cancelled')),
+            result JSONB,
+            completed_at TIMESTAMP WITH TIME ZONE,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+
+    `;
+}
+
+/**
  * Generate schema creation SQL for indexes
  */
 export function createIndexes(): string {
@@ -97,6 +132,8 @@ export function createIndexes(): string {
         CREATE INDEX IF NOT EXISTS idx_workflow_groups_waiting_workflow ON workflow_groups(waiting_workflow_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_group ON workflow_group_members(group_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_workflow ON workflow_group_members(workflow_id);
+        CREATE INDEX IF NOT EXISTS idx_time_delays_completion_time ON time_delays(completion_time);
+        CREATE INDEX IF NOT EXISTS idx_wait_states_timeout_at ON wait_states(timeout_at);
     `;
 }
 
@@ -109,6 +146,8 @@ export function generateSchemaSQL(): string[] {
         createStepInstancesTable(),
         createWorkflowGroupsTable(),
         createWorkflowGroupMembersTable(),
+        createTimeDelaysTable(),
+        createWaitStatesTable(),
         createIndexes()
     ];
 }

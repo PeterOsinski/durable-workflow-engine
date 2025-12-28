@@ -551,4 +551,140 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
         return result.rows.map((row: any) => row.group_id);
     }
+
+    // Time delay management methods
+    async createTimeDelay(delay: { id: string; workflowId: string; completionTime: Date; createdAt: Date }): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'INSERT INTO time_delays (id, workflow_id, completion_time, created_at) VALUES ($1, $2, $3, $4)',
+            [delay.id, delay.workflowId, delay.completionTime, delay.createdAt]
+        );
+    }
+
+    async getTimeDelay(delayId: string): Promise<{ id: string; workflowId: string; completionTime: Date; createdAt: Date } | null> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT id, workflow_id, completion_time, created_at FROM time_delays WHERE id = $1',
+            [delayId]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return {
+            id: row.id,
+            workflowId: row.workflow_id,
+            completionTime: row.completion_time,
+            createdAt: row.created_at
+        };
+    }
+
+    async getTimeDelaysDueBefore(dueBefore: Date): Promise<Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }>> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT id, workflow_id, completion_time, created_at FROM time_delays WHERE completion_time <= $1 ORDER BY completion_time',
+            [dueBefore]
+        );
+
+        return result.rows.map(row => ({
+            id: row.id,
+            workflowId: row.workflow_id,
+            completionTime: row.completion_time,
+            createdAt: row.created_at
+        }));
+    }
+
+    async deleteTimeDelay(delayId: string): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'DELETE FROM time_delays WHERE id = $1',
+            [delayId]
+        );
+    }
+
+    // Wait state management methods
+    async createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: any }): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'INSERT INTO wait_states (workflow_id, wait_type, wait_id, timeout_at, options, status) VALUES ($1, $2, $3, $4, $5, $6)',
+            [workflowId, waitInfo.type, waitInfo.id, waitInfo.timeoutAt, waitInfo.options, 'waiting']
+        );
+    }
+
+    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT wait_type, wait_id, timeout_at, options, status, result, completed_at FROM wait_states WHERE workflow_id = $1',
+            [workflowId]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return {
+            type: row.wait_type,
+            id: row.wait_id,
+            timeoutAt: row.timeout_at,
+            options: row.options,
+            status: row.status,
+            result: row.result,
+            completedAt: row.completed_at
+        };
+    }
+
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date }>): Promise<void> {
+        await this.initialize();
+
+        const setParts: string[] = [];
+        const values: any[] = [];
+        let paramIndex = 1;
+
+        if (updates.status !== undefined) {
+            setParts.push(`status = $${paramIndex++}`);
+            values.push(updates.status);
+        }
+        if (updates.result !== undefined) {
+            setParts.push(`result = $${paramIndex++}`);
+            values.push(updates.result);
+        }
+        if (updates.completedAt !== undefined) {
+            setParts.push(`completed_at = $${paramIndex++}`);
+            values.push(updates.completedAt);
+        }
+
+        if (setParts.length > 0) {
+            setParts.push('updated_at = NOW()');
+            const query = `UPDATE wait_states SET ${setParts.join(', ')} WHERE workflow_id = $${paramIndex}`;
+            values.push(workflowId);
+            await this.pool.query(query, values);
+        }
+    }
+
+    async deleteWaitState(workflowId: string): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'DELETE FROM wait_states WHERE workflow_id = $1',
+            [workflowId]
+        );
+    }
+
+    async deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'DELETE FROM wait_states WHERE status = $1 AND completed_at < $2',
+            ['completed', cutoffDate]
+        );
+    }
 }

@@ -50,6 +50,8 @@ describe('PsqlWorkflowStorage Implementation', () => {
     beforeEach(async () => {
         // Clean up test data between tests and recreate tables to ensure schema is up to date
         try {
+            await pool.query('DROP TABLE IF EXISTS wait_states');
+            await pool.query('DROP TABLE IF EXISTS time_delays');
             await pool.query('DROP TABLE IF EXISTS workflow_group_members');
             await pool.query('DROP TABLE IF EXISTS workflow_groups');
             await pool.query('DROP TABLE IF EXISTS step_instances');

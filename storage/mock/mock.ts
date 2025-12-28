@@ -250,6 +250,25 @@ export class MockWorkflowStorage implements WorkflowStorage {
             .map(m => m.groupId);
     }
 
+    // Time delay management methods
+    private timeDelays: Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }> = [];
+
+    async createTimeDelay(delay: { id: string; workflowId: string; completionTime: Date; createdAt: Date }): Promise<void> {
+        this.timeDelays.push(delay);
+    }
+
+    async getTimeDelay(delayId: string): Promise<{ id: string; workflowId: string; completionTime: Date; createdAt: Date } | null> {
+        return this.timeDelays.find(d => d.id === delayId) || null;
+    }
+
+    async getTimeDelaysDueBefore(dueBefore: Date): Promise<Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }>> {
+        return this.timeDelays.filter(d => d.completionTime <= dueBefore);
+    }
+
+    async deleteTimeDelay(delayId: string): Promise<void> {
+        this.timeDelays = this.timeDelays.filter(d => d.id !== delayId);
+    }
+
     // Helper methods for testing
     getWorkflows(): WorkflowInstance[] {
         return this.workflows;
@@ -265,5 +284,42 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     getGroupMembers(): { groupId: string; workflowId: string }[] {
         return this.groupMembers;
+    }
+
+    getTimeDelays(): Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }> {
+        return this.timeDelays;
+    }
+
+    // Wait state management
+    private waitStates: Map<string, { type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date }> = new Map();
+
+    async createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: any }): Promise<void> {
+        this.waitStates.set(workflowId, {
+            ...waitInfo,
+            status: 'waiting'
+        });
+    }
+
+    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
+        return this.waitStates.get(workflowId) || null;
+    }
+
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date }>): Promise<void> {
+        const existing = this.waitStates.get(workflowId);
+        if (existing) {
+            this.waitStates.set(workflowId, { ...existing, ...updates });
+        }
+    }
+
+    async deleteWaitState(workflowId: string): Promise<void> {
+        this.waitStates.delete(workflowId);
+    }
+
+    async deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void> {
+        for (const [workflowId, waitState] of this.waitStates.entries()) {
+            if (waitState.status === 'completed' && waitState.completedAt && waitState.completedAt < cutoffDate) {
+                this.waitStates.delete(workflowId);
+            }
+        }
     }
 }

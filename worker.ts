@@ -9,6 +9,7 @@ import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
+import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 
 export class WorkflowWorker {
     private running = true;
@@ -31,6 +32,7 @@ export class WorkflowWorker {
 
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
+        waitRegistry.register(new TimeDelayWaitHandler(this.storage));
     }
 
     async runLoop(): Promise<void> {
@@ -242,21 +244,21 @@ export class WorkflowWorker {
             return;
         }
 
-        const waitingFor = (workflow.data as any).waitingFor;
-        if (!waitingFor) {
+        const waitState = await this.storage.getWaitState(workflowId);
+        if (!waitState) {
             return; // Not waiting
         }
 
-        if (waitingFor.type !== triggerType || waitingFor.id !== triggerId) {
+        if (waitState.type !== triggerType || waitState.id !== triggerId) {
             // Not waiting for this trigger - call cancelWait to clean up
             const { waitRegistry } = await import('./wait-registry');
-            const handler = waitRegistry.get(waitingFor.type);
+            const handler = waitRegistry.get(waitState.type as WaitType);
             if (handler) {
                 try {
                     const handlerContext: WaitHandlerContext = {
                         workflowId
                     };
-                    await handler.cancelWait(waitingFor.id, handlerContext);
+                    await handler.cancelWait(waitState.id, handlerContext);
                 } catch (error) {
                     this.logger.error("Failed to cancel wait", { workflowId, error: (error as Error).message });
                 }
@@ -264,11 +266,11 @@ export class WorkflowWorker {
             return; // Not waiting for this trigger
         }
 
-        // Update workflow data with resume information
-        const { waitingFor: _, ...cleanData } = workflow.data;
-        await this.storage.updateWorkflowData(workflowId, {
-            ...cleanData,
-            waitResult: resumeData
+        // Store result in wait state instead of workflow data
+        await this.storage.updateWaitState(workflowId, {
+            status: 'completed',
+            result: resumeData,
+            completedAt: new Date()
         });
 
         // Mark as running so it gets picked up by the normal processing loop
@@ -453,9 +455,12 @@ export class WorkflowWorker {
                 id: string,
                 options: WaitOptions = {}
             ): Promise<WaitResult<T>> => {
-                // Check if wait has already been resolved (e.g., after resume)
-                if ((data as any).waitResult) {
-                    return (data as any).waitResult as WaitResult<T>;
+                // Check if wait has already been resolved (check wait state)
+                const waitState = await this.storage.getWaitState(workflowId);
+                if (waitState?.status === 'completed' && waitState.result) {
+                    // Clean up the completed wait state after returning result
+                    await this.storage.deleteWaitState(workflowId);
+                    return waitState.result as WaitResult<T>;
                 }
 
                 // Import waitRegistry here to avoid circular dependencies
@@ -481,21 +486,16 @@ export class WorkflowWorker {
                 const { getTimeoutSeconds } = await import('./wait-registry');
                 const timeoutSeconds = getTimeoutSeconds(options);
 
-                // Store wait information
-                await this.storage.updateWorkflowData(workflowId, {
-                    ...data,
-                    waitingFor: {
-                        type,
-                        id,
-                        timeoutAt: new Date(Date.now() + timeoutSeconds * 1000),
-                        options
-                    }
+                // Store wait state separately from workflow data
+                await this.storage.createWaitState(workflowId, {
+                    type,
+                    id,
+                    timeoutAt: timeoutSeconds > 0 ? new Date(Date.now() + timeoutSeconds * 1000) : undefined,
+                    options
                 });
 
                 // Mark workflow as waiting
                 await this.storage.updateWorkflowStatus(workflowId, 'waiting');
-
-                // Import WorkflowSuspendedError here to avoid circular dependencies
 
                 // Suspend execution
                 throw new WorkflowSuspendedError(`Waiting for ${type}: ${id}`);

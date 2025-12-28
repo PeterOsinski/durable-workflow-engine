@@ -1,6 +1,13 @@
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
 
+export interface CompletedWait {
+    workflowId: string;
+    waitType: WaitType;
+    waitId: string;
+    result: WaitResult<any>;
+}
+
 export interface WaitHandlerContext {
     workflowId?: string; // Only provided when available (for setupWait/cancelWait)
 }
@@ -8,6 +15,10 @@ export interface WaitHandlerContext {
 export interface WaitOptions {
     timeoutSeconds?: number;
     customData?: Record<string, unknown>;
+}
+
+export interface WaitMonitor {
+    resumeWorkflow(workflowId: string, waitType: WaitType, waitId: string, result: WaitResult<any>): Promise<void>;
 }
 
 /**
@@ -66,6 +77,10 @@ export interface WaitHandler<T extends WaitType> {
     checkCompletion(id: string, context: WaitHandlerContext): Promise<WaitResult<T> | null>;
     setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void>;
     cancelWait(id: string, context: WaitHandlerContext): Promise<void>;
+
+    // Optional: for handlers that need periodic monitoring
+    checkPendingWaits?(): Promise<CompletedWait[]>;
+    getCheckInterval?(): number; // milliseconds
 }
 
 export class WaitRegistry {
