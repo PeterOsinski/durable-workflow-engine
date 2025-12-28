@@ -1,6 +1,9 @@
-import { WorkflowStepContext } from './workflow';
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
+
+export interface WaitHandlerContext {
+    workflowId?: string; // Only provided when available (for setupWait/cancelWait)
+}
 
 export interface WaitOptions {
     timeoutSeconds?: number;
@@ -59,10 +62,10 @@ export type WaitResult<T extends WaitType> =
     never;
 
 export interface WaitHandler<T extends WaitType> {
-    type: T;
-    checkCompletion(id: string, context: WorkflowStepContext<any, any>): Promise<WaitResult<T> | null>;
-    setupWait(id: string, options: WaitOptions, context: WorkflowStepContext<any, any>): Promise<void>;
-    cancelWait(id: string, context: { getDeps(): { storage: import('./storage/storage').WorkflowStorage } }): Promise<void>;
+    readonly type: T;
+    checkCompletion(id: string, context: WaitHandlerContext): Promise<WaitResult<T> | null>;
+    setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void>;
+    cancelWait(id: string, context: WaitHandlerContext): Promise<void>;
 }
 
 export class WaitRegistry {

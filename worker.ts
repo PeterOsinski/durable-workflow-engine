@@ -7,7 +7,8 @@ import { DI } from '../utils/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptions, WaitResult, WaitType } from './wait-registry';
+import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry } from './wait-registry';
+import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 
 export class WorkflowWorker {
     private running = true;
@@ -28,6 +29,9 @@ export class WorkflowWorker {
         this.options.loopDelayMs = this.options.loopDelayMs || 5000
         this.options.leaseDurationMs = this.options.leaseDurationMs ?? 5 * 60 * 1000; // 5 minutes default
         this.options.heartbeatIntervalMs = this.options.heartbeatIntervalMs ?? 60 * 1000; // 1 minute default
+
+        // Register wait handlers with their dependencies
+        waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
     }
 
     async runLoop(): Promise<void> {
@@ -250,9 +254,10 @@ export class WorkflowWorker {
             const handler = waitRegistry.get(waitingFor.type);
             if (handler) {
                 try {
-                    await handler.cancelWait(waitingFor.id, {
-                        getDeps: () => ({ storage: this.storage })
-                    });
+                    const handlerContext: WaitHandlerContext = {
+                        workflowId
+                    };
+                    await handler.cancelWait(waitingFor.id, handlerContext);
                 } catch (error) {
                     this.logger.error("Failed to cancel wait", { workflowId, error: (error as Error).message });
                 }
@@ -462,13 +467,16 @@ export class WorkflowWorker {
                 }
 
                 // Check if already complete
-                const result = await handler.checkCompletion(id, ctx);
+                const handlerContext: WaitHandlerContext = {
+                    workflowId
+                };
+                const result = await handler.checkCompletion(id, handlerContext);
                 if (result) {
                     return result as WaitResult<T>;
                 }
 
                 // Not complete - setup waiting
-                await handler.setupWait(id, options, ctx);
+                await handler.setupWait(id, options, handlerContext);
 
                 // Import getTimeoutSeconds here to avoid circular dependencies
                 const { getTimeoutSeconds } = await import('./wait-registry');

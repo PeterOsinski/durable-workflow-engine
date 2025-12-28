@@ -1,15 +1,17 @@
-import { WaitHandler, WaitType, WorkflowGroupResult, WaitOptions, waitRegistry, getTimeoutSeconds } from '../wait-registry';
-import { WorkflowStepContext } from '../workflow';
+import { WaitHandler, WorkflowGroupResult, WaitOptions, WaitHandlerContext } from '../wait-registry';
+import { WorkflowStorage } from '../storage/storage';
 
 export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
     readonly type = 'workflow-group';
 
-    async checkCompletion(groupId: string, ctx: WorkflowStepContext<any, any>): Promise<WorkflowGroupResult | null> {
-        const group = await ctx.getDeps().storage.getWorkflowGroup(groupId);
+    constructor(private storage: WorkflowStorage) { }
+
+    async checkCompletion(groupId: string, ctx: WaitHandlerContext): Promise<WorkflowGroupResult | null> {
+        const group = await this.storage.getWorkflowGroup(groupId);
         if (!group) return null;
 
         if (group.status === 'completed' || group.status === 'failed') {
-            const memberWorkflows = await ctx.getDeps().storage.getWorkflowsInGroup(groupId);
+            const memberWorkflows = await this.storage.getWorkflowsInGroup(groupId);
             return {
                 type: 'workflow-group',
                 groupId,
@@ -25,16 +27,13 @@ export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
         return null; // Not complete yet
     }
 
-    async setupWait(groupId: string, options: WaitOptions, ctx: WorkflowStepContext<any, any>): Promise<void> {
+    async setupWait(groupId: string, options: WaitOptions, ctx: WaitHandlerContext): Promise<void> {
         // Set this workflow as waiting for the group
-        await ctx.getDeps().storage.setGroupWaitingWorkflow(groupId, ctx.workflowId);
+        await this.storage.setGroupWaitingWorkflow(groupId, ctx.workflowId || null);
     }
 
-    async cancelWait(groupId: string, ctx: WorkflowStepContext<any, any>): Promise<void> {
+    async cancelWait(groupId: string, ctx: WaitHandlerContext): Promise<void> {
         // Remove this workflow from waiting for the group
-        await ctx.getDeps().storage.setGroupWaitingWorkflow(groupId, null);
+        await this.storage.setGroupWaitingWorkflow(groupId, null);
     }
 }
-
-// Register the handler
-waitRegistry.register(new WorkflowGroupWaitHandler());
