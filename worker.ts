@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions, StepStatus } from './workflow';
+import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions, StepStatus, WorkflowStatus } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
@@ -10,6 +10,7 @@ import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+import { WorkflowStateMachine } from './workflow-state-machine';
 
 export class WorkflowWorker {
     private running = true;
@@ -237,6 +238,20 @@ export class WorkflowWorker {
         this.logger.info("No more active work")
     }
 
+    // Update workflow status with validation (business logic layer)
+    async updateWorkflowStatusWithValidation(workflowId: string, newStatus: WorkflowStatus): Promise<void> {
+        const workflow = await this.storage.getWorkflowInstance(workflowId);
+        if (!workflow) {
+            throw new Error(`Workflow ${workflowId} not found`);
+        }
+
+        // Validate the transition
+        WorkflowStateMachine.validateTransition(workflow.status, newStatus);
+
+        // Then call simple storage update
+        await this.storage.updateWorkflowStatus(workflowId, newStatus);
+    }
+
     // Resume a suspended workflow with wait results
     async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData?: any): Promise<void> {
         const workflow = await this.storage.getWorkflowInstance(workflowId);
@@ -274,7 +289,7 @@ export class WorkflowWorker {
         });
 
         // Mark as running so it gets picked up by the normal processing loop
-        await this.storage.updateWorkflowStatus(workflowId, 'running');
+        await this.updateWorkflowStatusWithValidation(workflowId, 'running');
 
         this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
     }
@@ -495,7 +510,7 @@ export class WorkflowWorker {
                 });
 
                 // Mark workflow as waiting
-                await this.storage.updateWorkflowStatus(workflowId, 'waiting');
+                await this.updateWorkflowStatusWithValidation(workflowId, 'waiting');
 
                 // Suspend execution
                 throw new WorkflowSuspendedError(`Waiting for ${type}: ${id}`);
@@ -523,7 +538,8 @@ export class WorkflowWorker {
                 this.logger.info("Helper method called", { stepName: step.stepName, helperMethodCalled, message });
                 await this.storage.updateStepStatus(step.id, status);
                 await this.storage.updateStepStatusMessage(step.id, message, data);
-                await this.storage.updateWorkflowStatus(workflowId, status);
+                // Use validated status update to prevent invalid transitions
+                await this.updateWorkflowStatusWithValidation(workflowId, status);
                 await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
                 await this.storage.abortRemainingSteps(workflowId, step.id);
             } else {
