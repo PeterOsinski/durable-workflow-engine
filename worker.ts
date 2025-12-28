@@ -10,7 +10,7 @@ import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
-import { WorkflowStateMachine } from './workflow-state-machine';
+import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 
 export class WorkflowWorker {
     private running = true;
@@ -252,6 +252,15 @@ export class WorkflowWorker {
         await this.storage.updateWorkflowStatus(workflowId, newStatus);
     }
 
+    // Update step status with validation (business logic layer)
+    async updateStepStatusWithValidation(stepId: string, currentStatus: StepStatus, newStatus: StepStatus): Promise<void> {
+        // Validate the transition
+        StepStateMachine.validateTransition(currentStatus, newStatus);
+
+        // Then call simple storage update
+        await this.storage.updateStepStatus(stepId, newStatus);
+    }
+
     // Resume a suspended workflow with wait results
     async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData?: any): Promise<void> {
         const workflow = await this.storage.getWorkflowInstance(workflowId);
@@ -392,7 +401,7 @@ export class WorkflowWorker {
         const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
         if (!stepDef) {
             this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
-            await this.storage.updateStepStatus(step.id, 'failed');
+            await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
             await this.storage.updateStepStatusMessage(step.id, 'Step definition not found');
             return;
         }
@@ -400,7 +409,7 @@ export class WorkflowWorker {
         // Get current workflow data
         const wfInstance = await this.storage.getWorkflowInstance(workflowId);
         if (!wfInstance) {
-            await this.storage.updateStepStatus(step.id, 'failed');
+            await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
             await this.storage.updateStepStatusMessage(step.id, 'Workflow instance not found');
             return;
         }
@@ -536,21 +545,21 @@ export class WorkflowWorker {
                 }
                 const { message, data } = helperMethodData!
                 this.logger.info("Helper method called", { stepName: step.stepName, helperMethodCalled, message });
-                await this.storage.updateStepStatus(step.id, status);
+                await this.updateStepStatusWithValidation(step.id, step.status, status);
                 await this.storage.updateStepStatusMessage(step.id, message, data);
                 // Use validated status update to prevent invalid transitions
                 await this.updateWorkflowStatusWithValidation(workflowId, status);
                 await this.storage.updateWorkflowStatusMessage(workflowId, message, data);
                 await this.storage.abortRemainingSteps(workflowId, step.id);
             } else {
-                await this.storage.updateStepStatus(step.id, 'completed');
+                await this.updateStepStatusWithValidation(step.id, step.status, 'completed');
                 this.logger.info("Step completed", { stepName: step.stepName });
             }
 
         } catch (error) {
             if ((error as Error).message.includes('terminated') || (error as Error).message.includes('completed') || (error as Error).message.includes('aborted')) {
                 // Mark step as failed before re-throwing
-                await this.storage.updateStepStatus(step.id, 'failed');
+                await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
                 await this.storage.updateStepStatusMessage(step.id, (error as Error).message);
                 throw error;
             }
@@ -568,7 +577,7 @@ export class WorkflowWorker {
                 await this.storage.scheduleStepRetry(step.id, retryAfter);
                 this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
             } else {
-                await this.storage.updateStepStatus(step.id, 'failed');
+                await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
                 const errorMessage = (error as Error).message;
                 await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });

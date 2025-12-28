@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { WorkflowStateMachine } from './workflow-state-machine';
+import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 
 describe('WorkflowStateMachine', () => {
     describe('canTransition', () => {
@@ -72,6 +72,79 @@ describe('WorkflowStateMachine', () => {
         it('should throw for invalid transitions', () => {
             expect(() => WorkflowStateMachine.validateTransition('completed', 'running')).toThrow('Invalid workflow status transition: completed → running');
             expect(() => WorkflowStateMachine.validateTransition('failed', 'completed')).toThrow('Invalid workflow status transition: failed → completed');
+        });
+    });
+});
+
+describe('StepStateMachine', () => {
+    describe('canTransition', () => {
+        it('should allow valid transitions', () => {
+            expect(StepStateMachine.canTransition('pending', 'running')).toBe(true);
+            expect(StepStateMachine.canTransition('pending', 'completed')).toBe(true);
+            expect(StepStateMachine.canTransition('pending', 'failed')).toBe(true);
+            expect(StepStateMachine.canTransition('pending', 'aborted')).toBe(true);
+            expect(StepStateMachine.canTransition('running', 'completed')).toBe(true);
+            expect(StepStateMachine.canTransition('running', 'failed')).toBe(true);
+            expect(StepStateMachine.canTransition('running', 'aborted')).toBe(true);
+            expect(StepStateMachine.canTransition('running', 'retry')).toBe(true);
+            expect(StepStateMachine.canTransition('retry', 'running')).toBe(true);
+        });
+
+        it('should allow idempotent transitions (same status)', () => {
+            expect(StepStateMachine.canTransition('completed', 'completed')).toBe(true);
+            expect(StepStateMachine.canTransition('failed', 'failed')).toBe(true);
+            expect(StepStateMachine.canTransition('running', 'running')).toBe(true);
+        });
+
+        it('should reject invalid transitions', () => {
+            expect(StepStateMachine.canTransition('completed', 'running')).toBe(false);
+            expect(StepStateMachine.canTransition('failed', 'completed')).toBe(false);
+            expect(StepStateMachine.canTransition('aborted', 'retry')).toBe(false);
+            expect(StepStateMachine.canTransition('retry', 'completed')).toBe(false);
+        });
+
+        it('should reject transitions from terminal states', () => {
+            expect(StepStateMachine.canTransition('completed', 'failed')).toBe(false);
+            expect(StepStateMachine.canTransition('failed', 'aborted')).toBe(false);
+            expect(StepStateMachine.canTransition('aborted', 'completed')).toBe(false);
+        });
+    });
+
+    describe('isTerminal', () => {
+        it('should identify terminal states', () => {
+            expect(StepStateMachine.isTerminal('completed')).toBe(true);
+            expect(StepStateMachine.isTerminal('failed')).toBe(true);
+            expect(StepStateMachine.isTerminal('aborted')).toBe(true);
+        });
+
+        it('should identify non-terminal states', () => {
+            expect(StepStateMachine.isTerminal('pending')).toBe(false);
+            expect(StepStateMachine.isTerminal('running')).toBe(false);
+            expect(StepStateMachine.isTerminal('retry')).toBe(false);
+        });
+    });
+
+    describe('getValidTransitions', () => {
+        it('should return valid transitions for each state', () => {
+            expect(StepStateMachine.getValidTransitions('pending')).toEqual(['running', 'completed', 'failed', 'aborted']);
+            expect(StepStateMachine.getValidTransitions('running')).toEqual(['completed', 'failed', 'aborted', 'retry']);
+            expect(StepStateMachine.getValidTransitions('retry')).toEqual(['running']);
+            expect(StepStateMachine.getValidTransitions('completed')).toEqual([]);
+            expect(StepStateMachine.getValidTransitions('failed')).toEqual([]);
+            expect(StepStateMachine.getValidTransitions('aborted')).toEqual([]);
+        });
+    });
+
+    describe('validateTransition', () => {
+        it('should not throw for valid transitions', () => {
+            expect(() => StepStateMachine.validateTransition('pending', 'running')).not.toThrow();
+            expect(() => StepStateMachine.validateTransition('running', 'completed')).not.toThrow();
+            expect(() => StepStateMachine.validateTransition('completed', 'completed')).not.toThrow();
+        });
+
+        it('should throw for invalid transitions', () => {
+            expect(() => StepStateMachine.validateTransition('completed', 'running')).toThrow('Invalid step status transition: completed → running');
+            expect(() => StepStateMachine.validateTransition('failed', 'completed')).toThrow('Invalid step status transition: failed → completed');
         });
     });
 });

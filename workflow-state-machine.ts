@@ -1,4 +1,52 @@
-import { WorkflowStatus } from './workflow';
+import { WorkflowStatus, StepStatus } from './workflow';
+
+export class StepStateMachine {
+    private static readonly transitions: Record<StepStatus, StepStatus[]> = {
+        pending: ['running', 'completed', 'failed', 'aborted'], // Allow direct completion/failure/abort for error conditions
+        running: ['completed', 'failed', 'aborted', 'retry'],
+        retry: ['running'],
+        completed: [], // terminal state
+        failed: [],    // terminal state
+        aborted: []    // terminal state
+    };
+
+    /**
+     * Check if a transition from one status to another is valid
+     */
+    static canTransition(from: StepStatus, to: StepStatus): boolean {
+        // Allow any transition to the same status (idempotent updates)
+        if (from === to) {
+            return true;
+        }
+
+        const validTransitions = this.transitions[from] || [];
+        return validTransitions.includes(to);
+    }
+
+    /**
+     * Check if a status is a terminal state (no further transitions allowed)
+     */
+    static isTerminal(status: StepStatus): boolean {
+        const validTransitions = this.transitions[status] || [];
+        return validTransitions.length === 0;
+    }
+
+    /**
+     * Get all valid next states for a given status
+     */
+    static getValidTransitions(from: StepStatus): StepStatus[] {
+        return [...(this.transitions[from] || [])];
+    }
+
+    /**
+     * Validate a status transition and throw an error if invalid
+     */
+    static validateTransition(from: StepStatus, to: StepStatus): void {
+        if (!this.canTransition(from, to)) {
+            throw new Error(`Invalid step status transition: ${from} → ${to}`);
+        }
+    }
+}
 
 export class WorkflowStateMachine {
     private static readonly transitions: Record<WorkflowStatus, WorkflowStatus[]> = {
