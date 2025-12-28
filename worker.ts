@@ -454,7 +454,9 @@ export class WorkflowWorker {
                 // Not complete - setup waiting
                 await handler.setupWait(id, options, ctx);
 
-                const timeoutSeconds = handler.getTimeoutSeconds(options);
+                // Import getTimeoutSeconds here to avoid circular dependencies
+                const { getTimeoutSeconds } = await import('./wait-registry');
+                const timeoutSeconds = getTimeoutSeconds(options);
 
                 // Store wait information
                 await this.storage.updateWorkflowData(workflowId, {

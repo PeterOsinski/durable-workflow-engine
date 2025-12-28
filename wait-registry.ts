@@ -7,6 +7,19 @@ export interface WaitOptions {
     customData?: Record<string, unknown>;
 }
 
+/**
+ * Shared utility function for calculating timeout seconds across all wait handlers.
+ * Returns Number.MAX_SAFE_INTEGER for zero or negative values (effectively no timeout).
+ */
+export function getTimeoutSeconds(options: WaitOptions): number {
+    // If timeoutSeconds is zero or negative, don't set a timeout (return large number)
+    const timeoutSeconds = options.timeoutSeconds;
+    if (timeoutSeconds !== undefined && timeoutSeconds <= 0) {
+        return Number.MAX_SAFE_INTEGER; // Effectively no timeout
+    }
+    return timeoutSeconds || 3600; // 1 hour default
+}
+
 export interface WorkflowGroupResult {
     type: 'workflow-group';
     groupId: string;
@@ -50,7 +63,6 @@ export interface WaitHandler<T extends WaitType> {
     checkCompletion(id: string, context: WorkflowStepContext<any, any>): Promise<WaitResult<T> | null>;
     setupWait(id: string, options: WaitOptions, context: WorkflowStepContext<any, any>): Promise<void>;
     cancelWait(id: string, context: WorkflowStepContext<any, any>): Promise<void>;
-    getTimeoutSeconds(options: WaitOptions): number;
 }
 
 export class WaitRegistry {

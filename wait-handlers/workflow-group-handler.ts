@@ -1,4 +1,4 @@
-import { WaitHandler, WaitType, WorkflowGroupResult, WaitOptions, waitRegistry } from '../wait-registry';
+import { WaitHandler, WaitType, WorkflowGroupResult, WaitOptions, waitRegistry, getTimeoutSeconds } from '../wait-registry';
 import { WorkflowStepContext } from '../workflow';
 
 export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
@@ -33,15 +33,6 @@ export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
     async cancelWait(groupId: string, ctx: WorkflowStepContext<any, any>): Promise<void> {
         // Remove this workflow from waiting for the group
         await ctx.getDeps().storage.setGroupWaitingWorkflow(groupId, null);
-    }
-
-    getTimeoutSeconds(options: WaitOptions): number {
-        // If timeoutSeconds is zero or negative, don't set a timeout (return large number)
-        const timeoutSeconds = options.timeoutSeconds;
-        if (timeoutSeconds !== undefined && timeoutSeconds <= 0) {
-            return Number.MAX_SAFE_INTEGER; // Effectively no timeout
-        }
-        return timeoutSeconds || 3600; // 1 hour default
     }
 }
 
