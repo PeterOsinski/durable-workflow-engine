@@ -42,6 +42,7 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
     } as unknown as DI._Logger;
 
     const context: WorkflowStepContext<T, D, Registry> = {
+        workflowId: 'mock-workflow-id',
         getDeps: () => options.deps,
         getData: () => currentData,
         setData: async (data: D) => {
@@ -53,6 +54,18 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
             scheduledWorkflows.push({ name, data });
             return { workflowId: `mock-${String(name)}-${Date.now()}` };
         },
+        findWorkflow(id, customId) {
+            throw new Error('Not implemented')
+        },
+        waitFor: async (type, id, options) => {
+            throw new Error('Not implemented - use real workflow context for waitFor testing')
+        },
+        createWorkflowGroup: async (name) => {
+            return `mock-group-${Date.now()}`;
+        },
+        addWorkflowToGroup: async (groupId, workflowId) => {
+            // Mock implementation - do nothing
+        },
         error: async (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow terminated by step error: ${message}`);
         },
@@ -61,9 +74,6 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
         },
         abort: async (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow aborted by step: ${message}`);
-        },
-        findWorkflow(id, customId) {
-            throw new Error('Not implemented')
         },
         logger: mockLogger
     };

@@ -47,6 +47,7 @@ export class WorkflowGroupManager {
             completedTasks: group.completedTasks,
             failedTasks: group.failedTasks,
             status: group.status,
+            timeout: false,
             memberWorkflows: await this.storage.getWorkflowsInGroup(group.id)
         };
 
