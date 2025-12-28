@@ -14,7 +14,6 @@ export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
     private logger: Logger;
-    private groupManager: any; // WorkflowGroupManager
 
     constructor(
         private storage: WorkflowStorage,

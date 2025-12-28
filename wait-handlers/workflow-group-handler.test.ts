@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { WorkflowGroupWaitHandler } from './workflow-group-handler';
 import { MockWorkflowStorage } from '../storage/mock/mock';
-import { WorkflowGroupResult, WaitHandlerContext } from '../wait-registry';
+import { WaitHandlerContext } from '../wait-registry';
 
 describe('WorkflowGroupWaitHandler', () => {
     let mockStorage: MockWorkflowStorage;
