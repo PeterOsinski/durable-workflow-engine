@@ -8,8 +8,6 @@ import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
 import { WorkflowSuspendedError } from './workflow-errors';
 import { WorkflowGroupResult } from './wait-registry';
-// Import wait handlers to ensure they are registered
-import './wait-handlers/workflow-group-handler';
 
 describe('Workflows with Wait-For Steps', () => {
     let storage: MockWorkflowStorage;
@@ -31,8 +29,8 @@ describe('Workflows with Wait-For Steps', () => {
             };
 
             // Parent workflow that waits for children
-            const parentWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const parentWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
             parentWorkflow.setSteps([
@@ -74,8 +72,8 @@ describe('Workflows with Wait-For Steps', () => {
             ]);
 
             // Simple child workflow
-            const childWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const childWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
             childWorkflow.setSteps([
@@ -117,8 +115,8 @@ describe('Workflows with Wait-For Steps', () => {
             };
 
             // Parent workflow
-            const parentWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const parentWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
             parentWorkflow.setSteps([
@@ -132,8 +130,8 @@ describe('Workflows with Wait-For Steps', () => {
             ]);
 
             // Child workflow
-            const childWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const childWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
             childWorkflow.setSteps([
@@ -267,8 +265,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -308,8 +306,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'resume-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -370,8 +368,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -406,8 +404,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'no-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -444,8 +442,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'error-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -478,8 +476,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'completed-group-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -522,8 +520,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'cancel-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -568,8 +566,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'success-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -629,8 +627,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'multi-wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -730,8 +728,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'timeout-test-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -808,8 +806,8 @@ describe('Workflows with Wait-For Steps', () => {
                 'no-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
             };
 
-            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -850,8 +848,8 @@ describe('Workflows with Wait-For Steps', () => {
             };
 
             // Coordinator workflow that manages workers
-            const coordinatorWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const coordinatorWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
@@ -901,8 +899,8 @@ describe('Workflows with Wait-For Steps', () => {
             ]);
 
             // Worker workflow
-            const workerWorkflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
-                { storage },
+            const workerWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
                 new BasicWorkflowData(dataSchema)
             );
 
