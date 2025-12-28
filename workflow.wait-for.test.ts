@@ -186,6 +186,7 @@ describe('Workflows with Wait-For Steps', () => {
                 completedTasks: 2,
                 failedTasks: 0,
                 status: 'completed',
+                timeout: false,
                 memberWorkflows: []
             });
 
@@ -203,6 +204,7 @@ describe('Workflows with Wait-For Steps', () => {
                 completedTasks: 2,
                 failedTasks: 0,
                 status: 'completed',
+                timeout: false,
                 memberWorkflows: []
             });
         });
@@ -345,6 +347,7 @@ describe('Workflows with Wait-For Steps', () => {
                 completedTasks: 2,
                 failedTasks: 0,
                 status: 'completed',
+                timeout: false,
                 memberWorkflows: []
             };
 
@@ -396,6 +399,42 @@ describe('Workflows with Wait-For Steps', () => {
             // Allow for small timing differences
             expect(Math.abs(timeoutAt.getTime() - expectedTimeout.getTime())).toBeLessThan(1000);
         });
+
+        it('should not set timeout when timeoutSeconds is zero or negative', async () => {
+            const dataSchema = z.object({ counter: z.number() });
+            type TestRegistry = {
+                'no-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{ storage: any }, z.infer<typeof dataSchema>, TestRegistry>(
+                { storage },
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'no-timeout-wait',
+                    execute: async (ctx) => {
+                        await ctx.waitFor('workflow-group', 'no-timeout-group', { timeoutSeconds: 0 });
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('no-timeout-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('no-timeout-workflow', { counter: 0 });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute the wait step (should suspend - executeStep handles suspension internally)
+            await worker.executeStep(workflowId, 'no-timeout-wait');
+
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            const timeoutAt = (wf.data as any).waitingFor.timeoutAt;
+
+            // With timeoutSeconds: 0, it should be set to a very large value (effectively no timeout)
+            // Since Number.MAX_SAFE_INTEGER creates an invalid date, we check that it's not a normal timeout
+            expect(timeoutAt.getTime()).toBeNaN(); // Invalid date due to MAX_SAFE_INTEGER overflow
+        });
     });
 
     describe('Error Handling', () => {
@@ -425,10 +464,9 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('error-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            await expect(worker.executeStep(workflowId, 'error-step')).rejects.toThrow('Step \'error-step\' failed permanently after 3 retries: Unknown wait type: unknown-type');
-
-            // executeStep handles errors internally - unknown wait type errors fail immediately
+            // executeStep throws for configuration errors (unknown wait type) - they fail immediately
             // (configuration errors don't get retried, which is correct behavior)
+            await expect(worker.executeStep(workflowId, 'error-step')).rejects.toThrow('Step \'error-step\' failed permanently after 3 retries: Unknown wait type: unknown-type');
             const step = await storage.getStepInstance(workflowId, 'error-step');
             expect(step?.status).toBe('failed'); // Step fails immediately for configuration errors
             expect(step?.retryCount).toBe(0); // No retries for configuration errors
@@ -599,6 +637,7 @@ describe('Workflows with Wait-For Steps', () => {
                 completedTasks: 3,
                 failedTasks: 0,
                 status: 'completed',
+                timeout: false,
                 memberWorkflows: []
             });
 

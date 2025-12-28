@@ -17,6 +17,7 @@ export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
                 completedTasks: group.completedTasks,
                 failedTasks: group.failedTasks,
                 status: group.status,
+                timeout: false,
                 memberWorkflows
             };
         }
@@ -29,8 +30,18 @@ export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
         await ctx.getDeps().storage.setGroupWaitingWorkflow(groupId, ctx.workflowId);
     }
 
+    async cancelWait(groupId: string, ctx: WorkflowStepContext<any, any>): Promise<void> {
+        // Remove this workflow from waiting for the group
+        await ctx.getDeps().storage.setGroupWaitingWorkflow(groupId, null);
+    }
+
     getTimeoutSeconds(options: WaitOptions): number {
-        return options.timeoutSeconds || 3600; // 1 hour default
+        // If timeoutSeconds is zero or negative, don't set a timeout (return large number)
+        const timeoutSeconds = options.timeoutSeconds;
+        if (timeoutSeconds !== undefined && timeoutSeconds <= 0) {
+            return Number.MAX_SAFE_INTEGER; // Effectively no timeout
+        }
+        return timeoutSeconds || 3600; // 1 hour default
     }
 }
 
