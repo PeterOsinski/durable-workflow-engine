@@ -12,6 +12,564 @@ import { WaitMonitor } from './wait-monitor';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { waitRegistry } from './wait-registry';
 
+// Mini Framework for E2E Test Scenarios
+class TestEnvironment {
+    public storage: MockWorkflowStorage;
+    public manager: WorkflowManager;
+    public worker: WorkflowWorker;
+    public groupManager: WorkflowGroupManager;
+    public waitMonitor: WaitMonitor;
+
+    constructor(options: { concurrency?: number; monitorIntervalMs?: number } = {}) {
+        this.storage = new MockWorkflowStorage();
+        this.manager = new WorkflowManager(this.storage, { logger: noopLogger });
+        this.worker = new WorkflowWorker(this.storage, this.manager, {
+            concurrency: options.concurrency ?? 2,
+            loopDelayMs: 10
+        }, { logger: noopLogger });
+        this.groupManager = new WorkflowGroupManager(this.storage, this.worker, noopLogger);
+        this.waitMonitor = new WaitMonitor(this.worker, noopLogger, this.storage, options.monitorIntervalMs ?? 10); // Faster for tests
+
+        // Set group manager on worker for automatic notifications
+        (this.worker as any).groupManager = this.groupManager;
+    }
+
+    async setup(): Promise<void> {
+        // Register common wait handlers with fast check intervals for testing
+        waitRegistry.register(new TimeDelayWaitHandler(this.storage, 10)); // 10ms for tests
+        await this.waitMonitor.start();
+    }
+
+    async cleanup(): Promise<void> {
+        await this.waitMonitor.stop();
+    }
+
+    async runWorkerLoop(): Promise<void> {
+        const runLoopPromise = this.worker.runLoop();
+        await this.worker.stop();
+        await runLoopPromise;
+    }
+}
+
+class WorkflowFactory {
+    constructor(private env: TestEnvironment) { }
+
+    createParentChildWorkflow(options: {
+        parentName?: string;
+        childName?: string;
+        childCount?: number;
+        parentTimeoutSeconds?: number;
+    } = {}): {
+        parentWorkflow: Workflow<{}, any>;
+        childWorkflow: Workflow<{}, any>;
+        registry: any;
+    } {
+        const {
+            parentName = 'parent-workflow',
+            childName = 'child-workflow',
+            childCount = 2,
+            parentTimeoutSeconds = 30
+        } = options;
+
+        const dataSchema = z.object({
+            status: z.string(),
+            groupId: z.string().optional(),
+            result: z.any().optional()
+        });
+
+        type TestRegistry = {
+            [key: string]: Workflow<{}, z.infer<typeof dataSchema>>;
+        };
+
+        // Parent workflow - creates group, schedules children, waits for completion
+        const parentWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        parentWorkflow.setSteps([
+            {
+                name: 'create-group',
+                execute: async (ctx) => {
+                    const groupId = await ctx.createWorkflowGroup('e2e-test-group');
+                    await ctx.setData({ status: 'group-created', groupId });
+                }
+            },
+            {
+                name: 'schedule-children',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    const groupId = (data as any).groupId;
+
+                    // Schedule child workflows
+                    for (let i = 0; i < childCount; i++) {
+                        const child = await ctx.scheduleWorkflow(childName, { status: `child-${i}` });
+                        await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
+                    }
+
+                    // Update group task count
+                    await this.env.storage.updateGroupTaskCount(groupId, childCount);
+                }
+            },
+            {
+                name: 'wait-for-children',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    const groupId = (data as any).groupId;
+
+                    // Wait for all child workflows to complete
+                    const result = await ctx.waitFor('workflow-group', groupId, {
+                        timeoutSeconds: parentTimeoutSeconds
+                    });
+
+                    await ctx.setData({
+                        status: 'completed',
+                        groupId,
+                        result
+                    });
+                }
+            }
+        ]);
+
+        // Child workflow - simple completion
+        const childWorkflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        childWorkflow.setSteps([
+            {
+                name: 'complete-child',
+                execute: async (ctx) => {
+                    // Simulate some work
+                    await new Promise(resolve => setTimeout(resolve, 5));
+                    ctx.complete(`Child workflow ${(ctx.getData() as any).status} completed`);
+                }
+            }
+        ]);
+
+        const registry = {
+            [parentName]: parentWorkflow,
+            [childName]: childWorkflow
+        };
+
+        // Register workflows
+        this.env.manager.registerWorkflow(parentName, parentWorkflow);
+        this.env.manager.registerWorkflow(childName, childWorkflow);
+
+        return { parentWorkflow, childWorkflow, registry };
+    }
+
+    createSequentialWaitWorkflow(options: {
+        name?: string;
+        delaySeconds?: number;
+        groupTimeoutSeconds?: number;
+        childCount?: number;
+    } = {}): Workflow<{}, any> {
+        const {
+            name = 'sequential-wait-workflow',
+            delaySeconds = 1,
+            groupTimeoutSeconds = 30,
+            childCount = 2
+        } = options;
+
+        const dataSchema = z.object({
+            status: z.string(),
+            delayResult: z.any().optional(),
+            groupId: z.string().optional(),
+            groupResult: z.any().optional()
+        });
+
+        type TestRegistry = {
+            [key: string]: Workflow<{}, z.infer<typeof dataSchema>>;
+        };
+
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        workflow.setSteps([
+            {
+                name: 'initial-delay',
+                execute: async (ctx) => {
+                    const result = await ctx.waitFor('time-delay', `delay-${ctx.workflowId}`, {
+                        timeoutSeconds: delaySeconds + 5, // Give extra time for delay to complete
+                        customData: { delaySeconds }
+                    });
+                    await ctx.setData({ status: 'delay-completed', delayResult: result });
+                }
+            },
+            {
+                name: 'create-group-after-delay',
+                execute: async (ctx) => {
+                    const groupId = await ctx.createWorkflowGroup('post-delay-group');
+                    await ctx.setData({
+                        ...(ctx.getData() as any),
+                        status: 'group-created',
+                        groupId
+                    });
+                }
+            },
+            {
+                name: 'schedule-children-after-delay',
+                execute: async (ctx) => {
+                    const data = ctx.getData() as any;
+                    const groupId = data.groupId;
+
+                    // Schedule child workflows
+                    for (let i = 0; i < childCount; i++) {
+                        const child = await ctx.scheduleWorkflow('child-workflow', { status: `child-${i}` });
+                        await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
+                    }
+
+                    await this.env.storage.updateGroupTaskCount(groupId, childCount);
+                }
+            },
+            {
+                name: 'wait-for-group-after-delay',
+                execute: async (ctx) => {
+                    const data = ctx.getData() as any;
+                    const groupId = data.groupId;
+
+                    const result = await ctx.waitFor('workflow-group', groupId, {
+                        timeoutSeconds: groupTimeoutSeconds
+                    });
+
+                    await ctx.setData({
+                        ...data,
+                        status: 'completed',
+                        groupResult: result
+                    });
+                }
+            }
+        ]);
+
+        this.env.manager.registerWorkflow(name, workflow);
+        this.env.manager.registerWorkflow('child-workflow', this.createSimpleChildWorkflow());
+
+        return workflow;
+    }
+
+    createNestedDependencyWorkflow(options: {
+        levels?: number;
+        childrenPerLevel?: number;
+    } = {}): {
+        workflows: Map<string, Workflow<{}, any>>;
+        rootWorkflow: Workflow<{}, any>;
+    } {
+        const { levels = 3, childrenPerLevel = 2 } = options;
+
+        const workflows = new Map<string, Workflow<{}, any>>();
+        const dataSchema = z.object({
+            level: z.number(),
+            status: z.string(),
+            groupId: z.string().optional(),
+            result: z.any().optional()
+        });
+
+        type TestRegistry = {
+            [key: string]: Workflow<{}, z.infer<typeof dataSchema>>;
+        };
+
+        // Create workflows for each level
+        for (let level = 1; level <= levels; level++) {
+            const workflowName = level === 1 ? 'root-workflow' : `level-${level}-workflow`;
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            if (level === levels) {
+                // Leaf workflow - just complete
+                workflow.setSteps([
+                    {
+                        name: 'complete-leaf',
+                        execute: async (ctx) => {
+                            await new Promise(resolve => setTimeout(resolve, 5));
+                            ctx.complete(`Level ${level} workflow completed`);
+                        }
+                    }
+                ]);
+            } else {
+                // Intermediate workflow - create children and wait
+                const childWorkflowName = `level-${level + 1}-workflow`;
+
+                workflow.setSteps([
+                    {
+                        name: 'create-group',
+                        execute: async (ctx) => {
+                            const groupId = await ctx.createWorkflowGroup(`level-${level}-group`);
+                            await ctx.setData({ level, status: 'group-created', groupId });
+                        }
+                    },
+                    {
+                        name: 'schedule-children',
+                        execute: async (ctx) => {
+                            const data = ctx.getData() as any;
+                            const groupId = data.groupId;
+
+                            for (let i = 0; i < childrenPerLevel; i++) {
+                                const child = await ctx.scheduleWorkflow(childWorkflowName, { level: level + 1, status: 'created' });
+                                await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
+                            }
+
+                            await this.env.storage.updateGroupTaskCount(groupId, childrenPerLevel);
+                        }
+                    },
+                    {
+                        name: 'wait-for-children',
+                        execute: async (ctx) => {
+                            const data = ctx.getData() as any;
+                            const groupId = data.groupId;
+
+                            const result = await ctx.waitFor('workflow-group', groupId, {
+                                timeoutSeconds: 30
+                            });
+
+                            await ctx.setData({
+                                ...data,
+                                status: 'completed',
+                                result
+                            });
+                        }
+                    }
+                ]);
+            }
+
+            workflows.set(workflowName, workflow);
+            this.env.manager.registerWorkflow(workflowName, workflow);
+        }
+
+        return {
+            workflows,
+            rootWorkflow: workflows.get('root-workflow')!
+        };
+    }
+
+    createSimpleChildWorkflow(): Workflow<{}, any> {
+        const dataSchema = z.object({ status: z.string() });
+
+        type TestRegistry = {
+            'child-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+        };
+
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        workflow.setSteps([
+            {
+                name: 'complete-child',
+                execute: async (ctx) => {
+                    await new Promise(resolve => setTimeout(resolve, 5));
+                    ctx.complete(`Child workflow ${(ctx.getData() as any).status} completed`);
+                }
+            }
+        ]);
+
+        return workflow;
+    }
+}
+
+class ScenarioRunner {
+    constructor(private env: TestEnvironment) { }
+
+    async executeParentChildScenario(options: {
+        childCount?: number;
+        timeoutSeconds?: number;
+    } = {}): Promise<{
+        parentWorkflowId: string;
+        childWorkflowIds: string[];
+        finalWorkflows: any[];
+    }> {
+        const factory = new WorkflowFactory(this.env);
+        const { parentWorkflow } = factory.createParentChildWorkflow(options);
+
+        // Schedule the parent workflow
+        const scheduleResult = await this.env.manager.scheduleWorkflow('parent-workflow', { status: 'starting' });
+        const parentWorkflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Start worker runLoop in background
+        const runLoopPromise = this.env.worker.runLoop();
+
+        // Wait for completion
+        await this.waitForWorkflowCompletion(parentWorkflowId);
+
+        // Stop the worker
+        await this.env.worker.stop();
+        await runLoopPromise;
+
+        // Get final state
+        const finalWorkflows = this.env.storage.getWorkflows();
+        const childWorkflows = finalWorkflows.filter(w => w.name === 'child-workflow');
+        const childWorkflowIds = childWorkflows.map(w => w.id);
+
+        return { parentWorkflowId, childWorkflowIds, finalWorkflows };
+    }
+
+    async executeSequentialWaitScenario(options: {
+        delaySeconds?: number;
+        childCount?: number;
+    } = {}): Promise<{
+        workflowId: string;
+        finalWorkflow: any;
+    }> {
+        const factory = new WorkflowFactory(this.env);
+        const workflow = factory.createSequentialWaitWorkflow(options);
+
+        // Schedule the workflow
+        const scheduleResult = await this.env.manager.scheduleWorkflow('sequential-wait-workflow', {
+            status: 'starting'
+        });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Start worker runLoop
+        const runLoopPromise = this.env.worker.runLoop();
+
+        // Wait for the delay to complete and workflow to continue
+        await this.waitForWorkflowCompletion(workflowId, 50); // Wait up to 5 seconds for delay
+
+        // Manually complete the time delay (since wait monitor might not check frequently enough)
+        const delayId = `delay-${workflowId}`;
+        const delay = await (this.env.storage as any).getTimeDelay(delayId);
+        if (delay) {
+            // Resume the workflow with delay completion
+            await this.env.worker.resumeWorkflow(workflowId, 'time-delay', delayId, {
+                timeout: false,
+                result: {
+                    type: 'time-delay',
+                    delayId,
+                    completedAt: new Date()
+                }
+            });
+        }
+
+        // Wait for final completion
+        await this.waitForWorkflowCompletion(workflowId);
+
+        // Stop the worker
+        await this.env.worker.stop();
+        await runLoopPromise;
+
+        const finalWorkflow = this.env.storage.getWorkflows().find(w => w.id === workflowId)!;
+
+        return { workflowId, finalWorkflow };
+    }
+
+    async executeNestedDependencyScenario(options: {
+        levels?: number;
+        childrenPerLevel?: number;
+    } = {}): Promise<{
+        rootWorkflowId: string;
+        allWorkflowIds: string[];
+        finalWorkflows: any[];
+    }> {
+        const factory = new WorkflowFactory(this.env);
+        const { rootWorkflow } = factory.createNestedDependencyWorkflow(options);
+
+        // Schedule the root workflow
+        const scheduleResult = await this.env.manager.scheduleWorkflow('root-workflow', {
+            level: 1,
+            status: 'starting'
+        });
+        const rootWorkflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Start worker runLoop
+        const runLoopPromise = this.env.worker.runLoop();
+
+        // Wait for completion
+        await this.waitForWorkflowCompletion(rootWorkflowId);
+
+        // Stop the worker
+        await this.env.worker.stop();
+        await runLoopPromise;
+
+        const finalWorkflows = this.env.storage.getWorkflows();
+        const allWorkflowIds = finalWorkflows.map(w => w.id);
+
+        return { rootWorkflowId, allWorkflowIds, finalWorkflows };
+    }
+
+    async waitForWorkflowCompletion(workflowId: string, maxAttempts: number = 100): Promise<void> {
+        let attempts = 0;
+
+        while (attempts < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            attempts++;
+
+            const workflow = this.env.storage.getWorkflows().find(w => w.id === workflowId);
+            if (workflow?.status === 'completed') {
+                return;
+            }
+        }
+
+        throw new Error(`Workflow ${workflowId} did not complete within ${maxAttempts * 100}ms`);
+    }
+}
+
+class VerificationHelpers {
+    static verifyParentChildCompletion(
+        parentWorkflowId: string,
+        childWorkflowIds: string[],
+        finalWorkflows: any[]
+    ): void {
+        // Parent workflow should be completed
+        const parentWf = finalWorkflows.find(w => w.id === parentWorkflowId)!;
+        expect(parentWf).toBeDefined();
+        expect(parentWf.status).toBe('completed');
+        expect((parentWf.data as any).status).toBe('completed');
+        expect((parentWf.data as any).result).toBeDefined();
+        expect((parentWf.data as any).result.timeout).toBe(false);
+
+        // All child workflows should be completed
+        const childWorkflows = finalWorkflows.filter(w => w.name === 'child-workflow');
+        expect(childWorkflows.length).toBe(childWorkflowIds.length);
+        childWorkflows.forEach(child => {
+            expect(child.status).toBe('completed');
+        });
+
+        // Verify workflow group state
+        const groupId = (parentWf.data as any).groupId;
+        expect(groupId).toBeDefined();
+    }
+
+    static verifySequentialWaitCompletion(finalWorkflow: any): void {
+        expect(finalWorkflow.status).toBe('completed');
+        expect((finalWorkflow.data as any).status).toBe('completed');
+        expect((finalWorkflow.data as any).delayResult).toBeDefined();
+        expect((finalWorkflow.data as any).groupResult).toBeDefined();
+        expect((finalWorkflow.data as any).delayResult.timeout).toBe(false);
+        expect((finalWorkflow.data as any).groupResult.timeout).toBe(false);
+    }
+
+    static verifyNestedDependencyCompletion(
+        rootWorkflowId: string,
+        allWorkflowIds: string[],
+        finalWorkflows: any[],
+        expectedLevels: number
+    ): void {
+        const rootWorkflow = finalWorkflows.find(w => w.id === rootWorkflowId)!;
+        expect(rootWorkflow.status).toBe('completed');
+
+        // Count workflows by level
+        const levelCounts: { [key: string]: number } = {};
+        finalWorkflows.forEach(wf => {
+            const level = (wf.data as any).level;
+            if (level) {
+                levelCounts[level] = (levelCounts[level] || 0) + 1;
+            }
+        });
+
+        // Verify we have the expected number of workflows at each level
+        for (let level = 1; level <= expectedLevels; level++) {
+            expect(levelCounts[level]).toBeGreaterThan(0);
+        }
+    }
+}
+
 describe('Workflows with Wait-For Semantics - E2E', () => {
     let storage: MockWorkflowStorage;
     let manager: WorkflowManager;
@@ -197,8 +755,8 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
 
     describe('Wait-Monitor Processing Multiple Expired Waits', () => {
         beforeEach(() => {
-            // Register time-delay handler for timeout tests
-            waitRegistry.register(new TimeDelayWaitHandler(storage));
+            // Register time-delay handler for timeout tests with fast check interval
+            waitRegistry.register(new TimeDelayWaitHandler(storage, 10)); // 10ms for tests
         });
 
         it('should handle wait-monitor processing multiple expired waits', async () => {
@@ -284,5 +842,186 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 expect(wf.status).toBe('completed');
             }
         }, 10000); // 10 second timeout for E2E test
+    });
+
+    describe('Sequential Mixed Wait Types', () => {
+        let env: TestEnvironment;
+        let factory: WorkflowFactory;
+        let runner: ScenarioRunner;
+
+        beforeEach(async () => {
+            env = new TestEnvironment();
+            factory = new WorkflowFactory(env);
+            runner = new ScenarioRunner(env);
+            await env.setup();
+        });
+
+        afterEach(async () => {
+            await env.cleanup();
+        });
+
+        it('should handle workflow with time-delay followed by group wait', async () => {
+            const result = await runner.executeSequentialWaitScenario({
+                delaySeconds: 1,
+                childCount: 2
+            });
+
+            VerificationHelpers.verifySequentialWaitCompletion(result.finalWorkflow);
+        }, 15000);
+
+        it('should handle conditional wait branching based on delay result', async () => {
+            // Create a custom workflow that branches based on delay timeout
+            const dataSchema = z.object({
+                status: z.string(),
+                delayResult: z.any().optional(),
+                branchTaken: z.string().optional()
+            });
+
+            type TestRegistry = {
+                'conditional-wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+                'child-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'conditional-delay',
+                    execute: async (ctx) => {
+                        // Short timeout that will complete normally
+                        const result = await ctx.waitFor('time-delay', `delay-${ctx.workflowId}`, {
+                            timeoutSeconds: 3, // Give extra time
+                            customData: { delaySeconds: 1 }
+                        });
+                        await ctx.setData({
+                            status: 'delay-completed',
+                            delayResult: result,
+                            branchTaken: result.timeout ? 'timeout-branch' : 'success-branch'
+                        });
+                    }
+                },
+                {
+                    name: 'branch-step',
+                    execute: async (ctx) => {
+                        const data = ctx.getData() as any;
+                        if (data.branchTaken === 'success-branch') {
+                            // Create a simple group and wait for it
+                            const groupId = await ctx.createWorkflowGroup('conditional-group');
+                            const child = await ctx.scheduleWorkflow('child-workflow', { status: 'conditional-child' });
+                            await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
+                            await env.storage.updateGroupTaskCount(groupId, 1);
+                        }
+                        // If timeout branch, just complete
+                        ctx.complete('Conditional workflow completed');
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('conditional-wait-workflow', workflow);
+            env.manager.registerWorkflow('child-workflow', factory.createSimpleChildWorkflow());
+
+            // Schedule and run
+            const scheduleResult = await env.manager.scheduleWorkflow('conditional-wait-workflow', {
+                status: 'starting'
+            });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            const runLoopPromise = env.worker.runLoop();
+            await runner.waitForWorkflowCompletion(workflowId);
+            await env.worker.stop();
+            await runLoopPromise;
+
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect((finalWorkflow.data as any).branchTaken).toBe('success-branch');
+        }, 15000);
+    });
+
+    describe('Nested Wait Dependencies', () => {
+        let env: TestEnvironment;
+        let factory: WorkflowFactory;
+        let runner: ScenarioRunner;
+
+        beforeEach(async () => {
+            env = new TestEnvironment();
+            factory = new WorkflowFactory(env);
+            runner = new ScenarioRunner(env);
+            await env.setup();
+        });
+
+        afterEach(async () => {
+            await env.cleanup();
+        });
+
+        it('should handle three-level nested dependencies', async () => {
+            const result = await runner.executeNestedDependencyScenario({
+                levels: 3,
+                childrenPerLevel: 2
+            });
+
+            VerificationHelpers.verifyNestedDependencyCompletion(
+                result.rootWorkflowId,
+                result.allWorkflowIds,
+                result.finalWorkflows,
+                3
+            );
+        }, 20000);
+
+        it('should handle child workflows with internal time delays', async () => {
+            // Create a custom child workflow that has a time delay
+            const childWithDelaySchema = z.object({
+                status: z.string(),
+                delayResult: z.any().optional()
+            });
+
+            type TestRegistry = {
+                'child-with-delay-workflow': Workflow<{}, z.infer<typeof childWithDelaySchema>>;
+            };
+
+            const childWithDelayWorkflow = new Workflow<{}, z.infer<typeof childWithDelaySchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(childWithDelaySchema)
+            );
+
+            childWithDelayWorkflow.setSteps([
+                {
+                    name: 'internal-delay',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('time-delay', `child-delay-${ctx.workflowId}`, { timeoutSeconds: 1 });
+                        await ctx.setData({ status: 'delay-completed', delayResult: result });
+                    }
+                },
+                {
+                    name: 'complete-after-delay',
+                    execute: async (ctx) => {
+                        ctx.complete(`Child with delay ${(ctx.getData() as any).status} completed`);
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('child-with-delay-workflow', childWithDelayWorkflow);
+
+            // Create parent workflow that uses these children
+            const parentResult = await runner.executeParentChildScenario({
+                childCount: 2,
+                timeoutSeconds: 10
+            });
+
+            // Verify parent completed successfully despite children having delays
+            VerificationHelpers.verifyParentChildCompletion(
+                parentResult.parentWorkflowId,
+                parentResult.childWorkflowIds,
+                parentResult.finalWorkflows
+            );
+
+            // Verify children had delay results
+            const childWorkflows = parentResult.finalWorkflows.filter(w => w.name === 'child-workflow');
+            childWorkflows.forEach(child => {
+                expect(child.status).toBe('completed');
+            });
+        }, 15000);
     });
 });

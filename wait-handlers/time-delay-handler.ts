@@ -11,10 +11,13 @@ export interface TimeDelay {
 export class TimeDelayWaitHandler implements WaitHandler<'time-delay'> {
     readonly type = 'time-delay';
 
-    constructor(private storage: WorkflowStorage) { }
+    constructor(
+        private storage: WorkflowStorage,
+        private checkIntervalMs: number = 60 * 1000 // Default 1 minute
+    ) { }
 
     getCheckInterval(): number {
-        return 1 * 60 * 1000; // Check every 5 minutes
+        return this.checkIntervalMs;
     }
 
     async checkPendingWaits(): Promise<CompletedWait[]> {
