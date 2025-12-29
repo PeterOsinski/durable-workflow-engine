@@ -32,13 +32,28 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         const now = new Date();
-        const pending = this.workflows
-            .filter(w => w.status === 'pending' &&
+        const available = this.workflows
+            .filter(w =>
+                // Normal pending workflows
+                (w.status === 'pending') ||
+                // Running workflows with expired leases
+                (w.status === 'running' && (!w.leasedUntil || w.leasedUntil < now))
+            )
+            .filter(w =>
+                // Must satisfy executeAfter condition
                 (!w.executeAfter || w.executeAfter <= now) &&
-                (!workflowName || w.name === workflowName))
+                // Must match workflow name filter if provided
+                (!workflowName || w.name === workflowName)
+            )
             .slice(0, limit);
-        pending.forEach(w => w.status = 'running');
-        return pending;
+
+        // Set status to running and add lease
+        available.forEach(w => {
+            w.status = 'running';
+            w.leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
+        });
+
+        return available;
     }
 
     async updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void> {
@@ -77,11 +92,23 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
         const now = new Date();
-        const pending = this.steps
-            .filter(s => s.workflowId === workflowId && s.status === 'pending' && (!s.retryAfter || s.retryAfter < now))
+        const available = this.steps
+            .filter(s => s.workflowId === workflowId &&
+                // Normal pending steps
+                (s.status === 'pending') ||
+                // Running steps with expired leases
+                (s.status === 'running' && (!s.leasedUntil || s.leasedUntil < now))
+            )
+            .filter(s => !s.retryAfter || s.retryAfter < now)
             .slice(0, limit);
-        pending.forEach(s => s.status = 'running');
-        return pending;
+
+        // Set status to running and add lease
+        available.forEach(s => {
+            s.status = 'running';
+            s.leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
+        });
+
+        return available;
     }
 
     async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
@@ -158,17 +185,19 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
-        // Mock implementation - just mark as updated
+        // Mock implementation - update the lease
         const wf = this.workflows.find(w => w.id === workflowId);
         if (wf) {
+            wf.leasedUntil = leasedUntil;
             wf.updatedAt = new Date();
         }
     }
 
     async extendStepLease(stepId: string, leasedUntil: Date): Promise<void> {
-        // Mock implementation - just mark as updated
+        // Mock implementation - update the lease
         const step = this.steps.find(s => s.id === stepId);
         if (step) {
+            step.leasedUntil = leasedUntil;
             step.updatedAt = new Date();
         }
     }

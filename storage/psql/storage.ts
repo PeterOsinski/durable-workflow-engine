@@ -68,10 +68,12 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     created_at,
                     updated_at
                 FROM workflow_instances
-                WHERE status = $1 AND
+                WHERE (status = $1 OR (
+                    status = $2 AND (leased_until IS NULL OR leased_until < Now()))
+                ) AND
                     (execute_after IS NULL OR execute_after <= Now())`;
 
-            const params: any[] = ['pending'];
+            const params: any[] = ['pending', 'running'];
 
             if (workflowName) {
                 query += ' AND name = $' + (params.length + 1);
@@ -109,6 +111,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 customId: row.custom_id || undefined,
                 executeAfter: row.execute_after || undefined,
                 traceId: row.trace_id || undefined,
+                leasedUntil: row.leased_until || undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at
             }));
@@ -253,7 +256,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.pool.query(
-            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, created_at, updated_at FROM workflow_instances WHERE id = $1',
+            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
 
@@ -274,6 +277,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
             traceId: row.trace_id || undefined,
+            leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
@@ -286,7 +290,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             return null;
         }
 
-        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, created_at, updated_at FROM workflow_instances WHERE ';
+        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at FROM workflow_instances WHERE ';
         const params: any[] = [];
         const conditions: string[] = [];
 
@@ -321,6 +325,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
             traceId: row.trace_id || undefined,
+            leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         };
@@ -524,6 +529,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
             traceId: row.trace_id || undefined,
+            leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
         }));

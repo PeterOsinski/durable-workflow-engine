@@ -199,6 +199,32 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(0);
             });
+
+            it('should pull workflows with expired leases', async () => {
+                // Schedule and pull a workflow to make it running with a lease
+                await storage.scheduleWorkflow('lease-test', { data: 1 });
+                const firstPull = await storage.pullPendingWorkflows(1);
+                expect(firstPull).toHaveLength(1);
+                expect(firstPull[0].status).toBe('running');
+
+                // Verify it has a lease and can't be pulled again immediately
+                const workflowId = firstPull[0].id;
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.leasedUntil).toBeDefined();
+
+                const secondPull = await storage.pullPendingWorkflows(10);
+                expect(secondPull).toHaveLength(0);
+
+                // Simulate lease expiration by extending it to past time
+                const pastTime = new Date(Date.now() - 60000); // 1 minute ago
+                await storage.extendWorkflowLease(workflowId, pastTime);
+
+                // Now the workflow should be available for lease takeover
+                const thirdPull = await storage.pullPendingWorkflows(10);
+                expect(thirdPull).toHaveLength(1);
+                expect(thirdPull[0].id).toBe(workflowId);
+                expect(thirdPull[0].status).toBe('running');
+            });
         });
 
         describe('updateWorkflowStatus', () => {

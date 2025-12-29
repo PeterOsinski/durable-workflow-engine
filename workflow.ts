@@ -59,6 +59,7 @@ export interface WorkflowInstance {
     customId?: string;
     executeAfter?: Date;
     traceId?: string;
+    leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -74,6 +75,7 @@ export interface StepInstance {
     retryCount: number;
     retryDelayMs: number;
     retryAfter?: Date;
+    leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;
 }
