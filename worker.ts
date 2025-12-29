@@ -319,11 +319,6 @@ export class WorkflowWorker {
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
-        // Ensure workflow has a traceId (for backward compatibility)
-        if (!wf.traceId) {
-            wf.traceId = randomUUID();
-            this.logger.info("Generated traceId for existing workflow", { workflowId: wf.id, traceId: wf.traceId });
-        }
 
         this.tracer?.startWorkflow(wf.id, wf.name, wf.traceId);
 

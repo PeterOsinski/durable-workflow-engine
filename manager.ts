@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
 import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow } from './workflow';
 import { DI } from '../utils/di';
+import { randomUUID } from 'crypto';
 
 const workflowStepSchema = z.object({
     name: z.string().min(1),
@@ -56,12 +57,19 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
             return { error: `Workflow '${String(name)}' not found` };
         }
 
+        if (!options) {
+            options = {}
+        }
+
+        if (!options?.traceId) {
+            options.traceId = randomUUID()
+        }
+
         try {
 
             if (options) {
                 ScheduleWorkflowOptionsSchema.parse(options, { reportInput: true })
             }
-
             this.deps.logger.info("Scheduling workflow", { name, options })
             const result = await this.storage.scheduleWorkflow(name as string, initialData as any, options);
             if (result.workflowId) {

@@ -55,6 +55,21 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.executeAfter).toBeUndefined();
             });
+
+            it('should store traceId when provided', async () => {
+                const traceId = '550e8400-e29b-41d4-a716-446655440000'; // Valid UUID
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { traceId });
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.traceId).toBe(traceId);
+            });
+
+            it('should allow traceId to be undefined', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.traceId).toBeUndefined();
+            });
         });
 
         describe('pullPendingWorkflows', () => {

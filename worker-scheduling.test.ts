@@ -202,7 +202,7 @@ describe('WorkflowWorker - Scheduling & Trace IDs', () => {
         expect(parentWorkflow.traceId).toBe(childWorkflow.traceId);
     });
 
-    it('should assign traceId to existing workflows without one', async () => {
+    it('should assign traceId when scheduling workflow through manager', async () => {
         const dataSchema = z.object({ counter: z.number() });
         type TestRegistry = {
             'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
@@ -223,32 +223,26 @@ describe('WorkflowWorker - Scheduling & Trace IDs', () => {
 
         manager.registerWorkflow('test-workflow', workflow);
 
-        // Manually create a workflow without traceId (simulating existing data)
-        const workflowId = 'legacy-workflow';
-        const legacyWorkflow: WorkflowInstance = {
-            id: workflowId,
-            name: 'test-workflow',
-            status: 'pending',
-            data: { counter: 0 },
-            retryCount: 0,
-            retryDelayMs: 1000,
-            createdAt: new Date(),
-            updatedAt: new Date()
-            // No traceId - simulating legacy workflow
-        };
+        // Schedule workflow through manager without providing traceId
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-        // Manually add to storage and create steps
-        (storage as any).workflows.push(legacyWorkflow);
-        await storage.createStepInstances(workflowId, [{ name: 'increment', data: { counter: 0 } }]);
+        // Verify workflow was created in storage WITH traceId assigned by manager
+        const scheduledWorkflow = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(scheduledWorkflow).toBeDefined();
+        expect(scheduledWorkflow.traceId).toBeDefined(); // Manager assigns traceId
+        expect(typeof scheduledWorkflow.traceId).toBe('string');
+        expect(scheduledWorkflow.traceId!.length).toBeGreaterThan(0);
 
+        const managerAssignedTraceId = scheduledWorkflow.traceId;
+
+        // Run workflow through worker (should not reassign traceId since it already exists)
         await worker.runWorkflow(workflowId);
 
-        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
-        expect(wf.status).toBe('completed');
-        expect(wf.traceId).toBeDefined();
-        expect(typeof wf.traceId).toBe('string');
-        // The data won't be updated because the step data is separate from workflow data
-        // expect(wf.data).toEqual({ counter: 1 });
+        // Verify traceId was preserved and workflow completed
+        const completedWorkflow = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(completedWorkflow.status).toBe('completed');
+        expect(completedWorkflow.traceId).toBe(managerAssignedTraceId); // Same traceId as assigned by manager
     });
 
     it('should allow explicit traceId in scheduleWorkflow options', async () => {

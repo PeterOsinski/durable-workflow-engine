@@ -750,6 +750,27 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 expect(childWorkflows.some(c => c.id === wf.id)).toBe(true);
             });
 
+            // Verify traceId generation, persistence, and propagation
+            // 1. Parent workflow should have a generated traceId
+            expect(parentWf.traceId).toBeDefined();
+            expect(typeof parentWf.traceId).toBe('string');
+            expect(parentWf.traceId!.length).toBeGreaterThan(0);
+
+            // 2. All child workflows should have the same traceId as parent (inherited)
+            childWorkflows.forEach(child => {
+                expect(child.traceId).toBeDefined();
+                expect(child.traceId).toBe(parentWf.traceId);
+            });
+
+            // 3. Verify traceIds persist in storage (not just in memory)
+            const retrievedParent = await storage.getWorkflowInstance(parentWorkflowId);
+            expect(retrievedParent?.traceId).toBe(parentWf.traceId);
+
+            for (const child of childWorkflows) {
+                const retrievedChild = await storage.getWorkflowInstance(child.id);
+                expect(retrievedChild?.traceId).toBe(parentWf.traceId);
+            }
+
         }, 15000); // 15 second timeout for E2E test
     });
 
