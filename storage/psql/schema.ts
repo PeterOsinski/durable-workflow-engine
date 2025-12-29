@@ -36,7 +36,7 @@ export function createStepInstancesTable(): string {
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             workflow_id UUID NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
             step_name VARCHAR(255) NOT NULL,
-            status VARCHAR(50) NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed', 'retry', 'aborted')),
+            status VARCHAR(50) NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting')),
             data JSONB NOT NULL,
             status_messages TEXT,
             status_data JSONB,

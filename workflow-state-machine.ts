@@ -3,7 +3,8 @@ import { WorkflowStatus, StepStatus } from './workflow';
 export class StepStateMachine {
     private static readonly transitions: Record<StepStatus, StepStatus[]> = {
         pending: ['running', 'completed', 'failed', 'aborted'], // Allow direct completion/failure/abort for error conditions
-        running: ['completed', 'failed', 'aborted', 'retry'],
+        running: ['completed', 'failed', 'aborted', 'retry', 'waiting'],
+        waiting: ['running'], // Allow resumption from waiting
         retry: ['running'],
         completed: [], // terminal state
         failed: [],    // terminal state

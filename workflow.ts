@@ -45,7 +45,7 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
 }
 
 export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted' | 'waiting';
-export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted';
+export type StepStatus = 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'retry' | 'aborted';
 
 export interface WorkflowInstance {
     id: string;
