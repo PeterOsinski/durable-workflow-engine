@@ -10,6 +10,11 @@ export class WorkflowGroupWaitHandler implements WaitHandler<'workflow-group'> {
         const group = await this.storage.getWorkflowGroup(groupId);
         if (!group) return null;
 
+        // Handle empty groups - they complete immediately
+        if (group.totalTasks === 0) {
+            group.status = 'completed'
+        }
+
         if (group.status === 'completed' || group.status === 'failed') {
             const memberWorkflows = await this.storage.getWorkflowsInGroup(groupId);
             return {

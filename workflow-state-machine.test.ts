@@ -127,7 +127,7 @@ describe('StepStateMachine', () => {
     describe('getValidTransitions', () => {
         it('should return valid transitions for each state', () => {
             expect(StepStateMachine.getValidTransitions('pending')).toEqual(['running', 'completed', 'failed', 'aborted']);
-            expect(StepStateMachine.getValidTransitions('running')).toEqual(['completed', 'failed', 'aborted', 'retry']);
+            expect(StepStateMachine.getValidTransitions('running')).toEqual(['completed', 'failed', 'aborted', 'retry', 'waiting']);
             expect(StepStateMachine.getValidTransitions('retry')).toEqual(['running']);
             expect(StepStateMachine.getValidTransitions('completed')).toEqual([]);
             expect(StepStateMachine.getValidTransitions('failed')).toEqual([]);

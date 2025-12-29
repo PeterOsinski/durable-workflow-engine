@@ -32,9 +32,29 @@ describe('WorkflowGroupWaitHandler', () => {
             expect(result).toBeNull();
         });
 
-        it('should return null when group status is active', async () => {
-            // Create an active group
+        it('should return completed result for empty groups (totalTasks = 0)', async () => {
+            // Create an empty group (totalTasks = 0)
             const groupId = await mockStorage.createWorkflowGroup('test-group');
+
+            const result = await handler.checkCompletion(groupId, context);
+            expect(result).not.toBeNull();
+            expect(result).toEqual({
+                type: 'workflow-group',
+                groupId,
+                totalTasks: 0,
+                completedTasks: 0,
+                failedTasks: 0,
+                status: 'completed',
+                timeout: false,
+                memberWorkflows: []
+            });
+        });
+
+        it('should return null when group has tasks but is not completed', async () => {
+            // Create a group with tasks that are not completed
+            const groupId = await mockStorage.createWorkflowGroup('test-group');
+            await mockStorage.updateGroupTaskCount(groupId, 2); // 2 tasks total
+            await mockStorage.incrementGroupCompletedTasks(groupId); // Only 1 completed
 
             const result = await handler.checkCompletion(groupId, context);
             expect(result).toBeNull();

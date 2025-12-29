@@ -11,6 +11,7 @@ import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry, Wa
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
+import { WorkflowGroupManager } from './workflow-group-manager';
 
 export class WorkflowWorker {
     private running = true;
@@ -23,7 +24,8 @@ export class WorkflowWorker {
         private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
         private deps: DI._Logger,
         private rateLimiter?: RateLimiter,
-        private tracer?: Tracer
+        private tracer?: Tracer,
+        private groupManager?: WorkflowGroupManager
     ) {
         this.logger = deps.logger.clone('workflow-worker');
         this.options.concurrency = this.options.concurrency || 5
@@ -381,6 +383,15 @@ export class WorkflowWorker {
             const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
             if (finalWorkflow) {
                 this.tracer?.endWorkflow(wf.id, finalWorkflow.status);
+
+                // Notify group manager of workflow completion
+                if (this.groupManager && (finalWorkflow.status === 'completed' || finalWorkflow.status === 'failed' || finalWorkflow.status === 'aborted')) {
+                    try {
+                        await this.groupManager.notifyWorkflowCompletion(wf.id);
+                    } catch (error) {
+                        this.logger.error("Failed to notify group manager", { workflowId: wf.id, error: (error as Error).message });
+                    }
+                }
             }
         }
     }

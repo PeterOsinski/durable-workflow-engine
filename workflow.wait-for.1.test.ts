@@ -183,14 +183,17 @@ describe('Workflows with Wait-For Steps', () => {
 
             // Resume parent workflow (this simulates what WorkflowGroupManager does)
             await worker.resumeWorkflow(parentWorkflowId, 'workflow-group', groupId, {
-                type: 'workflow-group',
-                groupId,
-                totalTasks: 2,
-                completedTasks: 2,
-                failedTasks: 0,
-                status: 'completed',
                 timeout: false,
-                memberWorkflows: []
+                result: {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 2,
+                    completedTasks: 2,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
 
             // After resume, the workflow should continue and complete the wait-for-group step
@@ -201,14 +204,17 @@ describe('Workflows with Wait-For Steps', () => {
             expect(wf.status).toBe('completed');
             expect((wf.data as any).status).toBe('completed');
             expect((wf.data as any).result).toEqual({
-                type: 'workflow-group',
-                groupId,
-                totalTasks: 2,
-                completedTasks: 2,
-                failedTasks: 0,
-                status: 'completed',
                 timeout: false,
-                memberWorkflows: []
+                result: {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 2,
+                    completedTasks: 2,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
         });
     });
@@ -347,18 +353,19 @@ describe('Workflows with Wait-For Steps', () => {
             });
 
             // Resume the workflow
-            const resumeData: WorkflowGroupResult = {
-                type: 'workflow-group',
-                groupId: 'test-group',
-                totalTasks: 2,
-                completedTasks: 2,
-                failedTasks: 0,
-                status: 'completed',
+            await worker.resumeWorkflow(workflowId, 'workflow-group', 'test-group', {
                 timeout: false,
-                memberWorkflows: []
-            };
-
-            await worker.resumeWorkflow(workflowId, 'workflow-group', 'test-group', resumeData);
+                result: {
+                    type: 'workflow-group',
+                    groupId: 'test-group',
+                    totalTasks: 2,
+                    completedTasks: 2,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
+            });
 
             // Execute the resume step
             await worker.executeStep(workflowId, 'resume-step');
@@ -563,9 +570,18 @@ describe('Workflows with Wait-For Steps', () => {
             await expect(worker.executeStep(workflowId, 'wait-step')).rejects.toThrow(WorkflowSuspendedError);
 
             // Resume with different trigger (simulating external cancellation) - this should trigger cancelWait
-            await worker.resumeWorkflow(workflowId, 'external-cancel', groupId, {
-                type: 'external-cancel',
-                reason: 'cancelled'
+            await worker.resumeWorkflow(workflowId, 'workflow-group', 'different-id', {
+                timeout: false,
+                result: {
+                    type: 'workflow-group',
+                    groupId: 'different-group',
+                    totalTasks: 1,
+                    completedTasks: 1,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
 
             // Verify workflow is still waiting (resume with wrong trigger doesn't change status)
@@ -601,8 +617,11 @@ describe('Workflows with Wait-For Steps', () => {
 
             manager.registerWorkflow('success-workflow', workflow);
 
-            // Create the group first
+            // Create the group first and add a workflow to it (so it's not empty)
             const groupId = await storage.createWorkflowGroup('success-group');
+            const dummyWorkflowId = 'dummy-workflow';
+            await storage.addWorkflowToGroup(groupId, dummyWorkflowId);
+            await storage.updateGroupTaskCount(groupId, 1);
 
             const scheduleResult = await manager.scheduleWorkflow('success-workflow', { result: null } as any);
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
@@ -611,19 +630,21 @@ describe('Workflows with Wait-For Steps', () => {
             await expect(worker.executeStep(workflowId, 'wait-step')).rejects.toThrow(WorkflowSuspendedError);
 
             // Complete the group
-            await storage.updateGroupTaskCount(groupId, 1);
             await storage.incrementGroupCompletedTasks(groupId);
 
             // Resume with correct trigger
             await worker.resumeWorkflow(workflowId, 'workflow-group', groupId, {
-                type: 'workflow-group',
-                groupId,
-                totalTasks: 1,
-                completedTasks: 1,
-                failedTasks: 0,
-                status: 'completed',
                 timeout: false,
-                memberWorkflows: []
+                result: {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 1,
+                    completedTasks: 1,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
 
             // Run workflow to completion
@@ -662,8 +683,11 @@ describe('Workflows with Wait-For Steps', () => {
 
             manager.registerWorkflow('multi-wait-workflow', workflow);
 
-            // Create the group first
+            // Create the group first and add a workflow to it (so it's not empty)
             const groupId = await storage.createWorkflowGroup('shared-group');
+            const dummyWorkflowId = 'dummy-workflow';
+            await storage.addWorkflowToGroup(groupId, dummyWorkflowId);
+            await storage.updateGroupTaskCount(groupId, 1);
 
             // Schedule 3 workflows all waiting for the same group
             const workflowIds: string[] = [];
@@ -688,19 +712,21 @@ describe('Workflows with Wait-For Steps', () => {
             expect(group?.waitingWorkflowId).toBe(workflowIds[2]); // Last one scheduled
 
             // Complete the group
-            await storage.updateGroupTaskCount(groupId, 1);
             await storage.incrementGroupCompletedTasks(groupId);
 
             // Resume the last waiting workflow
             await worker.resumeWorkflow(workflowIds[2], 'workflow-group', groupId, {
-                type: 'workflow-group',
-                groupId,
-                totalTasks: 1,
-                completedTasks: 1,
-                failedTasks: 0,
-                status: 'completed',
                 timeout: false,
-                memberWorkflows: []
+                result: {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 1,
+                    completedTasks: 1,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
 
             // Run the resumed workflow to completion
@@ -971,14 +997,17 @@ describe('Workflows with Wait-For Steps', () => {
 
             // Resume coordinator (simulating WorkflowGroupManager)
             await worker.resumeWorkflow(coordWorkflowId, 'workflow-group', groupId, {
-                type: 'workflow-group',
-                groupId,
-                totalTasks: 3,
-                completedTasks: 3,
-                failedTasks: 0,
-                status: 'completed',
                 timeout: false,
-                memberWorkflows: []
+                result: {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 3,
+                    completedTasks: 3,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
             });
 
             // Execute final coordinator step (use runWorkflow to ensure completion)
@@ -988,8 +1017,8 @@ describe('Workflows with Wait-For Steps', () => {
             coordWf = storage.getWorkflows().find(w => w.id === coordWorkflowId)!;
             expect(coordWf.status).toBe('completed');
             expect((coordWf.data as any).status).toBe('completed');
-            expect((coordWf.data as any).result.status).toBe('completed');
-            expect((coordWf.data as any).result.completedTasks).toBe(3);
+            expect((coordWf.data as any).result.result.status).toBe('completed');
+            expect((coordWf.data as any).result.result.completedTasks).toBe(3);
         });
     });
 });
