@@ -304,7 +304,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.waitStates.get(workflowId) || null;
     }
 
-    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date }>): Promise<void> {
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void> {
         const existing = this.waitStates.get(workflowId);
         if (existing) {
             this.waitStates.set(workflowId, { ...existing, ...updates });
@@ -313,6 +313,22 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     async deleteWaitState(workflowId: string): Promise<void> {
         this.waitStates.delete(workflowId);
+    }
+
+    async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }>> {
+        const expired: Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }> = [];
+        for (const [workflowId, waitState] of this.waitStates.entries()) {
+            if (waitState.status === 'waiting' && waitState.timeoutAt && waitState.timeoutAt <= beforeDate) {
+                expired.push({
+                    workflowId,
+                    type: waitState.type,
+                    id: waitState.id,
+                    timeoutAt: waitState.timeoutAt,
+                    options: waitState.options
+                });
+            }
+        }
+        return expired;
     }
 
     async deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void> {

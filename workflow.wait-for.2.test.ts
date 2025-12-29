@@ -22,7 +22,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
         worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
-        waitMonitor = new WaitMonitor(worker, new Logger());
+        waitMonitor = new WaitMonitor(worker, new Logger(), storage);
 
         // Clear registry between tests
         (waitRegistry as any).handlers.clear();
@@ -38,18 +38,147 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             waitRegistry.register(new WorkflowGroupWaitHandler(storage));
         });
 
-        it.skip('should resume workflow with timeout result when timeout expires (timeout processing not implemented)', async () => {
-            // Timeout expiration processing is not implemented in the current wait-monitor
-            // The wait-monitor only processes completed waits from handlers, not expired timeouts
-            // This test documents the expected behavior when timeout processing is added
-            expect(true).toBe(true);
+        it('should resume workflow with timeout result when timeout expires', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-with-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', 'timeout-group', { timeoutSeconds: 1 });
+                        ctx.setData({ result } as any);
+                        ctx.complete('Timeout handled');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('timeout-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('timeout-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (should suspend)
+            await expect(worker.executeStep(workflowId, 'wait-with-timeout')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify workflow is waiting with timeout set
+            let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.timeoutAt).toBeInstanceOf(Date);
+            expect(waitState!.timeoutAt!.getTime()).toBeGreaterThan(Date.now() - 2000); // Within last 2 seconds
+
+            // Start wait monitor
+            await waitMonitor.start();
+
+            // The workflow should still be waiting since timeout hasn't expired yet
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Manually expire the timeout by setting it to past
+            const expiredWaitState = await storage.getWaitState(workflowId);
+            if (expiredWaitState) {
+                await storage.updateWaitState(workflowId, {
+                    timeoutAt: new Date(Date.now() - 1000) // 1 second ago
+                });
+            }
+
+            // Manually trigger timeout checking
+            const monitorInstance = waitMonitor as any;
+            await monitorInstance.checkExpiredTimeouts();
+
+            // Now the workflow should be running again (resumed by timeout)
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('running');
+
+            // Run workflow to completion
+            await worker.runWorkflow(workflowId);
+
+            // Verify workflow completed with timeout result
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).result.type).toBe('timeout');
+            expect((wf.data as any).result.originalType).toBe('workflow-group');
+            expect((wf.data as any).result.originalId).toBe('timeout-group');
         });
 
-        it.skip('should handle timeout expiration via wait-monitor background processing (timeout processing not implemented)', async () => {
-            // The wait-monitor only processes completed waits from handlers, not expired timeouts
-            // Timeout expiration processing is not implemented in the current wait-monitor
-            // This test documents the expected behavior when timeout processing is added
-            expect(true).toBe(true);
+        it('should handle timeout expiration via wait-monitor background processing', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'background-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-background-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', 'background-timeout-group', { timeoutSeconds: 1 });
+                        ctx.setData({ result } as any);
+                        ctx.complete('Background timeout handled');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('background-timeout-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('background-timeout-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (should suspend)
+            await expect(worker.executeStep(workflowId, 'wait-background-timeout')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify workflow is waiting
+            let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Start wait monitor
+            await waitMonitor.start();
+
+            // Wait for background timeout processing (monitor checks every 30 seconds, but we'll simulate faster)
+            // For testing, we'll manually trigger the timeout check by calling the private method
+            const monitorInstance = waitMonitor as any;
+            await monitorInstance.checkExpiredTimeouts();
+
+            // The workflow should still be waiting since timeout hasn't expired yet
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Manually expire the timeout
+            const waitState = await storage.getWaitState(workflowId);
+            if (waitState) {
+                await storage.updateWaitState(workflowId, {
+                    timeoutAt: new Date(Date.now() - 1000) // 1 second ago
+                });
+            }
+
+            // Now trigger timeout check again
+            await monitorInstance.checkExpiredTimeouts();
+
+            // Now the workflow should be running again (resumed by timeout)
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('running');
+
+            // Run workflow to completion
+            await worker.runWorkflow(workflowId);
+
+            // Verify workflow completed with timeout result
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).result.type).toBe('timeout');
         });
     });
 
@@ -416,7 +545,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             waitRegistry.register(new TimeDelayWaitHandler(storage));
         });
 
-        it.skip('should handle wait-monitor processing multiple expired waits (timeout processing not implemented)', async () => {
+        it('should handle wait-monitor processing multiple expired waits', async () => {
             // Create multiple workflows with expired timeouts
             const workflowIds: string[] = [];
             const dataSchema = z.object({ result: z.any() });
@@ -460,21 +589,37 @@ describe('Workflow Wait-For Missing Test Cases', () => {
                 }
             }
 
+            // Verify all workflows are waiting
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('waiting');
+            }
+
             // Start wait monitor
             await waitMonitor.start();
 
-            // Wait for monitor to process expired waits
-            await new Promise(resolve => setTimeout(resolve, 200));
+            // Manually trigger timeout checking (since the interval is 30 seconds)
+            const monitorInstance = waitMonitor as any;
+            await monitorInstance.checkExpiredTimeouts();
+
+            // All workflows should now be running (resumed by timeout)
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('running');
+            }
 
             // Run all workflows to completion
             for (const workflowId of workflowIds) {
                 await worker.runWorkflow(workflowId);
             }
 
-            // Verify all workflows completed
+            // Verify all workflows completed with timeout results
             for (const workflowId of workflowIds) {
                 const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
                 expect(wf.status).toBe('completed');
+                expect((wf.data as any).result.type).toBe('timeout');
+                expect((wf.data as any).result.originalType).toBe('time-delay');
+                expect((wf.data as any).result.originalId).toBe(`delay-${workflowId}`);
             }
         });
 

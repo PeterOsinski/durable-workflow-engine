@@ -21,7 +21,7 @@ describe('WaitMonitor', () => {
             error: vi.fn()
         } as any;
 
-        monitor = new WaitMonitor(worker, logger);
+        monitor = new WaitMonitor(worker, logger, storage);
 
         // Clear registry between tests
         (waitRegistry as any).handlers.clear();
@@ -69,7 +69,7 @@ describe('WaitMonitor', () => {
             expect(logger.info).toHaveBeenCalledWith('Wait monitor started');
         });
 
-        it('should not set up timers for handlers without monitoring capabilities', async () => {
+        it('should set up timeout timer even for handlers without monitoring capabilities', async () => {
             // Create handler without checkPendingWaits/getCheckInterval
             const mockHandler = {
                 type: 'external-api' as WaitType,
@@ -80,13 +80,14 @@ describe('WaitMonitor', () => {
 
             waitRegistry.register(mockHandler);
 
-            // Spy on setInterval to ensure it's not called
+            // Spy on setInterval to ensure it's called once for timeout checking
             const setIntervalSpy = vi.spyOn(global, 'setInterval');
 
             await monitor.start();
 
-            // setInterval should not have been called for this handler
-            expect(setIntervalSpy).not.toHaveBeenCalled();
+            // setInterval should be called once for the timeout timer (every 30 seconds)
+            expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+            expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 30000);
 
             setIntervalSpy.mockRestore();
         });
@@ -279,13 +280,14 @@ describe('WaitMonitor', () => {
             // Spy on clearInterval
             const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
 
+            await monitor.start(); // This will also set up the timeout timer
             await monitor.stop();
 
             // Verify running flag is set to false
             expect((monitor as any).running).toBe(false);
 
-            // Verify all timers were cleared
-            expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+            // Verify all timers were cleared (2 handler timers + 1 timeout timer)
+            expect(clearIntervalSpy).toHaveBeenCalledTimes(3);
 
             // Verify logger was called
             expect(logger.info).toHaveBeenCalledWith('Wait monitor stopped');

@@ -11,17 +11,22 @@ import { waitRegistry, WaitMonitor as WaitMonitorInterface } from './wait-regist
  * then automatically resume when those conditions are met.
  *
  * It periodically checks registered wait handlers for completed waits and resumes
- * the corresponding workflows with their results. This allows the workflow engine
- * to handle complex, event-driven business processes that require waiting for
- * external dependencies while maintaining efficient resource usage.
+ * the corresponding workflows with their results. Additionally, it monitors for
+ * expired timeouts and resumes workflows with timeout results.
+ *
+ * This allows the workflow engine to handle complex, event-driven business processes
+ * that require waiting for external dependencies while maintaining efficient resource usage.
  */
 export class WaitMonitor implements WaitMonitorInterface {
     private running = true;
     private handlerTimers = new Map<string, NodeJS.Timeout>();
+    private timeoutTimer: NodeJS.Timeout | null = null;
+    private readonly timeoutCheckIntervalMs = 30000; // Check for timeouts every 30 seconds
 
     constructor(
         private worker: WorkflowWorker,
-        private logger: Logger
+        private logger: Logger,
+        private storage: WorkflowStorage // We'll need access to storage to check for expired timeouts
     ) { }
 
     async start(): Promise<void> {
@@ -32,6 +37,9 @@ export class WaitMonitor implements WaitMonitorInterface {
                 this.registerHandler(handler);
             }
         }
+
+        // Start timeout checking
+        this.startTimeoutChecking();
 
         this.logger.info('Wait monitor started');
     }
@@ -54,6 +62,52 @@ export class WaitMonitor implements WaitMonitorInterface {
         }
     }
 
+    private startTimeoutChecking(): void {
+        this.timeoutTimer = setInterval(async () => {
+            if (this.running) {
+                try {
+                    await this.checkExpiredTimeouts();
+                } catch (error) {
+                    this.logger.error('Error checking expired timeouts', { error });
+                }
+            }
+        }, this.timeoutCheckIntervalMs);
+    }
+
+    private async checkExpiredTimeouts(): Promise<void> {
+        const now = new Date();
+        const expiredWaits = await this.storage.getExpiredWaitStates(now);
+
+        for (const expiredWait of expiredWaits) {
+            try {
+                // Create a timeout result
+                const timeoutResult = {
+                    type: 'timeout' as const,
+                    originalType: expiredWait.type,
+                    originalId: expiredWait.id,
+                    timeoutAt: expiredWait.timeoutAt
+                };
+
+                // Resume the workflow with the timeout result
+                await this.resumeWorkflow(expiredWait.workflowId, 'timeout', expiredWait.id, timeoutResult);
+
+                this.logger.info('Workflow resumed due to timeout', {
+                    workflowId: expiredWait.workflowId,
+                    waitType: expiredWait.type,
+                    waitId: expiredWait.id,
+                    timeoutAt: expiredWait.timeoutAt
+                });
+            } catch (error) {
+                this.logger.error('Error resuming workflow due to timeout', {
+                    workflowId: expiredWait.workflowId,
+                    waitType: expiredWait.type,
+                    waitId: expiredWait.id,
+                    error
+                });
+            }
+        }
+    }
+
     async resumeWorkflow(workflowId: string, waitType: string, waitId: string, result: any): Promise<void> {
         await this.worker.resumeWorkflow(workflowId, waitType as any, waitId, result);
     }
@@ -62,6 +116,10 @@ export class WaitMonitor implements WaitMonitorInterface {
         this.running = false;
         for (const timer of this.handlerTimers.values()) {
             clearInterval(timer);
+        }
+        if (this.timeoutTimer) {
+            clearInterval(this.timeoutTimer);
+            this.timeoutTimer = null;
         }
         this.logger.info('Wait monitor stopped');
     }

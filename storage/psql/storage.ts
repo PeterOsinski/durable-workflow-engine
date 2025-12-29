@@ -642,7 +642,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         };
     }
 
-    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date }>): Promise<void> {
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void> {
         await this.initialize();
 
         const setParts: string[] = [];
@@ -661,6 +661,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             setParts.push(`completed_at = $${paramIndex++}`);
             values.push(updates.completedAt);
         }
+        if (updates.timeoutAt !== undefined) {
+            setParts.push(`timeout_at = $${paramIndex++}`);
+            values.push(updates.timeoutAt);
+        }
 
         if (setParts.length > 0) {
             setParts.push('updated_at = NOW()');
@@ -677,6 +681,23 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             'DELETE FROM wait_states WHERE workflow_id = $1',
             [workflowId]
         );
+    }
+
+    async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }>> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            'SELECT workflow_id, wait_type, wait_id, timeout_at, options FROM wait_states WHERE status = $1 AND timeout_at IS NOT NULL AND timeout_at <= $2',
+            ['waiting', beforeDate]
+        );
+
+        return result.rows.map(row => ({
+            workflowId: row.workflow_id,
+            type: row.wait_type,
+            id: row.wait_id,
+            timeoutAt: row.timeout_at,
+            options: row.options
+        }));
     }
 
     async deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void> {

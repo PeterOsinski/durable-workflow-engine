@@ -273,7 +273,12 @@ export class WorkflowWorker {
             return; // Not waiting
         }
 
-        if (waitState.type !== triggerType || waitState.id !== triggerId) {
+        // Special handling for timeout triggers - they can resume any wait type
+        const isTimeoutTrigger = triggerType === 'timeout';
+        const triggerMatches = isTimeoutTrigger ||
+            (waitState.type === triggerType && waitState.id === triggerId);
+
+        if (!triggerMatches) {
             // Not waiting for this trigger - call cancelWait to clean up
             const { waitRegistry } = await import('./wait-registry');
             const handler = waitRegistry.get(waitState.type as WaitType);
