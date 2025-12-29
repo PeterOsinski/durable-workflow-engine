@@ -63,7 +63,6 @@ describe('WorkflowGroupWaitHandler', () => {
         it('should return WorkflowGroupResult when group status is completed', async () => {
             // Create a completed group
             const groupId = await mockStorage.createWorkflowGroup('test-group');
-            await mockStorage.updateGroupTaskCount(groupId, 2);
             await mockStorage.incrementGroupCompletedTasks(groupId);
             await mockStorage.incrementGroupCompletedTasks(groupId); // Complete both tasks
 
@@ -92,7 +91,6 @@ describe('WorkflowGroupWaitHandler', () => {
         it('should return WorkflowGroupResult when group status is failed', async () => {
             // Create a failed group
             const groupId = await mockStorage.createWorkflowGroup('test-group');
-            await mockStorage.updateGroupTaskCount(groupId, 2);
             await mockStorage.incrementGroupFailedTasks(groupId);
             await mockStorage.incrementGroupFailedTasks(groupId); // Fail both tasks
 

@@ -459,14 +459,31 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async addWorkflowToGroup(groupId: string, workflowId: string): Promise<void> {
         await this.initialize();
 
+        const client = await this.pool.connect();
         try {
-            await this.pool.query(
+            await client.query('BEGIN');
+
+            // Insert the workflow into the group
+            const insertResult = await client.query(
                 'INSERT INTO workflow_group_members (group_id, workflow_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
                 [groupId, workflowId]
             );
+
+            // If the insert actually added a row (not a conflict), increment total_tasks
+            if (insertResult.rowCount && insertResult.rowCount > 0) {
+                await client.query(
+                    'UPDATE workflow_groups SET total_tasks = total_tasks + 1, updated_at = NOW() WHERE id = $1',
+                    [groupId]
+                );
+            }
+
+            await client.query('COMMIT');
         } catch (error) {
+            await client.query('ROLLBACK');
             // Ignore foreign key constraint violations - this matches the expected behavior
             // where operations on non-existent entities should be graceful
+        } finally {
+            client.release();
         }
     }
 

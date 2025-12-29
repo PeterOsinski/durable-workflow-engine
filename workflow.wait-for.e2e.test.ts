@@ -106,9 +106,6 @@ class WorkflowFactory {
                         const child = await ctx.scheduleWorkflow(childName, { status: `child-${i}` });
                         await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
                     }
-
-                    // Update group task count
-                    await this.env.storage.updateGroupTaskCount(groupId, childCount);
                 }
             },
             {
@@ -222,8 +219,6 @@ class WorkflowFactory {
                         const child = await ctx.scheduleWorkflow('child-workflow', { status: `child-${i}` });
                         await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
                     }
-
-                    await this.env.storage.updateGroupTaskCount(groupId, childCount);
                 }
             },
             {
@@ -314,8 +309,6 @@ class WorkflowFactory {
                                 const child = await ctx.scheduleWorkflow(childWorkflowName, { level: level + 1, status: 'created' });
                                 await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
                             }
-
-                            await this.env.storage.updateGroupTaskCount(groupId, childrenPerLevel);
                         }
                     },
                     {
@@ -577,7 +570,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
     let groupManager: WorkflowGroupManager;
     let waitMonitor: WaitMonitor;
 
-    beforeEach(() => {
+    beforeEach(async () => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: noopLogger });
         worker = new WorkflowWorker(storage, manager, { concurrency: 2, loopDelayMs: 10 }, { logger: noopLogger });
@@ -585,6 +578,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
         waitMonitor = new WaitMonitor(worker, noopLogger, storage, 100); // 100ms for fast testing
         // Set group manager on worker for automatic notifications
         (worker as any).groupManager = groupManager;
+        await waitMonitor.start();
     });
 
     afterEach(async () => {
@@ -631,9 +625,6 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
 
                         await ctx.addWorkflowToGroup(groupId, (child1 as { workflowId: string }).workflowId);
                         await ctx.addWorkflowToGroup(groupId, (child2 as { workflowId: string }).workflowId);
-
-                        // Update group task count
-                        await storage.updateGroupTaskCount(groupId, 2);
                     }
                 },
                 {
@@ -933,7 +924,6 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                             const groupId = await ctx.createWorkflowGroup('conditional-group');
                             const child = await ctx.scheduleWorkflow('child-workflow', { status: 'conditional-child' });
                             await ctx.addWorkflowToGroup(groupId, (child as { workflowId: string }).workflowId);
-                            await env.storage.updateGroupTaskCount(groupId, 1);
                         }
                         // If timeout branch, just complete
                         ctx.complete('Conditional workflow completed');

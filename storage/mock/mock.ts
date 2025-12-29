@@ -226,6 +226,11 @@ export class MockWorkflowStorage implements WorkflowStorage {
         const existing = this.groupMembers.find(m => m.groupId === groupId && m.workflowId === workflowId);
         if (!existing) {
             this.groupMembers.push({ groupId, workflowId });
+            // Auto-increment totalTasks when adding a workflow to the group
+            const group = this.groups.find(g => g.id === groupId);
+            if (group) {
+                group.totalTasks++;
+            }
         }
     }
 
