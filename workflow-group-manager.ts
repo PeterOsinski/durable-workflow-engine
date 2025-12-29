@@ -1,11 +1,11 @@
-import { WorkflowGroup } from './storage/storage';
+import { WorkflowGroup, WorkflowStorage } from './storage/storage';
 import { WorkflowWorker } from './worker';
 import { Logger } from '../utils/logger';
 import { WorkflowGroupResult } from './wait-registry';
 
 export class WorkflowGroupManager {
     constructor(
-        private storage: any, // WorkflowStorage
+        private storage: WorkflowStorage,
         private workflowWorker: WorkflowWorker,
         private logger: Logger
     ) { }

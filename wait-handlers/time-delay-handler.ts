@@ -60,6 +60,12 @@ export class TimeDelayWaitHandler implements WaitHandler<'time-delay'> {
         const delaySeconds = options.customData?.delaySeconds as number || 3600; // Default 1 hour
         const completionTime = new Date(Date.now() + delaySeconds * 1000);
 
+        const existingDelay = await this.getDelay(delayId);
+        if (existingDelay) {
+            // Update existing delay by deleting and recreating
+            await this.deleteDelay(delayId);
+        }
+
         await this.createDelay({
             id: delayId,
             workflowId: ctx.workflowId!,

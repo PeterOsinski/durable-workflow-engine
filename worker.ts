@@ -301,8 +301,19 @@ export class WorkflowWorker {
             completedAt: new Date()
         });
 
-        // Mark as running so it gets picked up by the normal processing loop
+        // Reset any waiting steps to running with expired lease so they get re-executed
+        const steps = await this.storage.getWorkflowSteps(workflowId);
+
+        for (const step of steps) {
+            if (step.status === 'waiting') {
+                await this.updateStepStatusWithValidation(step.id, 'waiting', 'running');
+                await this.storage.extendStepLease(step.id, new Date(Date.now() - 1000)); // Expire the lease
+            }
+        }
+
+        // Mark as running so it gets picked up by the normal processing loop (lease is expired so it will be picked up)
         await this.updateWorkflowStatusWithValidation(workflowId, 'running');
+        await this.storage.extendWorkflowLease(workflowId, new Date(Date.now() - 1000)); // Expire the lease
 
         this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
     }
@@ -350,6 +361,10 @@ export class WorkflowWorker {
                     try {
                         await this.processStep(step, workflow, wf.id);
                     } catch (error) {
+                        if (error instanceof WorkflowSuspendedError) {
+                            throw error; // Re-throw suspension to properly suspend the workflow
+                        }
+                        this.logger.error("Error while processing step", { error })
                         // If a step fails, mark workflow as failed, abort remaining steps, and stop processing
                         workflowFailed = true;
                         await this.storage.abortRemainingSteps(wf.id);
@@ -371,6 +386,9 @@ export class WorkflowWorker {
                 }
             }
         } catch (error) {
+            if (error instanceof WorkflowSuspendedError) {
+                return
+            }
             const errorMessage = (error as Error).message;
             this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
             await this.storage.updateWorkflowStatusMessage(wf.id, errorMessage, { stack: (error as Error).stack });
@@ -577,6 +595,8 @@ export class WorkflowWorker {
         } catch (error) {
             // Re-throw WorkflowSuspendedError immediately without retries
             if (error instanceof WorkflowSuspendedError) {
+                // Mark step as waiting to match workflow status
+                await this.updateStepStatusWithValidation(step.id, step.status, 'waiting');
                 throw error;
             }
 

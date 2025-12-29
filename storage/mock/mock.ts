@@ -184,6 +184,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.steps.find(s => s.workflowId === workflowId && s.stepName === stepName) || null;
     }
 
+    async getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]> {
+        return this.steps.filter(s => s.workflowId === workflowId).filter(s => status ? s.status === status : true);
+    }
+
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
         // Mock implementation - update the lease
         const wf = this.workflows.find(w => w.id === workflowId);
@@ -268,8 +272,8 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     async setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void> {
         const group = this.groups.find(g => g.id === groupId);
-        if (group && workflowId) {
-            group.waitingWorkflowId = workflowId;
+        if (group) {
+            group.waitingWorkflowId = workflowId || undefined;
         }
     }
 

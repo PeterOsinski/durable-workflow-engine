@@ -395,6 +395,103 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
         });
 
+        describe('getWorkflowSteps', () => {
+            it('should return empty array when workflow has no steps', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                const result = await storage.getWorkflowSteps(workflowId);
+                expect(result).toEqual([]);
+            });
+
+            it('should return all steps for a workflow', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step1', data: { step: 1 } },
+                    { name: 'step2', data: { step: 2 } },
+                    { name: 'step3', data: { step: 3 } }
+                ]);
+
+                const steps = await storage.getWorkflowSteps(workflowId);
+                expect(steps).toHaveLength(3);
+                expect(steps.map(s => s.stepName).sort()).toEqual(['step1', 'step2', 'step3']);
+                expect(steps[0].workflowId).toBe(workflowId);
+                expect(steps[0].status).toBe('pending');
+            });
+
+            it('should filter steps by status when provided', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step1', data: { step: 1 } },
+                    { name: 'step2', data: { step: 2 } },
+                    { name: 'step3', data: { step: 3 } }
+                ]);
+
+                // Update status of one step
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                await storage.updateStepStatus(steps[0].id, 'completed');
+
+                // Get all steps
+                const allSteps = await storage.getWorkflowSteps(workflowId);
+                expect(allSteps).toHaveLength(3);
+
+                // Get only pending steps
+                const pendingSteps = await storage.getWorkflowSteps(workflowId, 'pending');
+                expect(pendingSteps).toHaveLength(2);
+                expect(pendingSteps.every(s => s.status === 'pending')).toBe(true);
+
+                // Get only completed steps
+                const completedSteps = await storage.getWorkflowSteps(workflowId, 'completed');
+                expect(completedSteps).toHaveLength(1);
+                expect(completedSteps[0].status).toBe('completed');
+            });
+
+            it('should return steps ordered by created_at', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                // Create steps with a small delay to ensure different created_at times
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { step: 1 } }]);
+                await new Promise(resolve => setTimeout(resolve, 10));
+                await storage.createStepInstances(workflowId, [{ name: 'step2', data: { step: 2 } }]);
+                await new Promise(resolve => setTimeout(resolve, 10));
+                await storage.createStepInstances(workflowId, [{ name: 'step3', data: { step: 3 } }]);
+
+                const steps = await storage.getWorkflowSteps(workflowId);
+                expect(steps).toHaveLength(3);
+                expect(steps[0].stepName).toBe('step1');
+                expect(steps[1].stepName).toBe('step2');
+                expect(steps[2].stepName).toBe('step3');
+            });
+
+            it('should return empty array for non-existent workflow', async () => {
+                const result = await storage.getWorkflowSteps(randomUUID());
+                expect(result).toEqual([]);
+            });
+
+            it('should only return steps for the specified workflow', async () => {
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+
+                await storage.createStepInstances(workflowId1, [
+                    { name: 'step1', data: { step: 1 } },
+                    { name: 'step2', data: { step: 2 } }
+                ]);
+
+                await storage.createStepInstances(workflowId2, [
+                    { name: 'step3', data: { step: 3 } }
+                ]);
+
+                const steps1 = await storage.getWorkflowSteps(workflowId1);
+                expect(steps1).toHaveLength(2);
+                expect(steps1.map(s => s.stepName).sort()).toEqual(['step1', 'step2']);
+
+                const steps2 = await storage.getWorkflowSteps(workflowId2);
+                expect(steps2).toHaveLength(1);
+                expect(steps2[0].stepName).toBe('step3');
+            });
+        });
+
         describe('findWorkflow', () => {
             it('should find workflow by id', async () => {
                 const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });

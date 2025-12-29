@@ -396,6 +396,37 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         };
     }
 
+    async getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]> {
+        await this.initialize();
+
+        let query = 'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1';
+        const params: any[] = [workflowId];
+
+        if (status) {
+            query += ' AND status = $2';
+            params.push(status);
+        }
+
+        query += ' ORDER BY created_at';
+
+        const result = await this.pool.query(query, params);
+
+        return result.rows.map(row => ({
+            id: row.id,
+            workflowId: row.workflow_id,
+            stepName: row.step_name,
+            status: row.status as StepStatus,
+            data: row.data,
+            statusMessages: row.status_messages,
+            statusData: row.status_data,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
+            retryAfter: row.retry_after,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at
+        }));
+    }
+
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
         await this.initialize();
 

@@ -1,4 +1,4 @@
-import { WorkflowInstance, WorkflowStatus, StepInstance, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from "../workflow";
+import { WorkflowInstance, WorkflowStatus, StepInstance, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, WorkflowStep } from "../workflow";
 
 export interface WorkflowGroup {
     id: string;
@@ -26,6 +26,7 @@ export interface WorkflowStorage {
     createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
+    getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]>;
     extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
     extendStepLease(stepId: string, leasedUntil: Date): Promise<void>;
 
