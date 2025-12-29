@@ -130,7 +130,7 @@ describe('TimeDelayWaitHandler', () => {
 
     describe('getCheckInterval', () => {
         it('should return 5 minutes', () => {
-            expect(handler.getCheckInterval()).toBe(5 * 60 * 1000); // 5 minutes in ms
+            expect(handler.getCheckInterval()).toBe(60 * 1000); // 5 minutes in ms
         });
     });
 });

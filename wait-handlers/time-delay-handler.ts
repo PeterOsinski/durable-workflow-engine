@@ -14,12 +14,12 @@ export class TimeDelayWaitHandler implements WaitHandler<'time-delay'> {
     constructor(private storage: WorkflowStorage) { }
 
     getCheckInterval(): number {
-        return 5 * 60 * 1000; // Check every 5 minutes
+        return 1 * 60 * 1000; // Check every 5 minutes
     }
 
     async checkPendingWaits(): Promise<CompletedWait[]> {
-        // Get delays due in the next 6 minutes (5 min interval + 1 min buffer)
-        const dueBefore = new Date(Date.now() + 6 * 60 * 1000);
+        // Get delays due in the next X minutes + 1
+        const dueBefore = new Date(Date.now() + this.getCheckInterval() + 60 * 1000);
         const dueDelays = await this.getDelaysDueBefore(dueBefore);
 
         const completedWaits: CompletedWait[] = [];
