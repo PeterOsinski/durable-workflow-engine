@@ -22,7 +22,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
         worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
-        waitMonitor = new WaitMonitor(worker, new Logger()); // 100ms for testing
+        waitMonitor = new WaitMonitor(worker, new Logger());
 
         // Clear registry between tests
         (waitRegistry as any).handlers.clear();
@@ -49,34 +49,6 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             // The wait-monitor only processes completed waits from handlers, not expired timeouts
             // Timeout expiration processing is not implemented in the current wait-monitor
             // This test documents the expected behavior when timeout processing is added
-            expect(true).toBe(true);
-        });
-    });
-
-    describe('External API Wait Type', () => {
-        it.skip('should handle external API wait completion (handler not implemented)', async () => {
-            // External API handler is not implemented in the current codebase
-            // This test documents the expected behavior when the handler is added
-            expect(true).toBe(true);
-        });
-
-        it.skip('should handle external API timeout (handler not implemented)', async () => {
-            // External API handler is not implemented in the current codebase
-            // This test documents the expected behavior when the handler is added
-            expect(true).toBe(true);
-        });
-    });
-
-    describe('User Input Wait Type', () => {
-        it.skip('should handle user input completion (handler not implemented)', async () => {
-            // User input handler is not implemented in the current codebase
-            // This test documents the expected behavior when the handler is added
-            expect(true).toBe(true);
-        });
-
-        it.skip('should handle user input with custom timeout (handler not implemented)', async () => {
-            // User input handler is not implemented in the current codebase
-            // This test documents the expected behavior when the handler is added
             expect(true).toBe(true);
         });
     });
