@@ -3,12 +3,23 @@ import { WorkflowWorker } from './worker';
 import { Logger } from '../utils/logger';
 import { waitRegistry, WaitMonitor as WaitMonitorInterface } from './wait-registry';
 
+/**
+ * Background monitoring service for asynchronous workflow waiting.
+ *
+ * The WaitMonitor enables workflows to pause execution and wait for external events
+ * or conditions (time delays, external API responses, user input, workflow groups),
+ * then automatically resume when those conditions are met.
+ *
+ * It periodically checks registered wait handlers for completed waits and resumes
+ * the corresponding workflows with their results. This allows the workflow engine
+ * to handle complex, event-driven business processes that require waiting for
+ * external dependencies while maintaining efficient resource usage.
+ */
 export class WaitMonitor implements WaitMonitorInterface {
     private running = true;
     private handlerTimers = new Map<string, NodeJS.Timeout>();
 
     constructor(
-        private storage: WorkflowStorage,
         private worker: WorkflowWorker,
         private logger: Logger
     ) { }
