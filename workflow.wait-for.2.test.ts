@@ -447,7 +447,6 @@ describe('Workflow Wait-For Missing Test Cases', () => {
                 const workflowId = workflowIds[index];
 
                 // Complete the group
-                await storage.updateGroupTaskCount(groupId, 1);
                 await storage.incrementGroupCompletedTasks(groupId);
 
                 // Resume the specific workflow

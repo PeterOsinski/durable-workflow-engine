@@ -55,7 +55,6 @@ describe('Workflows with Wait-For Steps', () => {
                         await ctx.addWorkflowToGroup(groupId, (child2 as { workflowId: string }).workflowId);
 
                         // Update group task count
-                        await storage.updateGroupTaskCount(groupId, 2);
                     }
                 },
                 {
@@ -166,7 +165,6 @@ describe('Workflows with Wait-For Steps', () => {
             // Add children to group
             await storage.addWorkflowToGroup(groupId, child1Id);
             await storage.addWorkflowToGroup(groupId, child2Id);
-            await storage.updateGroupTaskCount(groupId, 2);
 
             // Set parent as waiting with separate wait state
             await storage.updateWorkflowStatus(parentWorkflowId, 'waiting');
@@ -228,7 +226,6 @@ describe('Workflows with Wait-For Steps', () => {
             const parentData = { status: 'waiting', groupId };
 
             // Complete all child workflows
-            await storage.updateGroupTaskCount(groupId, 3);
             await storage.incrementGroupCompletedTasks(groupId);
             await storage.incrementGroupCompletedTasks(groupId);
             await storage.incrementGroupCompletedTasks(groupId);
@@ -244,7 +241,6 @@ describe('Workflows with Wait-For Steps', () => {
             const groupId = await storage.createWorkflowGroup('mixed-group');
 
             // Set up group with 3 tasks: 2 complete, 1 fails
-            await storage.updateGroupTaskCount(groupId, 3);
             await storage.incrementGroupCompletedTasks(groupId);
             await storage.incrementGroupCompletedTasks(groupId);
             await storage.incrementGroupFailedTasks(groupId);
@@ -258,7 +254,6 @@ describe('Workflows with Wait-For Steps', () => {
         it('should handle group with all workflows failing', async () => {
             const groupId = await storage.createWorkflowGroup('failed-group');
 
-            await storage.updateGroupTaskCount(groupId, 2);
             await storage.incrementGroupFailedTasks(groupId);
             await storage.incrementGroupFailedTasks(groupId);
 
@@ -517,7 +512,6 @@ describe('Workflows with Wait-For Steps', () => {
 
             // Set up a completed group
             const groupId = await storage.createWorkflowGroup('completed-group');
-            await storage.updateGroupTaskCount(groupId, 1);
             await storage.incrementGroupCompletedTasks(groupId);
 
             const scheduleResult = await manager.scheduleWorkflow('completed-group-workflow', { result: null } as any);
@@ -621,7 +615,6 @@ describe('Workflows with Wait-For Steps', () => {
             const groupId = await storage.createWorkflowGroup('success-group');
             const dummyWorkflowId = 'dummy-workflow';
             await storage.addWorkflowToGroup(groupId, dummyWorkflowId);
-            await storage.updateGroupTaskCount(groupId, 1);
 
             const scheduleResult = await manager.scheduleWorkflow('success-workflow', { result: null } as any);
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
@@ -687,7 +680,6 @@ describe('Workflows with Wait-For Steps', () => {
             const groupId = await storage.createWorkflowGroup('shared-group');
             const dummyWorkflowId = 'dummy-workflow';
             await storage.addWorkflowToGroup(groupId, dummyWorkflowId);
-            await storage.updateGroupTaskCount(groupId, 1);
 
             // Schedule 3 workflows all waiting for the same group
             const workflowIds: string[] = [];
@@ -747,7 +739,6 @@ describe('Workflows with Wait-For Steps', () => {
         it('should handle race conditions when multiple workflows complete simultaneously', async () => {
             // Set up a group with multiple tasks
             const groupId = await storage.createWorkflowGroup('race-group');
-            await storage.updateGroupTaskCount(groupId, 3);
 
             // Simulate multiple workflow completions happening simultaneously
             await Promise.all([
@@ -925,7 +916,6 @@ describe('Workflows with Wait-For Steps', () => {
                             await ctx.addWorkflowToGroup(groupId, worker.workflowId);
                         }
 
-                        await storage.updateGroupTaskCount(groupId, 3);
                     }
                 },
                 {

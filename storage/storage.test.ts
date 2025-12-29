@@ -704,15 +704,13 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 it('should update group task count', async () => {
                     const groupId = await storage.createWorkflowGroup('test-group');
 
-                    await storage.updateGroupTaskCount(groupId, 5);
+                    for (let i = 0; i <= 4; i++) {
+                        const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                        await storage.addWorkflowToGroup(groupId, workflowId)
+                    }
 
                     const group = await storage.getWorkflowGroup(groupId);
                     expect(group?.totalTasks).toBe(5);
-                });
-
-                it('should handle non-existent group gracefully', async () => {
-                    // Should not throw - implementations should handle gracefully
-                    await expect(storage.updateGroupTaskCount(randomUUID(), 5)).resolves.toBeUndefined();
                 });
             });
 
@@ -891,9 +889,6 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
                     await storage.addWorkflowToGroup(groupId, workflowId1);
                     await storage.addWorkflowToGroup(groupId, workflowId2);
-
-                    // Set total tasks
-                    await storage.updateGroupTaskCount(groupId, 2);
 
                     // Verify initial state
                     let group = await storage.getWorkflowGroup(groupId);

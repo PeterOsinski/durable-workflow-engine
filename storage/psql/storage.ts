@@ -487,19 +487,6 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void> {
-        await this.initialize();
-
-        try {
-            await this.pool.query(
-                'UPDATE workflow_groups SET total_tasks = $1, updated_at = NOW() WHERE id = $2',
-                [totalTasks, groupId]
-            );
-        } catch (error) {
-            // Ignore errors for non-existent groups
-        }
-    }
-
     async incrementGroupCompletedTasks(groupId: string): Promise<void> {
         await this.initialize();
 

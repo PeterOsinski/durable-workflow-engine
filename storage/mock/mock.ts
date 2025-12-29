@@ -234,13 +234,6 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void> {
-        const group = this.groups.find(g => g.id === groupId);
-        if (group) {
-            group.totalTasks = totalTasks;
-        }
-    }
-
     async incrementGroupCompletedTasks(groupId: string): Promise<void> {
         const group = this.groups.find(g => g.id === groupId);
         if (group) {

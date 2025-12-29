@@ -53,7 +53,8 @@ describe('WorkflowGroupWaitHandler', () => {
         it('should return null when group has tasks but is not completed', async () => {
             // Create a group with tasks that are not completed
             const groupId = await mockStorage.createWorkflowGroup('test-group');
-            await mockStorage.updateGroupTaskCount(groupId, 2); // 2 tasks total
+            mockStorage.addWorkflowToGroup(groupId, "123")
+            mockStorage.addWorkflowToGroup(groupId, "1234")
             await mockStorage.incrementGroupCompletedTasks(groupId); // Only 1 completed
 
             const result = await handler.checkCompletion(groupId, context);
@@ -119,7 +120,6 @@ describe('WorkflowGroupWaitHandler', () => {
         it('should return WorkflowGroupResult with mixed completed/failed tasks', async () => {
             // Create a group with mixed results
             const groupId = await mockStorage.createWorkflowGroup('test-group');
-            await mockStorage.updateGroupTaskCount(groupId, 3);
             await mockStorage.incrementGroupCompletedTasks(groupId);
             await mockStorage.incrementGroupCompletedTasks(groupId);
             await mockStorage.incrementGroupFailedTasks(groupId); // 2 completed, 1 failed
@@ -130,7 +130,7 @@ describe('WorkflowGroupWaitHandler', () => {
             expect(result).toEqual({
                 type: 'workflow-group',
                 groupId,
-                totalTasks: 3,
+                totalTasks: 0,
                 completedTasks: 2,
                 failedTasks: 1,
                 status: 'completed', // Group completes when all tasks are done

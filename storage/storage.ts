@@ -33,7 +33,6 @@ export interface WorkflowStorage {
     // Group management
     createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string>;
     addWorkflowToGroup(groupId: string, workflowId: string): Promise<void>;
-    updateGroupTaskCount(groupId: string, totalTasks: number): Promise<void>;
     incrementGroupCompletedTasks(groupId: string): Promise<void>;
     incrementGroupFailedTasks(groupId: string): Promise<void>;
     getWorkflowGroup(groupId: string): Promise<WorkflowGroup | null>;
