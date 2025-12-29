@@ -21,12 +21,12 @@ export class WaitMonitor implements WaitMonitorInterface {
     private running = true;
     private handlerTimers = new Map<string, NodeJS.Timeout>();
     private timeoutTimer: NodeJS.Timeout | null = null;
-    private readonly timeoutCheckIntervalMs = 30000; // Check for timeouts every 30 seconds
 
     constructor(
         private worker: WorkflowWorker,
         private logger: Logger,
-        private storage: WorkflowStorage // We'll need access to storage to check for expired timeouts
+        private storage: WorkflowStorage, // We'll need access to storage to check for expired timeouts
+        private timeoutCheckIntervalMs: number = 30000 // Check for timeouts every 30 seconds (configurable)
     ) { }
 
     async start(): Promise<void> {
