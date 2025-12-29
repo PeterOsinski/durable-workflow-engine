@@ -8,6 +8,15 @@ export interface CompletedWait {
     result: WaitResult<any>;
 }
 
+export type WaitResultWrapper<T extends WaitType> = { timeout: true, timeoutAt: Date } | { timeout: false, result: WaitResult<T> }
+
+export type WaitResult<T extends WaitType> =
+    T extends 'workflow-group' ? WorkflowGroupResult :
+    T extends 'external-api' ? ExternalApiResult :
+    T extends 'user-input' ? UserInputResult :
+    T extends 'time-delay' ? TimeDelayResult :
+    never;
+
 export interface WaitHandlerContext {
     workflowId?: string; // Only provided when available (for setupWait/cancelWait)
 }
@@ -18,7 +27,7 @@ export interface WaitOptions {
 }
 
 export interface WaitMonitor {
-    resumeWorkflow(workflowId: string, waitType: WaitType, waitId: string, result: WaitResult<any>): Promise<void>;
+    resumeWorkflow(workflowId: string, waitType: WaitType, waitId: string, result: WaitResultWrapper<any>): Promise<void>;
 }
 
 /**
@@ -42,7 +51,6 @@ export interface WorkflowGroupResult {
     failedTasks: number;
     status: 'active' | 'completed' | 'failed' | 'timeout';
     timeout: boolean;
-    timeoutAt?: Date;
     memberWorkflows: any[]; // WorkflowInstance[]
 }
 
@@ -64,13 +72,6 @@ export interface TimeDelayResult {
     delayId: string;
     completedAt: Date;
 }
-
-export type WaitResult<T extends WaitType> =
-    T extends 'workflow-group' ? WorkflowGroupResult :
-    T extends 'external-api' ? ExternalApiResult :
-    T extends 'user-input' ? UserInputResult :
-    T extends 'time-delay' ? TimeDelayResult :
-    never;
 
 export interface WaitHandler<T extends WaitType> {
     readonly type: T;

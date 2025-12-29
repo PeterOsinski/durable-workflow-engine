@@ -120,12 +120,16 @@ describe('WorkflowGroupManager', () => {
                 'workflow-group',
                 groupId,
                 expect.objectContaining({
-                    type: 'workflow-group',
-                    groupId,
-                    totalTasks: 2,
-                    completedTasks: 2,
-                    failedTasks: 0,
-                    status: 'completed'
+                    result: {
+                        type: 'workflow-group',
+                        groupId,
+                        totalTasks: 2,
+                        completedTasks: 2,
+                        failedTasks: 0,
+                        status: 'completed',
+                        memberWorkflows: [],
+                        timeout: false
+                    }, timeout: false
                 })
             );
         });

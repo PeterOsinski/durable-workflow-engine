@@ -7,7 +7,7 @@ import { DI } from '../utils/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry } from './wait-registry';
+import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
@@ -262,7 +262,7 @@ export class WorkflowWorker {
     }
 
     // Resume a suspended workflow with wait results
-    async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData?: any): Promise<void> {
+    async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData: WaitResultWrapper<any>): Promise<void> {
         const workflow = await this.storage.getWorkflowInstance(workflowId);
         if (!workflow || workflow.status !== 'waiting') {
             return;
@@ -273,10 +273,7 @@ export class WorkflowWorker {
             return; // Not waiting
         }
 
-        // Special handling for timeout triggers - they can resume any wait type
-        const isTimeoutTrigger = triggerType === 'timeout';
-        const triggerMatches = isTimeoutTrigger ||
-            (waitState.type === triggerType && waitState.id === triggerId);
+        const triggerMatches = waitState.type === triggerType && waitState.id === triggerId;
 
         if (!triggerMatches) {
             // Not waiting for this trigger - call cancelWait to clean up
@@ -483,13 +480,13 @@ export class WorkflowWorker {
                 type: T,
                 id: string,
                 options: WaitOptions = {}
-            ): Promise<WaitResult<T>> => {
+            ): Promise<WaitResultWrapper<T>> => {
                 // Check if wait has already been resolved (check wait state)
                 const waitState = await this.storage.getWaitState(workflowId);
                 if (waitState?.status === 'completed' && waitState.result) {
                     // Clean up the completed wait state after returning result
                     await this.storage.deleteWaitState(workflowId);
-                    return waitState.result as WaitResult<T>;
+                    return waitState.result as WaitResultWrapper<T>;
                 }
 
                 // Import waitRegistry here to avoid circular dependencies
@@ -505,7 +502,11 @@ export class WorkflowWorker {
                 };
                 const result = await handler.checkCompletion(id, handlerContext);
                 if (result) {
-                    return result as WaitResult<T>;
+                    // Wrap the result
+                    return {
+                        timeout: false,
+                        result: result as WaitResult<T>
+                    };
                 }
 
                 // Not complete - setup waiting

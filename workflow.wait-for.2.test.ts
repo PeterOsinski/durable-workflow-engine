@@ -106,9 +106,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             // Verify workflow completed with timeout result
             wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('completed');
-            expect((wf.data as any).result.type).toBe('timeout');
-            expect((wf.data as any).result.originalType).toBe('workflow-group');
-            expect((wf.data as any).result.originalId).toBe('timeout-group');
+            expect((wf.data as any).result.timeout).toBe(true);
         });
 
         it('should handle timeout expiration via wait-monitor background processing', async () => {
@@ -178,7 +176,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             // Verify workflow completed with timeout result
             wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('completed');
-            expect((wf.data as any).result.type).toBe('timeout');
+            expect((wf.data as any).result.timeout).toBe(true);
         });
     });
 
@@ -229,7 +227,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
                 completedAt: new Date()
             };
 
-            await worker.resumeWorkflow(workflowId, 'time-delay', 'delay-789', delayResult);
+            await worker.resumeWorkflow(workflowId, 'time-delay', 'delay-789', { result: delayResult, timeout: false });
 
             // Run workflow to completion
             await worker.runWorkflow(workflowId);
@@ -237,7 +235,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             // Verify workflow completed with delay result
             wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(wf.status).toBe('completed');
-            expect((wf.data as any).delayResult).toEqual(delayResult);
+            expect((wf.data as any).delayResult.result).toEqual(delayResult);
         });
 
         it('should handle time delay with no custom timeout', async () => {
@@ -329,7 +327,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
                 memberWorkflows: []
             };
 
-            await worker.resumeWorkflow(workflowId, 'workflow-group', 'cleanup-group', groupResult);
+            await worker.resumeWorkflow(workflowId, 'workflow-group', 'cleanup-group', { result: groupResult, timeout: false });
 
             // Run workflow to completion (this should trigger wait state cleanup)
             await worker.runWorkflow(workflowId);
@@ -454,14 +452,17 @@ describe('Workflow Wait-For Missing Test Cases', () => {
 
                 // Resume the specific workflow
                 await worker.resumeWorkflow(workflowId, 'workflow-group', groupId, {
-                    type: 'workflow-group',
-                    groupId,
-                    totalTasks: 1,
-                    completedTasks: 1,
-                    failedTasks: 0,
-                    status: 'completed',
                     timeout: false,
-                    memberWorkflows: []
+                    result: {
+                        type: 'workflow-group',
+                        groupId,
+                        totalTasks: 1,
+                        completedTasks: 1,
+                        failedTasks: 0,
+                        status: 'completed',
+                        timeout: false,
+                        memberWorkflows: []
+                    }
                 });
 
                 // Run workflow to completion
@@ -470,7 +471,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
                 // Verify this workflow completed
                 const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
                 expect(wf.status).toBe('completed');
-                expect((wf.data as any).result.groupId).toBe(groupId);
+                expect((wf.data as any).result.result.groupId).toBe(groupId);
             }
 
             // Verify all workflows eventually completed
@@ -515,14 +516,17 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             for (let i = 0; i < 5; i++) {
                 resumePromises.push(
                     worker.resumeWorkflow(workflowId, 'workflow-group', 'concurrent-group', {
-                        type: 'workflow-group',
-                        groupId: 'concurrent-group',
-                        totalTasks: 1,
-                        completedTasks: 1,
-                        failedTasks: 0,
-                        status: 'completed',
                         timeout: false,
-                        memberWorkflows: []
+                        result: {
+                            type: 'workflow-group',
+                            groupId: 'concurrent-group',
+                            totalTasks: 1,
+                            completedTasks: 1,
+                            failedTasks: 0,
+                            status: 'completed',
+                            timeout: false,
+                            memberWorkflows: []
+                        }
                     })
                 );
             }
@@ -617,9 +621,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             for (const workflowId of workflowIds) {
                 const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
                 expect(wf.status).toBe('completed');
-                expect((wf.data as any).result.type).toBe('timeout');
-                expect((wf.data as any).result.originalType).toBe('time-delay');
-                expect((wf.data as any).result.originalId).toBe(`delay-${workflowId}`);
+                expect((wf.data as any).result.timeout).toBe(true);
             }
         });
 

@@ -1,7 +1,7 @@
 import { WorkflowStorage } from './storage/storage';
 import { WorkflowWorker } from './worker';
 import { Logger } from '../utils/logger';
-import { waitRegistry, WaitMonitor as WaitMonitorInterface } from './wait-registry';
+import { waitRegistry, WaitMonitor as WaitMonitorInterface, WaitResultWrapper } from './wait-registry';
 
 /**
  * Background monitoring service for asynchronous workflow waiting.
@@ -51,7 +51,12 @@ export class WaitMonitor implements WaitMonitorInterface {
                     try {
                         const completedWaits = await handler.checkPendingWaits();
                         for (const wait of completedWaits) {
-                            await this.resumeWorkflow(wait.workflowId, wait.waitType, wait.waitId, wait.result);
+                            // Wrap normal completion results in WaitResultWrapper
+                            const resultWrapper: WaitResultWrapper<any> = {
+                                timeout: false,
+                                result: wait.result
+                            };
+                            await this.resumeWorkflow(wait.workflowId, wait.waitType, wait.waitId, resultWrapper);
                         }
                     } catch (error) {
                         this.logger.error(`Error checking pending waits for ${handler.type}`, { error });
@@ -80,16 +85,12 @@ export class WaitMonitor implements WaitMonitorInterface {
 
         for (const expiredWait of expiredWaits) {
             try {
-                // Create a timeout result
-                const timeoutResult = {
-                    type: 'timeout' as const,
-                    originalType: expiredWait.type,
-                    originalId: expiredWait.id,
-                    timeoutAt: expiredWait.timeoutAt
-                };
 
-                // Resume the workflow with the timeout result
-                await this.resumeWorkflow(expiredWait.workflowId, 'timeout', expiredWait.id, timeoutResult);
+                // Resume the workflow with the timeout result wrapper using original wait type
+                await this.resumeWorkflow(expiredWait.workflowId, expiredWait.type, expiredWait.id, {
+                    timeout: true,
+                    timeoutAt: expiredWait.timeoutAt,
+                });
 
                 this.logger.info('Workflow resumed due to timeout', {
                     workflowId: expiredWait.workflowId,
@@ -108,7 +109,7 @@ export class WaitMonitor implements WaitMonitorInterface {
         }
     }
 
-    async resumeWorkflow(workflowId: string, waitType: string, waitId: string, result: any): Promise<void> {
+    async resumeWorkflow(workflowId: string, waitType: string, waitId: string, result: WaitResultWrapper<any>): Promise<void> {
         await this.worker.resumeWorkflow(workflowId, waitType as any, waitId, result);
     }
 

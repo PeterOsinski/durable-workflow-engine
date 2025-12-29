@@ -162,12 +162,15 @@ describe('WaitMonitor', () => {
             // Verify checkPendingWaits was called
             expect(mockHandler.checkPendingWaits).toHaveBeenCalled();
 
-            // Verify resumeWorkflow was called
+            // Verify resumeWorkflow was called with wrapped result
             expect(worker.resumeWorkflow).toHaveBeenCalledWith(
                 'wf-1',
                 'time-delay',
                 'wait-1',
-                completedWaits[0].result
+                {
+                    timeout: false,
+                    result: completedWaits[0].result
+                }
             );
 
             vi.useRealTimers();
@@ -237,13 +240,13 @@ describe('WaitMonitor', () => {
                 completedAt: new Date()
             };
 
-            await monitor.resumeWorkflow(workflowId, waitType, waitId, result);
+            await monitor.resumeWorkflow(workflowId, waitType, waitId, { result, timeout: false });
 
             expect(worker.resumeWorkflow).toHaveBeenCalledWith(
                 workflowId,
                 waitType,
                 waitId,
-                result
+                { result, timeout: false }
             );
         });
     });
@@ -373,7 +376,10 @@ describe('WaitMonitor', () => {
                 'wf-1',
                 'time-delay',
                 'wait-1',
-                handler1CompletedWaits[0].result
+                {
+                    timeout: false,
+                    result: handler1CompletedWaits[0].result
+                }
             );
 
             // Advance additional time to trigger second handler (1000ms more = 2000ms total)
@@ -384,7 +390,10 @@ describe('WaitMonitor', () => {
                 'wf-2',
                 'workflow-group',
                 'wait-2',
-                handler2CompletedWaits[0].result
+                {
+                    timeout: false,
+                    result: handler2CompletedWaits[0].result
+                }
             );
 
             vi.useRealTimers();

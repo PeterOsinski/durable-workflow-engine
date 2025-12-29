@@ -52,7 +52,7 @@ export class WorkflowGroupManager {
         };
 
         // Resume the waiting workflow with group results
-        await this.workflowWorker.resumeWorkflow(waitingWorkflowId, 'workflow-group', group.id, result);
+        await this.workflowWorker.resumeWorkflow(waitingWorkflowId, 'workflow-group', group.id, { result, timeout: false });
 
         this.logger.info("Resumed workflow waiting for group completion", {
             waitingWorkflowId,
