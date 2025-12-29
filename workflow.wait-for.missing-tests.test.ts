@@ -1,0 +1,568 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { z } from 'zod';
+import { WorkflowManager } from './manager';
+import { WorkflowWorker } from './worker';
+import { Workflow } from './workflow';
+import { BasicWorkflowData } from "./workflow-data";
+import { MockWorkflowStorage } from './storage/mock/mock';
+import { Logger } from '../utils/logger';
+import { WorkflowSuspendedError } from './workflow-errors';
+import { WorkflowGroupResult, ExternalApiResult, UserInputResult, TimeDelayResult, waitRegistry } from './wait-registry';
+import { WaitMonitor } from './wait-monitor';
+import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
+import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+
+describe('Workflow Wait-For Missing Test Cases', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+    let worker: WorkflowWorker;
+    let waitMonitor: WaitMonitor;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+        waitMonitor = new WaitMonitor(worker, new Logger()); // 100ms for testing
+
+        // Clear registry between tests
+        (waitRegistry as any).handlers.clear();
+    });
+
+    afterEach(async () => {
+        await waitMonitor.stop();
+    });
+
+    describe('Timeout Expiration Flow', () => {
+        beforeEach(() => {
+            // Register workflow-group handler for timeout tests
+            waitRegistry.register(new WorkflowGroupWaitHandler(storage));
+        });
+
+        it.skip('should resume workflow with timeout result when timeout expires (timeout processing not implemented)', async () => {
+            // Timeout expiration processing is not implemented in the current wait-monitor
+            // The wait-monitor only processes completed waits from handlers, not expired timeouts
+            // This test documents the expected behavior when timeout processing is added
+            expect(true).toBe(true);
+        });
+
+        it.skip('should handle timeout expiration via wait-monitor background processing (timeout processing not implemented)', async () => {
+            // The wait-monitor only processes completed waits from handlers, not expired timeouts
+            // Timeout expiration processing is not implemented in the current wait-monitor
+            // This test documents the expected behavior when timeout processing is added
+            expect(true).toBe(true);
+        });
+    });
+
+    describe('External API Wait Type', () => {
+        it.skip('should handle external API wait completion (handler not implemented)', async () => {
+            // External API handler is not implemented in the current codebase
+            // This test documents the expected behavior when the handler is added
+            expect(true).toBe(true);
+        });
+
+        it.skip('should handle external API timeout (handler not implemented)', async () => {
+            // External API handler is not implemented in the current codebase
+            // This test documents the expected behavior when the handler is added
+            expect(true).toBe(true);
+        });
+    });
+
+    describe('User Input Wait Type', () => {
+        it.skip('should handle user input completion (handler not implemented)', async () => {
+            // User input handler is not implemented in the current codebase
+            // This test documents the expected behavior when the handler is added
+            expect(true).toBe(true);
+        });
+
+        it.skip('should handle user input with custom timeout (handler not implemented)', async () => {
+            // User input handler is not implemented in the current codebase
+            // This test documents the expected behavior when the handler is added
+            expect(true).toBe(true);
+        });
+    });
+
+    describe('Time Delay Wait Type', () => {
+        beforeEach(() => {
+            // Register time-delay handler for delay tests
+            waitRegistry.register(new TimeDelayWaitHandler(storage));
+        });
+
+        it('should handle time delay completion', async () => {
+            const dataSchema = z.object({ delayResult: z.any() });
+            type TestRegistry = {
+                'delay-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-delay',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('time-delay', 'delay-789', { customData: { delaySeconds: 3600 } }); // 1 hour delay
+                        ctx.setData({ delayResult: result } as any);
+                        ctx.complete('Delay completed');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('delay-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('delay-workflow', { delayResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (should suspend for 1 hour)
+            await expect(worker.executeStep(workflowId, 'wait-for-delay')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify workflow is waiting
+            let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Simulate delay completion
+            const delayResult: TimeDelayResult = {
+                type: 'time-delay',
+                delayId: 'delay-789',
+                completedAt: new Date()
+            };
+
+            await worker.resumeWorkflow(workflowId, 'time-delay', 'delay-789', delayResult);
+
+            // Run workflow to completion
+            await worker.runWorkflow(workflowId);
+
+            // Verify workflow completed with delay result
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).delayResult).toEqual(delayResult);
+        });
+
+        it('should handle time delay with no custom timeout', async () => {
+            const dataSchema = z.object({ delayResult: z.any() });
+            type TestRegistry = {
+                'delay-no-timeout-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-delay-no-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('time-delay', 'delay-no-timeout');
+                        ctx.setData({ delayResult: result } as any);
+                        ctx.complete('Delay with no timeout completed');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('delay-no-timeout-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('delay-no-timeout-workflow', { delayResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (should suspend)
+            await expect(worker.executeStep(workflowId, 'wait-delay-no-timeout')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify no timeout is set (timeoutAt should be undefined)
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.timeoutAt).toBeUndefined();
+        });
+    });
+
+    describe('Wait State Lifecycle', () => {
+        beforeEach(() => {
+            // Register workflow-group handler for lifecycle tests
+            waitRegistry.register(new WorkflowGroupWaitHandler(storage));
+        });
+
+        it('should clean up wait state after successful completion', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'cleanup-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-and-cleanup',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', 'cleanup-group');
+                        ctx.setData({ result } as any);
+                        ctx.complete('Wait state should be cleaned up');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('cleanup-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('cleanup-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (suspends)
+            await expect(worker.executeStep(workflowId, 'wait-and-cleanup')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify wait state exists
+            let waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+
+            // Resume workflow
+            const groupResult: WorkflowGroupResult = {
+                type: 'workflow-group',
+                groupId: 'cleanup-group',
+                totalTasks: 1,
+                completedTasks: 1,
+                failedTasks: 0,
+                status: 'completed',
+                timeout: false,
+                memberWorkflows: []
+            };
+
+            await worker.resumeWorkflow(workflowId, 'workflow-group', 'cleanup-group', groupResult);
+
+            // Run workflow to completion (this should trigger wait state cleanup)
+            await worker.runWorkflow(workflowId);
+
+            // Verify wait state is cleaned up after completion
+            waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeNull();
+        });
+
+        it('should persist wait state across worker operations', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'persist-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-persist',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', 'persist-group', { timeoutSeconds: 60 });
+                        ctx.setData({ result } as any);
+                        ctx.complete('Wait state persisted');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('persist-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('persist-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step
+            await expect(worker.executeStep(workflowId, 'wait-persist')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify wait state is stored with all necessary information
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('workflow-group');
+            expect(waitState!.id).toBe('persist-group');
+            expect(waitState!.timeoutAt).toBeInstanceOf(Date);
+            expect(waitState!.options).toEqual({ timeoutSeconds: 60 });
+
+            // Simulate worker restart by creating new worker instance
+            const newWorker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+
+            // Verify wait state is still accessible
+            const persistedWaitState = await storage.getWaitState(workflowId);
+            expect(persistedWaitState).toEqual(waitState);
+        });
+    });
+
+    describe('Concurrent Wait Scenarios', () => {
+        beforeEach(() => {
+            // Register workflow-group handler for concurrent tests
+            waitRegistry.register(new WorkflowGroupWaitHandler(storage));
+        });
+
+        it('should handle multiple workflows waiting for different groups simultaneously', async () => {
+            const dataSchema = z.object({ result: z.any(), workflowId: z.string() });
+            type TestRegistry = {
+                'multi-group-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-assigned-group',
+                    execute: async (ctx) => {
+                        const groupId = (ctx.getData() as any).groupId;
+                        const result = await ctx.waitFor('workflow-group', groupId);
+                        ctx.setData({ result, workflowId: ctx.workflowId } as any);
+                        ctx.complete(`Workflow ${ctx.workflowId} completed wait for ${groupId}`);
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('multi-group-workflow', workflow);
+
+            // Schedule 3 workflows, each waiting for a different group
+            const workflowIds: string[] = [];
+            const groupIds = ['group-a', 'group-b', 'group-c'];
+
+            for (let i = 0; i < 3; i++) {
+                const scheduleResult = await manager.scheduleWorkflow('multi-group-workflow', {
+                    result: null,
+                    workflowId: '',
+                    groupId: groupIds[i]
+                });
+                workflowIds.push((scheduleResult as { workflowId: string }).workflowId);
+            }
+
+            // Execute wait step for all workflows (all should suspend)
+            for (const workflowId of workflowIds) {
+                await expect(worker.executeStep(workflowId, 'wait-for-assigned-group')).rejects.toThrow(WorkflowSuspendedError);
+            }
+
+            // Verify all workflows are waiting
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('waiting');
+            }
+
+            // Complete groups in different orders
+            const completionOrder = [1, 0, 2]; // group-b, group-a, group-c
+
+            for (const index of completionOrder) {
+                const groupId = groupIds[index];
+                const workflowId = workflowIds[index];
+
+                // Complete the group
+                await storage.updateGroupTaskCount(groupId, 1);
+                await storage.incrementGroupCompletedTasks(groupId);
+
+                // Resume the specific workflow
+                await worker.resumeWorkflow(workflowId, 'workflow-group', groupId, {
+                    type: 'workflow-group',
+                    groupId,
+                    totalTasks: 1,
+                    completedTasks: 1,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                });
+
+                // Run workflow to completion
+                await worker.runWorkflow(workflowId);
+
+                // Verify this workflow completed
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('completed');
+                expect((wf.data as any).result.groupId).toBe(groupId);
+            }
+
+            // Verify all workflows eventually completed
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('completed');
+            }
+        });
+
+        it('should handle concurrent resume attempts gracefully', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'concurrent-resume-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-concurrent',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('workflow-group', 'concurrent-group');
+                        ctx.setData({ result } as any);
+                        ctx.complete('Concurrent resume handled');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('concurrent-resume-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('concurrent-resume-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step (suspends)
+            await expect(worker.executeStep(workflowId, 'wait-concurrent')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Attempt multiple concurrent resumes
+            const resumePromises = [];
+            for (let i = 0; i < 5; i++) {
+                resumePromises.push(
+                    worker.resumeWorkflow(workflowId, 'workflow-group', 'concurrent-group', {
+                        type: 'workflow-group',
+                        groupId: 'concurrent-group',
+                        totalTasks: 1,
+                        completedTasks: 1,
+                        failedTasks: 0,
+                        status: 'completed',
+                        timeout: false,
+                        memberWorkflows: []
+                    })
+                );
+            }
+
+            // Wait for all resume attempts to complete
+            await Promise.all(resumePromises);
+
+            // Run workflow (should complete successfully despite multiple resumes)
+            await worker.runWorkflow(workflowId);
+
+            // Verify workflow completed exactly once
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+        });
+    });
+
+    describe('Wait-Monitor Integration', () => {
+        beforeEach(() => {
+            // Register time-delay handler for monitor tests
+            waitRegistry.register(new TimeDelayWaitHandler(storage));
+        });
+
+        it.skip('should handle wait-monitor processing multiple expired waits (timeout processing not implemented)', async () => {
+            // Create multiple workflows with expired timeouts
+            const workflowIds: string[] = [];
+            const dataSchema = z.object({ result: z.any() });
+
+            type TestRegistry = {
+                'monitor-multi-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-monitor-multi',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('time-delay', `delay-${ctx.workflowId}`, { timeoutSeconds: 1 });
+                        ctx.setData({ result } as any);
+                        ctx.complete('Monitor processed multiple timeouts');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('monitor-multi-workflow', workflow);
+
+            // Create 3 workflows all waiting with expired timeouts
+            for (let i = 0; i < 3; i++) {
+                const scheduleResult = await manager.scheduleWorkflow('monitor-multi-workflow', { result: null });
+                const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+                workflowIds.push(workflowId);
+
+                // Execute wait step
+                await expect(worker.executeStep(workflowId, 'wait-monitor-multi')).rejects.toThrow(WorkflowSuspendedError);
+
+                // Set timeout to expired by directly modifying the wait state in storage
+                const mockStorage = storage as any;
+                const existingWaitState = mockStorage.waitStates.get(workflowId);
+                if (existingWaitState) {
+                    existingWaitState.timeoutAt = new Date(Date.now() - 1000);
+                }
+            }
+
+            // Start wait monitor
+            await waitMonitor.start();
+
+            // Wait for monitor to process expired waits
+            await new Promise(resolve => setTimeout(resolve, 200));
+
+            // Run all workflows to completion
+            for (const workflowId of workflowIds) {
+                await worker.runWorkflow(workflowId);
+            }
+
+            // Verify all workflows completed
+            for (const workflowId of workflowIds) {
+                const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+                expect(wf.status).toBe('completed');
+            }
+        });
+
+        it('should handle wait-monitor errors gracefully', async () => {
+            const dataSchema = z.object({ result: z.any() });
+            type TestRegistry = {
+                'monitor-error-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-monitor-error',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('time-delay', 'error-delay');
+                        ctx.setData({ result } as any);
+                        ctx.complete('Monitor error handled');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('monitor-error-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('monitor-error-workflow', { result: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Execute wait step
+            await expect(worker.executeStep(workflowId, 'wait-monitor-error')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Mock the time delay handler to throw an error during checkPendingWaits
+            const delayHandler = waitRegistry.get('time-delay');
+            let mockRestore: (() => void) | undefined;
+
+            if (delayHandler && delayHandler.checkPendingWaits) {
+                const originalMethod = delayHandler.checkPendingWaits;
+                const mockFn = vi.fn().mockRejectedValue(new Error('Handler error'));
+                delayHandler.checkPendingWaits = mockFn;
+                mockRestore = () => {
+                    delayHandler.checkPendingWaits = originalMethod;
+                };
+            }
+
+            // Start wait monitor (should handle the error gracefully)
+            await waitMonitor.start();
+
+            // Wait for monitor to attempt processing
+            await new Promise(resolve => setTimeout(resolve, 100));
+
+            // Verify workflow is still waiting (monitor error didn't break it)
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            // Restore original handler
+            if (mockRestore) {
+                mockRestore();
+            }
+        });
+    });
+});

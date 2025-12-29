@@ -506,15 +506,16 @@ export class WorkflowWorker {
                 // Not complete - setup waiting
                 await handler.setupWait(id, options, handlerContext);
 
-                // Import getTimeoutSeconds here to avoid circular dependencies
-                const { getTimeoutSeconds } = await import('./wait-registry');
-                const timeoutSeconds = getTimeoutSeconds(options);
-
                 // Store wait state separately from workflow data
+                // Only set timeout if timeoutSeconds is explicitly provided and > 0
+                const timeoutAt = (options.timeoutSeconds !== undefined && options.timeoutSeconds > 0)
+                    ? new Date(Date.now() + options.timeoutSeconds * 1000)
+                    : undefined;
+
                 await this.storage.createWaitState(workflowId, {
                     type,
                     id,
-                    timeoutAt: timeoutSeconds > 0 ? new Date(Date.now() + timeoutSeconds * 1000) : undefined,
+                    timeoutAt,
                     options
                 });
 
@@ -557,6 +558,11 @@ export class WorkflowWorker {
             }
 
         } catch (error) {
+            // Re-throw WorkflowSuspendedError immediately without retries
+            if (error instanceof WorkflowSuspendedError) {
+                throw error;
+            }
+
             if ((error as Error).message.includes('terminated') || (error as Error).message.includes('completed') || (error as Error).message.includes('aborted')) {
                 // Mark step as failed before re-throwing
                 await this.updateStepStatusWithValidation(step.id, step.status, 'failed');

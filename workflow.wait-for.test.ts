@@ -97,8 +97,8 @@ describe('Workflows with Wait-For Steps', () => {
             await worker.executeStep(parentWorkflowId, 'create-group');
             await worker.executeStep(parentWorkflowId, 'schedule-children');
 
-            // Execute wait step (should suspend - executeStep handles suspension internally)
-            await worker.executeStep(parentWorkflowId, 'wait-for-group');
+            // Execute wait step (should suspend and throw WorkflowSuspendedError)
+            await expect(worker.executeStep(parentWorkflowId, 'wait-for-group')).rejects.toThrow(WorkflowSuspendedError);
 
             // Verify workflow is suspended
             const wf = storage.getWorkflows().find(w => w.id === parentWorkflowId)!;
@@ -290,8 +290,8 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('wait-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            // Execute the wait step (should suspend - executeStep handles suspension internally)
-            await worker.executeStep(workflowId, 'wait-step');
+            // Execute the wait step (should suspend and throw WorkflowSuspendedError)
+            await expect(worker.executeStep(workflowId, 'wait-step')).rejects.toThrow(WorkflowSuspendedError);
 
             // Verify workflow data contains wait information
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
@@ -399,8 +399,8 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('timeout-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            // Execute the timeout wait step (should suspend - executeStep handles suspension internally)
-            await worker.executeStep(workflowId, 'timeout-wait');
+            // Execute the timeout wait step (should suspend and throw WorkflowSuspendedError)
+            await expect(worker.executeStep(workflowId, 'timeout-wait')).rejects.toThrow(WorkflowSuspendedError);
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             const waitState = await storage.getWaitState(workflowId);
@@ -436,15 +436,15 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('no-timeout-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            // Execute the wait step (should suspend - executeStep handles suspension internally)
-            await worker.executeStep(workflowId, 'no-timeout-wait');
+            // Execute the wait step (should suspend and throw WorkflowSuspendedError)
+            await expect(worker.executeStep(workflowId, 'no-timeout-wait')).rejects.toThrow(WorkflowSuspendedError);
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             const waitState = await storage.getWaitState(workflowId);
-            const timeoutAt = waitState!.timeoutAt!;
+            const timeoutAt = waitState!.timeoutAt;
 
-            // With timeoutSeconds: 0, should result in invalid date (no timeout)
-            expect(timeoutAt.getTime()).toBeNaN();
+            // With timeoutSeconds: 0, should not set timeout (timeoutAt should be undefined)
+            expect(timeoutAt).toBeUndefined();
         });
     });
 
@@ -559,8 +559,8 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('cancel-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            // Execute wait step to suspend
-            await worker.executeStep(workflowId, 'wait-step');
+            // Execute wait step to suspend (should throw WorkflowSuspendedError)
+            await expect(worker.executeStep(workflowId, 'wait-step')).rejects.toThrow(WorkflowSuspendedError);
 
             // Resume with different trigger (simulating external cancellation) - this should trigger cancelWait
             await worker.resumeWorkflow(workflowId, 'external-cancel', groupId, {
@@ -607,8 +607,8 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('success-workflow', { result: null } as any);
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            // Execute wait step to suspend
-            await worker.executeStep(workflowId, 'wait-step');
+            // Execute wait step to suspend (should throw WorkflowSuspendedError)
+            await expect(worker.executeStep(workflowId, 'wait-step')).rejects.toThrow(WorkflowSuspendedError);
 
             // Complete the group
             await storage.updateGroupTaskCount(groupId, 1);
@@ -672,9 +672,9 @@ describe('Workflows with Wait-For Steps', () => {
                 workflowIds.push((scheduleResult as { workflowId: string }).workflowId);
             }
 
-            // Execute wait step for all workflows (all should suspend)
+            // Execute wait step for all workflows (all should suspend and throw WorkflowSuspendedError)
             for (const workflowId of workflowIds) {
-                await worker.executeStep(workflowId, 'wait-for-group');
+                await expect(worker.executeStep(workflowId, 'wait-for-group')).rejects.toThrow(WorkflowSuspendedError);
             }
 
             // Verify all workflows are waiting
@@ -766,7 +766,7 @@ describe('Workflows with Wait-For Steps', () => {
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
             const beforeWait = new Date();
-            await worker.executeStep(workflowId, 'timeout-wait');
+            await expect(worker.executeStep(workflowId, 'timeout-wait')).rejects.toThrow(WorkflowSuspendedError);
             const afterWait = new Date();
 
             // Verify workflow is suspended with timeout information
@@ -844,14 +844,14 @@ describe('Workflows with Wait-For Steps', () => {
             const scheduleResult = await manager.scheduleWorkflow('no-timeout-workflow', { counter: 0 });
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-            await worker.executeStep(workflowId, 'no-timeout-wait');
+            await expect(worker.executeStep(workflowId, 'no-timeout-wait')).rejects.toThrow(WorkflowSuspendedError);
 
             const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
             const waitState = await storage.getWaitState(workflowId);
-            const timeoutAt = waitState!.timeoutAt!;
+            const timeoutAt = waitState!.timeoutAt;
 
-            // With timeoutSeconds: 0, should result in invalid date (no timeout)
-            expect(timeoutAt.getTime()).toBeNaN();
+            // With timeoutSeconds: 0, should not set timeout (timeoutAt should be undefined)
+            expect(timeoutAt).toBeUndefined();
         });
     });
 
@@ -951,8 +951,8 @@ describe('Workflows with Wait-For Steps', () => {
             let coordWf = storage.getWorkflows().find(w => w.id === coordWorkflowId)!;
             expect(coordWf.status).toBe('pending'); // Not yet waiting
 
-            // Execute wait step (should suspend coordinator - executeStep handles suspension internally)
-            await worker.executeStep(coordWorkflowId, 'wait-for-completion');
+            // Execute wait step (should suspend coordinator and throw WorkflowSuspendedError)
+            await expect(worker.executeStep(coordWorkflowId, 'wait-for-completion')).rejects.toThrow(WorkflowSuspendedError);
 
             coordWf = storage.getWorkflows().find(w => w.id === coordWorkflowId)!;
             expect(coordWf.status).toBe('waiting');
