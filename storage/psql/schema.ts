@@ -10,7 +10,7 @@ export function createWorkflowInstancesTable(): string {
         CREATE TABLE IF NOT EXISTS workflow_instances (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
             name VARCHAR(255) NOT NULL,
-            status VARCHAR(50) NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed', 'retry', 'aborted')),
+            status VARCHAR(50) NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting')),
             data JSONB NOT NULL,
             status_messages TEXT,
             status_data JSONB,
@@ -20,7 +20,7 @@ export function createWorkflowInstancesTable(): string {
             leased_until TIMESTAMP WITH TIME ZONE,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-            );
+        );
             
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS trace_id UUID;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS execute_after TIMESTAMP WITH TIME ZONE
