@@ -221,7 +221,6 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                     execute: async (ctx) => {
                         const result = await ctx.waitFor('time-delay', `delay-${ctx.workflowId}`, { timeoutSeconds: 1 });
                         await ctx.setData({ result } as any);
-                        ctx.complete('Workflow completed with timeout result');
                     }
                 }
             ]);
