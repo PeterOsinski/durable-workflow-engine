@@ -262,7 +262,7 @@ export class WorkflowWorker {
     }
 
     // Resume a suspended workflow with wait results
-    async resumeWorkflow(workflowId: string, triggerType: string, triggerId: string, resumeData: WaitResultWrapper<any>): Promise<void> {
+    async resumeWorkflow(workflowId: string, triggerType: WaitType, triggerId: string, resumeData: WaitResultWrapper<any>): Promise<void> {
         const workflow = await this.storage.getWorkflowInstance(workflowId);
         if (!workflow || workflow.status !== 'waiting') {
             return;

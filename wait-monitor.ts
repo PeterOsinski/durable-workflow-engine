@@ -1,7 +1,7 @@
 import { WorkflowStorage } from './storage/storage';
 import { WorkflowWorker } from './worker';
 import { Logger } from '../utils/logger';
-import { waitRegistry, WaitMonitor as WaitMonitorInterface, WaitResultWrapper } from './wait-registry';
+import { waitRegistry, WaitMonitor as WaitMonitorInterface, WaitResultWrapper, WaitType } from './wait-registry';
 
 /**
  * Background monitoring service for asynchronous workflow waiting.
@@ -87,7 +87,7 @@ export class WaitMonitor implements WaitMonitorInterface {
             try {
 
                 // Resume the workflow with the timeout result wrapper using original wait type
-                await this.resumeWorkflow(expiredWait.workflowId, expiredWait.type, expiredWait.id, {
+                await this.resumeWorkflow(expiredWait.workflowId, expiredWait.type as WaitType, expiredWait.id, {
                     timeout: true,
                     timeoutAt: expiredWait.timeoutAt,
                 });
@@ -109,7 +109,7 @@ export class WaitMonitor implements WaitMonitorInterface {
         }
     }
 
-    async resumeWorkflow(workflowId: string, waitType: string, waitId: string, result: WaitResultWrapper<any>): Promise<void> {
+    async resumeWorkflow(workflowId: string, waitType: WaitType, waitId: string, result: WaitResultWrapper<any>): Promise<void> {
         await this.worker.resumeWorkflow(workflowId, waitType as any, waitId, result);
     }
 
