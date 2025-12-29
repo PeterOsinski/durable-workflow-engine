@@ -28,7 +28,7 @@ class TestEnvironment {
             loopDelayMs: 10
         }, { logger: noopLogger });
         this.groupManager = new WorkflowGroupManager(this.storage, this.worker, noopLogger);
-        this.waitMonitor = new WaitMonitor(this.worker, noopLogger, this.storage, options.monitorIntervalMs ?? 10); // Faster for tests
+        this.waitMonitor = new WaitMonitor(this.worker, noopLogger, this.storage, options.monitorIntervalMs ?? 1); // Even faster: 1ms for tests
 
         // Set group manager on worker for automatic notifications
         (this.worker as any).groupManager = this.groupManager;
@@ -497,7 +497,7 @@ class ScenarioRunner {
         let attempts = 0;
 
         while (attempts < maxAttempts) {
-            await new Promise(resolve => setTimeout(resolve, 100));
+            await new Promise(resolve => setTimeout(resolve, 10)); // Faster polling: 10ms instead of 100ms
             attempts++;
 
             const workflow = this.env.storage.getWorkflows().find(w => w.id === workflowId);
@@ -506,7 +506,7 @@ class ScenarioRunner {
             }
         }
 
-        throw new Error(`Workflow ${workflowId} did not complete within ${maxAttempts * 100}ms`);
+        throw new Error(`Workflow ${workflowId} did not complete within ${maxAttempts * 10}ms`);
     }
 }
 
@@ -862,7 +862,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
 
         it('should handle workflow with time-delay followed by group wait', async () => {
             const result = await runner.executeSequentialWaitScenario({
-                delaySeconds: 1,
+                delaySeconds: 0.1, // Shorter delay: 0.1s instead of 1s
                 childCount: 2
             });
 
