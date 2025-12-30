@@ -300,6 +300,81 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const pendingSteps = await storage.pullPendingSteps(workflowId, 10);
                 expect(pendingSteps[0].data).toEqual({ custom: 'data' });
             });
+
+            it('should auto-generate sequential order_index values', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'first-step', data: { order: 1 } },
+                    { name: 'second-step', data: { order: 2 } },
+                    { name: 'third-step', data: { order: 3 } }
+                ]);
+
+                const steps = await storage.getWorkflowSteps(workflowId);
+                expect(steps).toHaveLength(3);
+
+                expect(steps[0].stepName).toBe('first-step');
+                expect(steps[1].stepName).toBe('second-step');
+                expect(steps[2].stepName).toBe('third-step');
+            });
+
+            it('should respect explicit order_index values when provided', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step-c', data: { pos: 3 }, orderIndex: 2 },
+                    { name: 'step-a', data: { pos: 1 }, orderIndex: 0 },
+                    { name: 'step-b', data: { pos: 2 }, orderIndex: 1 }
+                ]);
+
+                const steps = await storage.getWorkflowSteps(workflowId);
+                expect(steps).toHaveLength(3);
+
+                expect(steps[0].stepName).toBe('step-a');
+                expect(steps[1].stepName).toBe('step-b');
+                expect(steps[2].stepName).toBe('step-c');
+            });
+
+            it('should pull steps in order_index order', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step-3', data: { order: 3 }, orderIndex: 2 },
+                    { name: 'step-1', data: { order: 1 }, orderIndex: 0 },
+                    { name: 'step-2', data: { order: 2 }, orderIndex: 1 }
+                ]);
+
+                // Pull steps one by one and verify order
+                const firstStep = await storage.pullPendingSteps(workflowId, 1);
+                expect(firstStep).toHaveLength(1);
+                expect(firstStep[0].stepName).toBe('step-1');
+
+                const secondStep = await storage.pullPendingSteps(workflowId, 1);
+                expect(secondStep).toHaveLength(1);
+                expect(secondStep[0].stepName).toBe('step-2');
+
+                const thirdStep = await storage.pullPendingSteps(workflowId, 1);
+                expect(thirdStep).toHaveLength(1);
+                expect(thirdStep[0].stepName).toBe('step-3');
+            });
+
+            it('should handle mixed auto-generated and explicit order_index values', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'auto-step-1', data: { type: 'auto' } }, // orderIndex: 0 (auto)
+                    { name: 'explicit-step', data: { type: 'explicit' }, orderIndex: 5 }, // orderIndex: 5 (explicit)
+                    { name: 'auto-step-2', data: { type: 'auto' } }  // orderIndex: 2 (auto)
+                ]);
+
+                const steps = await storage.getWorkflowSteps(workflowId);
+                expect(steps).toHaveLength(3);
+
+                // Sort by order_index to verify mixed ordering
+                expect(steps[0].stepName).toBe('auto-step-1'); // orderIndex: 0
+                expect(steps[1].stepName).toBe('auto-step-2'); // orderIndex: 2
+                expect(steps[2].stepName).toBe('explicit-step'); // orderIndex: 5
+            });
         });
 
         describe('pullPendingSteps', () => {

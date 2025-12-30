@@ -23,7 +23,7 @@ export interface WorkflowStorage {
     updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void>;
     incrementStepRetryCount(stepId: string): Promise<void>;
     scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void>;
-    createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void>;
+    createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
     getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]>;

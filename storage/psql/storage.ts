@@ -171,7 +171,16 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, leased_until, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND (status = $2 OR (status = $3 AND (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after < NOW()) ORDER BY created_at LIMIT $4 FOR UPDATE SKIP LOCKED',
+                `SELECT 
+                    id, workflow_id, step_name, status, data, status_messages, 
+                    status_data, retry_count, retry_delay_ms, retry_after, leased_until, 
+                    order_index, created_at, updated_at 
+                FROM step_instances 
+                WHERE workflow_id = $1 AND (
+                    status = $2 OR (status = $3 AND 
+                    (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after < NOW()
+                ) ORDER BY 
+                order_index LIMIT $4 FOR UPDATE SKIP LOCKED`,
                 [workflowId, 'pending', 'running', limit]
             );
 
@@ -229,17 +238,23 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     // Additional methods for managing steps
-    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject }[]): Promise<void> {
+    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void> {
         await this.initialize();
 
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
 
-            for (const step of steps) {
+            // Auto-generate orderIndex based on array position if not provided
+            const stepsWithIndices = steps.map((step, index) => ({
+                ...step,
+                orderIndex: step.orderIndex ?? index
+            }));
+
+            for (const step of stepsWithIndices) {
                 await client.query(
-                    'INSERT INTO step_instances (workflow_id, step_name, status, data, retry_count, retry_delay_ms) VALUES ($1, $2, $3, $4, $5, $6)',
-                    [workflowId, step.name, 'pending', step.data, 0, 1000]
+                    'INSERT INTO step_instances (workflow_id, step_name, status, data, retry_count, retry_delay_ms, order_index) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+                    [workflowId, step.name, 'pending', step.data, 0, 1000, step.orderIndex]
                 );
             }
 
@@ -399,7 +414,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]> {
         await this.initialize();
 
-        let query = 'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1';
+        let query = 'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, order_index, created_at, updated_at FROM step_instances WHERE workflow_id = $1';
         const params: any[] = [workflowId];
 
         if (status) {
@@ -407,7 +422,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             params.push(status);
         }
 
-        query += ' ORDER BY created_at';
+        query += ' ORDER BY order_index';
 
         const result = await this.pool.query(query, params);
 

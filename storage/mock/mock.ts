@@ -100,6 +100,8 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 (s.status === 'running' && (!s.leasedUntil || s.leasedUntil < now))
             )
             .filter(s => !s.retryAfter || s.retryAfter < now)
+            // Sort by orderIndex for proper execution order
+            .sort((a, b) => ((a as any).orderIndex ?? 0) - ((b as any).orderIndex ?? 0))
             .slice(0, limit);
 
         // Set status to running and add lease
@@ -139,8 +141,14 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; }[]): Promise<void> {
-        for (const step of steps) {
+    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void> {
+        // Auto-generate orderIndex based on array position if not provided
+        const stepsWithIndices = steps.map((step, index) => ({
+            ...step,
+            orderIndex: step.orderIndex ?? index
+        }));
+
+        for (const step of stepsWithIndices) {
             this.steps.push({
                 id: `step-${this.stepIdCounter++}`,
                 workflowId,
@@ -150,8 +158,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 retryCount: 0,
                 retryDelayMs: 1000,
                 createdAt: new Date(),
-                updatedAt: new Date()
-            });
+                updatedAt: new Date(),
+                // Store orderIndex for mock testing
+                orderIndex: step.orderIndex
+            } as any);
         }
     }
 
@@ -185,7 +195,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     async getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]> {
-        return this.steps.filter(s => s.workflowId === workflowId).filter(s => status ? s.status === status : true);
+        return this.steps
+            .filter(s => s.workflowId === workflowId)
+            .filter(s => status ? s.status === status : true)
+            .sort((a, b) => ((a as any).orderIndex ?? 0) - ((b as any).orderIndex ?? 0));
     }
 
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {

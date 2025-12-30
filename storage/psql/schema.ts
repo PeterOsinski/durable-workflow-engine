@@ -44,6 +44,7 @@ export function createStepInstancesTable(): string {
             retry_delay_ms INTEGER DEFAULT 1000,
             retry_after TIMESTAMP WITH TIME ZONE,
             leased_until TIMESTAMP WITH TIME ZONE,
+            order_index INTEGER NOT NULL DEFAULT 0,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
@@ -129,6 +130,7 @@ export function createIndexes(): string {
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_trace_id ON workflow_instances(trace_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_workflow_id ON step_instances(workflow_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_status ON step_instances(status);
+        CREATE INDEX IF NOT EXISTS idx_step_instances_order_index ON step_instances(order_index);
         CREATE INDEX IF NOT EXISTS idx_workflow_groups_waiting_workflow ON workflow_groups(waiting_workflow_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_group ON workflow_group_members(group_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_workflow ON workflow_group_members(workflow_id);
