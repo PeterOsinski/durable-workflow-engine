@@ -309,8 +309,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-        // Create the step instance manually since mock storage doesn't auto-create them
-        await storage.createStepInstances(workflowId, [{ name: 'step-requiring-workflow', data: {} }]);
+
 
         // Get the workflow instance
         const wf = await storage.getWorkflowInstance(workflowId);

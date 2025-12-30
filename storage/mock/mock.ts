@@ -175,29 +175,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void> {
-        // Auto-generate orderIndex based on array position if not provided
-        const stepsWithIndices = steps.map((step, index) => ({
-            ...step,
-            orderIndex: step.orderIndex ?? index
-        }));
 
-        for (const step of stepsWithIndices) {
-            this.steps.push({
-                id: `step-${this.stepIdCounter++}`,
-                workflowId,
-                stepName: step.name,
-                status: 'pending',
-                data: step.data,
-                retryCount: 0,
-                retryDelayMs: 1000,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-                // Store orderIndex for mock testing
-                orderIndex: step.orderIndex
-            } as any);
-        }
-    }
 
     async scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void> {
         const step = this.steps.find(s => s.id === stepId);

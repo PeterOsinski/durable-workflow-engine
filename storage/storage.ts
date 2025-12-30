@@ -28,8 +28,6 @@ export interface WorkflowStorage {
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
     getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]>;
-    /** @deprecated Use scheduleWorkflowWithSteps for atomic workflow scheduling */
-    createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void>;
     extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
     extendStepLease(stepId: string, leasedUntil: Date): Promise<void>;
 
