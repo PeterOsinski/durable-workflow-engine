@@ -11,7 +11,10 @@ export interface WorkflowGroup {
 }
 
 export interface WorkflowStorage {
+    /** @deprecated Use scheduleWorkflowWithSteps for atomic workflow scheduling */
     scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
+    /** Atomic workflow scheduling that creates both workflow and steps in a single transaction */
+    scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
     pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
@@ -24,10 +27,11 @@ export interface WorkflowStorage {
     incrementStepRetryCount(stepId: string): Promise<void>;
     scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void>;
     updateWorkflowExecuteAfter(workflowId: string, executeAfter: Date): Promise<void>;
-    createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
     getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]>;
+    /** @deprecated Use scheduleWorkflowWithSteps for atomic workflow scheduling */
+    createStepInstances(workflowId: string, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[]): Promise<void>;
     extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
     extendStepLease(stepId: string, leasedUntil: Date): Promise<void>;
 

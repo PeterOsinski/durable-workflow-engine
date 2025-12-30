@@ -66,17 +66,21 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         }
 
         try {
-
             if (options) {
                 ScheduleWorkflowOptionsSchema.parse(options, { reportInput: true })
             }
+
             this.deps.logger.info("Scheduling workflow", { name, options })
-            const result = await this.storage.scheduleWorkflow(name as string, initialData as any, options);
-            if (result.workflowId) {
-                const steps = workflow.getDefinition().steps;
-                await this.storage.createStepInstances(result.workflowId, steps.map(s => ({ name: s.name, data: initialData as any })));
-                this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId, traceId: options?.traceId })
-            }
+
+            // Use atomic workflow scheduling to prevent race conditions
+            const steps = workflow.getDefinition().steps;
+            const result = await this.storage.scheduleWorkflowWithSteps(
+                name as string,
+                initialData as any,
+                steps.map(s => ({ name: s.name, data: initialData as any })),
+                options
+            );
+            this.deps.logger.info("Workflow scheduled", { workflowId: result.workflowId, traceId: options?.traceId })
             return result;
         } catch (error) {
             this.deps.logger.error("Failed to schedule workflow", { error, name })

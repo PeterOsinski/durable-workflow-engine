@@ -30,6 +30,47 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return { workflowId: id };
     }
 
+    async scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }> {
+        const id = `wf-${this.workflowIdCounter++}`;
+        this.workflows.push({
+            id,
+            name: workflowName,
+            status: 'pending',
+            data: initialData,
+            retryCount: 0,
+            retryDelayMs: 1000,
+            customId: options?.customId,
+            executeAfter: options?.executeAfter,
+            traceId: options?.traceId,
+            createdAt: new Date(),
+            updatedAt: new Date()
+        });
+
+        // Create steps atomically
+        const stepsWithIndices = steps.map((step, index) => ({
+            ...step,
+            orderIndex: step.orderIndex ?? index
+        }));
+
+        for (const step of stepsWithIndices) {
+            this.steps.push({
+                id: `step-${this.stepIdCounter++}`,
+                workflowId: id,
+                stepName: step.name,
+                status: 'pending',
+                data: step.data,
+                retryCount: 0,
+                retryDelayMs: 1000,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+                // Store orderIndex for mock testing
+                orderIndex: step.orderIndex
+            } as any);
+        }
+
+        return { workflowId: id };
+    }
+
     async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         const now = new Date();
         const available = this.workflows

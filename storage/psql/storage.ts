@@ -46,6 +46,43 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
     }
 
+    async scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string }> {
+        await this.initialize();
+
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+
+            // Insert workflow
+            const workflowResult = await client.query(
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId]
+            );
+            const workflowId = workflowResult.rows[0].id;
+
+            // Insert steps in same transaction
+            const stepsWithIndices = steps.map((step, index) => ({
+                ...step,
+                orderIndex: step.orderIndex ?? index
+            }));
+
+            for (const step of stepsWithIndices) {
+                await client.query(
+                    'INSERT INTO step_instances (workflow_id, step_name, status, data, retry_count, retry_delay_ms, order_index) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+                    [workflowId, step.name, 'pending', step.data, 0, 1000, step.orderIndex]
+                );
+            }
+
+            await client.query('COMMIT');
+            return { workflowId };
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
+
     async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         await this.initialize();
 

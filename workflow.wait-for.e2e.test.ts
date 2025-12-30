@@ -941,7 +941,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
             const runLoopPromise = env.worker.runLoop();
-            await runner.waitForWorkflowCompletion(workflowId);
+            await runner.waitForWorkflowCompletion(workflowId, 150);
             await env.worker.stop();
             await runLoopPromise;
 
