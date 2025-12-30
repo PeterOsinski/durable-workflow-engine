@@ -35,13 +35,14 @@ export class MockWorkflowStorage implements WorkflowStorage {
         const available = this.workflows
             .filter(w =>
                 // Normal pending workflows
-                (w.status === 'pending') ||
-                // Running workflows with expired leases
-                (w.status === 'running' && (!w.leasedUntil || w.leasedUntil < now))
+                ((w.status === 'pending') ||
+                    // Running workflows with expired leases
+                    (w.status === 'running' && (!w.leasedUntil || w.leasedUntil < now)) ||
+                    // Retry workflows that are ready
+                    (w.status === 'retry'))
+                && (!w.executeAfter || w.executeAfter <= now) // execute after is used with retry and pending status (for schduling workflow for the future)
             )
             .filter(w =>
-                // Must satisfy executeAfter condition
-                (!w.executeAfter || w.executeAfter <= now) &&
                 // Must match workflow name filter if provided
                 (!workflowName || w.name === workflowName)
             )
@@ -77,6 +78,14 @@ export class MockWorkflowStorage implements WorkflowStorage {
         if (wf) {
             wf.statusMessages = statusMessage;
             wf.statusData = statusData;
+            wf.updatedAt = new Date();
+        }
+    }
+
+    async updateWorkflowExecuteAfter(workflowId: string, executeAfter: Date): Promise<void> {
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (wf) {
+            wf.executeAfter = executeAfter;
             wf.updatedAt = new Date();
         }
     }
@@ -165,14 +174,18 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    async scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void> {
+    async scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void> {
         const step = this.steps.find(s => s.id === stepId);
         if (step) {
             step.status = 'pending';
             step.retryAfter = retryAfter;
             step.updatedAt = new Date();
-            // For testing, make retries available immediately
-            step.retryAfter = new Date(Date.now() - 1000);
+        }
+
+        // If workflowId provided, suspend workflow immediately
+        if (workflowId) {
+            await this.updateWorkflowStatus(workflowId, 'retry');
+            await this.updateWorkflowExecuteAfter(workflowId, retryAfter);
         }
     }
 
@@ -306,7 +319,9 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     async getTimeDelaysDueBefore(dueBefore: Date): Promise<Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }>> {
-        return this.timeDelays.filter(d => d.completionTime <= dueBefore);
+        return this.timeDelays
+            .filter(d => d.completionTime <= dueBefore)
+            .sort((a, b) => a.completionTime.getTime() - b.completionTime.getTime());
     }
 
     async deleteTimeDelay(delayId: string): Promise<void> {

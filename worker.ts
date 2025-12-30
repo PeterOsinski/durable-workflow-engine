@@ -178,6 +178,12 @@ export class WorkflowWorker {
             throw new Error(`Workflow '${wf.name}' cannot be started due to rate limit`);
         }
 
+        // If workflow is in retry status, change it to running (similar to pullPendingWorkflows)
+        if (wf.status === 'retry') {
+            await this.storage.updateWorkflowStatus(workflowId, 'running');
+            wf.status = 'running';
+        }
+
         this.activeWorkflows.add(wf.id);
         if (this.rateLimiter) {
             this.rateLimiter.recordWorkflowStart(wf.name);
@@ -612,7 +618,15 @@ export class WorkflowWorker {
                 await this.storage.incrementStepRetryCount(step.id);
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
                 const retryAfter = new Date(Date.now() + retryDelayMs);
-                await this.storage.scheduleStepRetry(step.id, retryAfter);
+                await this.storage.scheduleStepRetry(step.id, retryAfter, workflowId);
+
+                // Check if workflow was suspended due to retry
+                const currentWorkflow = await this.storage.getWorkflowInstance(workflowId);
+                if (currentWorkflow?.status === 'retry') {
+                    // Workflow has been suspended, throw suspension error
+                    throw new WorkflowSuspendedError(`Workflow suspended for step retry: ${step.stepName}`);
+                }
+
                 this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
             } else {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'failed');

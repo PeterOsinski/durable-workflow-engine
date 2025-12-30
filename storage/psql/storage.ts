@@ -69,11 +69,12 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     updated_at
                 FROM workflow_instances
                 WHERE (status = $1 OR (
-                    status = $2 AND (leased_until IS NULL OR leased_until < Now()))
+                    status = $2 AND (leased_until IS NULL OR leased_until < Now())) OR (
+                    status = $3 AND (execute_after IS NULL OR execute_after <= Now()))
                 ) AND
                     (execute_after IS NULL OR execute_after <= Now())`;
 
-            const params: any[] = ['pending', 'running'];
+            const params: any[] = ['pending', 'running', 'retry'];
 
             if (workflowName) {
                 query += ' AND name = $' + (params.length + 1);
@@ -104,8 +105,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 name: row.name,
                 status: 'running' as WorkflowStatus,
                 data: row.data,
-                statusMessages: row.status_messages,
-                statusData: row.status_data,
+                statusMessages: row.status_messages || undefined,
+                statusData: row.status_data || undefined,
                 retryCount: row.retry_count,
                 retryDelayMs: row.retry_delay_ms,
                 customId: row.custom_id || undefined,
@@ -147,6 +148,15 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.pool.query(
             'UPDATE workflow_instances SET status_messages = $1, status_data = $2, updated_at = NOW() WHERE id = $3',
             [statusMessage, statusData, workflowId]
+        );
+    }
+
+    async updateWorkflowExecuteAfter(workflowId: string, executeAfter: Date): Promise<void> {
+        await this.initialize();
+
+        await this.pool.query(
+            'UPDATE workflow_instances SET execute_after = $1, updated_at = NOW() WHERE id = $2',
+            [executeAfter, workflowId]
         );
     }
 
@@ -285,8 +295,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             name: row.name,
             status: row.status as WorkflowStatus,
             data: row.data,
-            statusMessages: row.status_messages,
-            statusData: row.status_data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
             customId: row.custom_id || undefined,
@@ -333,8 +343,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             name: row.name,
             status: row.status as WorkflowStatus,
             data: row.data,
-            statusMessages: row.status_messages,
-            statusData: row.status_data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
             customId: row.custom_id || undefined,
@@ -373,13 +383,34 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async scheduleStepRetry(stepId: string, retryAfter: Date): Promise<void> {
+    async scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
-            'UPDATE step_instances SET status = $1, retry_after = $2, updated_at = NOW() WHERE id = $3',
-            ['pending', retryAfter, stepId]
-        );
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+
+            // Schedule step retry
+            await client.query(
+                'UPDATE step_instances SET status = $1, retry_after = $2, updated_at = NOW() WHERE id = $3',
+                ['pending', retryAfter, stepId]
+            );
+
+            // If workflowId provided, suspend workflow immediately
+            if (workflowId) {
+                await client.query(
+                    'UPDATE workflow_instances SET status = $1, execute_after = $2, updated_at = NOW() WHERE id = $3',
+                    ['retry', retryAfter, workflowId]
+                );
+            }
+
+            await client.query('COMMIT');
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
     }
 
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
@@ -401,8 +432,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             stepName: row.step_name,
             status: row.status as StepStatus,
             data: row.data,
-            statusMessages: row.status_messages,
-            statusData: row.status_data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
             retryAfter: row.retry_after,
@@ -432,8 +463,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             stepName: row.step_name,
             status: row.status as StepStatus,
             data: row.data,
-            statusMessages: row.status_messages,
-            statusData: row.status_data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
             retryAfter: row.retry_after,
@@ -572,8 +603,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             name: row.name,
             status: row.status as WorkflowStatus,
             data: row.data,
-            statusMessages: row.status_messages,
-            statusData: row.status_data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
             retryCount: row.retry_count,
             retryDelayMs: row.retry_delay_ms,
             customId: row.custom_id || undefined,

@@ -76,6 +76,15 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', { success: false });
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
+        // Run workflow - step will fail and workflow will be suspended for retry
+        await worker.runWorkflow(workflowId);
+
+        // Check that workflow is suspended
+        const wfAfterSuspension = storage.getWorkflows()[0];
+        expect(wfAfterSuspension.status).toBe('retry');
+
+        // Wait for retry delay, then run worker again to process the retry
+        await new Promise(resolve => setTimeout(resolve, 50));
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
@@ -104,6 +113,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
             'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
         }
         const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(0); // Fail immediately without retries
         workflow.setSteps([
             { name: 't', execute: () => { throw new Error('a') } }
         ]);
@@ -176,6 +186,15 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
+        // Run workflow - step will fail and workflow will be suspended for retry
+        await worker.runWorkflow(workflowId);
+
+        // Check that workflow is suspended
+        const wfAfterSuspension = storage.getWorkflows()[0];
+        expect(wfAfterSuspension.status).toBe('retry');
+
+        // Wait for retry delay, then run worker again - step will fail permanently
+        await new Promise(resolve => setTimeout(resolve, 50));
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
@@ -193,6 +212,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
             'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
         }
         const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(0); // Fail immediately without retries
         workflow.setSteps([
             {
                 name: 'first-step',
@@ -218,6 +238,10 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
+        await worker.runWorkflow(workflowId);
+        // Wait for the workflow to be picked up again after retry
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        // Run the worker again to process the retry (step will fail permanently after 1 retry)
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
@@ -319,6 +343,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
             new BasicWorkflowData(dataSchema)
         );
 
+        workflow.setMaxRetries(0); // Fail immediately without retries
         workflow.setSteps([
             {
                 name: 'failing-step',
@@ -351,5 +376,148 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const steps = storage.getSteps();
         expect(steps[0].status).toBe('failed');
         expect(steps[0].statusMessages).toBe('Step failed');
+    });
+
+    it('should suspend workflow immediately when step enters retry, preventing out-of-order execution', async () => {
+        let stepAExecutionCount = 0;
+        let stepBExecutionCount = 0;
+        let stepCExecutionCount = 0;
+
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(1);
+        workflow.setRetryDelayMs(50); // Short delay for testing
+
+        workflow.setSteps([
+            {
+                name: 'step-a',
+                execute: async (ctx) => {
+                    stepAExecutionCount++;
+                    // This step always succeeds
+                }
+            },
+            {
+                name: 'step-b',
+                execute: async (ctx) => {
+                    stepBExecutionCount++;
+                    if (stepBExecutionCount === 1) {
+                        // Fail on first attempt
+                        throw new Error('Step B failed - will retry');
+                    }
+                    // Succeed on retry
+                }
+            },
+            {
+                name: 'step-c',
+                execute: async (ctx) => {
+                    stepCExecutionCount++;
+                    // This step should NOT execute until step B succeeds
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Run workflow - it should process step A, fail step B, suspend workflow, then resume and complete
+        await worker.runWorkflow(workflowId);
+
+        // Wait for retry to complete and workflow to be resumed
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+        // Run worker again to process the resumed workflow
+        await worker.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+
+        const steps = storage.getSteps();
+        expect(steps.length).toBe(3);
+
+        const stepA = steps.find(s => s.stepName === 'step-a')!;
+        const stepB = steps.find(s => s.stepName === 'step-b')!;
+        const stepC = steps.find(s => s.stepName === 'step-c')!;
+
+        // Verify execution counts
+        expect(stepAExecutionCount).toBe(1);
+        expect(stepBExecutionCount).toBe(2); // Failed once, succeeded on retry
+        expect(stepCExecutionCount).toBe(1); // Executed only after step B succeeded
+
+        // Verify step statuses
+        expect(stepA.status).toBe('completed');
+        expect(stepB.status).toBe('completed');
+        expect(stepC.status).toBe('completed');
+
+        // Verify step B was retried
+        expect(stepB.retryCount).toBe(1);
+    });
+
+    it('should not execute subsequent steps while workflow is suspended for retry', async () => {
+        let stepBExecutionCount = 0;
+        let stepCExecutionCount = 0;
+
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(1);
+        workflow.setRetryDelayMs(100); // Longer delay to ensure test timing
+
+        workflow.setSteps([
+            {
+                name: 'step-b',
+                execute: async (ctx) => {
+                    stepBExecutionCount++;
+                    if (stepBExecutionCount === 1) {
+                        throw new Error('Step B failed - workflow should suspend');
+                    }
+                }
+            },
+            {
+                name: 'step-c',
+                execute: async (ctx) => {
+                    stepCExecutionCount++;
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Start workflow processing - step B will fail and suspend workflow
+        await worker.runWorkflow(workflowId);
+
+        // At this point, step B should have failed and workflow should be suspended
+        const wfAfterFailure = storage.getWorkflows()[0];
+        expect(wfAfterFailure.status).toBe('retry'); // Workflow should be suspended
+        expect(wfAfterFailure.executeAfter).toBeDefined(); // Should have retry time set
+
+        // Step C should not have executed yet
+        expect(stepCExecutionCount).toBe(0);
+
+        // Manually check that step C is still pending (not pulled)
+        const stepsAfterFailure = storage.getSteps();
+        const stepC = stepsAfterFailure.find(s => s.stepName === 'step-c')!;
+        expect(stepC.status).toBe('pending'); // Should still be pending
+
+        // Wait for retry time to pass, then run worker again - step B will retry and succeed
+        await new Promise(resolve => setTimeout(resolve, 150));
+        await worker.runWorkflow(workflowId);
+
+        const wfAfterCompletion = storage.getWorkflows()[0];
+        expect(wfAfterCompletion.status).toBe('completed');
+
+        // Now step C should have executed
+        expect(stepCExecutionCount).toBe(1);
+
+        const stepsAfterCompletion = storage.getSteps();
+        const stepCAfterCompletion = stepsAfterCompletion.find(s => s.stepName === 'step-c')!;
+        expect(stepCAfterCompletion.status).toBe('completed');
     });
 });
