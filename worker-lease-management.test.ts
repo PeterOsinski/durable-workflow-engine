@@ -331,7 +331,7 @@ describe('WorkflowWorker - Lease Management (Hold & Expiration)', () => {
             expect(earlyPull).toHaveLength(0);
 
             // Manually set executeAfter to past and expire any lease
-            await storage.scheduleWorkflow('test-workflow', { counter: 0 }, {
+            await storage.scheduleWorkflowWithSteps('test-workflow', { counter: 0 }, [], {
                 executeAfter: new Date(Date.now() - 1000)
             });
 

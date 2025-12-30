@@ -23,28 +23,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         this.initialized = true;
     }
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string }> {
-        await this.initialize();
 
-        const client = await this.pool.connect();
-        try {
-            await client.query('BEGIN');
-
-            const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId]
-            );
-            const workflowId = workflowResult.rows[0].id;
-
-            await client.query('COMMIT');
-            return { workflowId };
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
-    }
 
     async scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string }> {
         await this.initialize();

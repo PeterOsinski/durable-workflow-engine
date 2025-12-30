@@ -10,9 +10,9 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             storage = storageFactory();
         });
 
-        describe('scheduleWorkflow', () => {
+        describe('scheduleWorkflowWithSteps', () => {
             it('should create a workflow and return workflowId', async () => {
-                const result = await storage.scheduleWorkflow('test-workflow', { initial: 'data' });
+                const result = await storage.scheduleWorkflowWithSteps('test-workflow', { initial: 'data' }, [], undefined);
 
                 expect(result).toHaveProperty('workflowId');
                 expect(typeof result.workflowId).toBe('string');
@@ -20,22 +20,22 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should allow scheduling multiple workflows', async () => {
-                const result1 = await storage.scheduleWorkflow('workflow1', { data: 1 });
-                const result2 = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                const result1 = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const result2 = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                 expect(result1.workflowId).not.toBe(result2.workflowId);
             });
 
             it('should store customId when provided', async () => {
                 const customId = 'my-custom-id-123';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], { customId });
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.customId).toBe(customId);
             });
 
             it('should allow customId to be undefined', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.customId).toBeUndefined();
@@ -43,14 +43,14 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should store executeAfter when provided', async () => {
                 const executeAfter = new Date(Date.now() + 60000); // 1 minute from now
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { executeAfter });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], { executeAfter });
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.executeAfter).toEqual(executeAfter);
             });
 
             it('should allow executeAfter to be undefined', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.executeAfter).toBeUndefined();
@@ -58,14 +58,14 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should store traceId when provided', async () => {
                 const traceId = '550e8400-e29b-41d4-a716-446655440000'; // Valid UUID
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { traceId });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], { traceId });
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.traceId).toBe(traceId);
             });
 
             it('should allow traceId to be undefined', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, undefined);
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const workflow = await storage.getWorkflowInstance(workflowId);
                 expect(workflow?.traceId).toBeUndefined();
@@ -79,8 +79,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should pull pending workflows and change their status to running', async () => {
-                await storage.scheduleWorkflow('workflow1', { data: 1 });
-                await storage.scheduleWorkflow('workflow2', { data: 2 });
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(2);
@@ -91,17 +91,17 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should respect the limit parameter', async () => {
-                await storage.scheduleWorkflow('workflow1', { data: 1 });
-                await storage.scheduleWorkflow('workflow2', { data: 2 });
-                await storage.scheduleWorkflow('workflow3', { data: 3 });
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
 
                 const pending = await storage.pullPendingWorkflows(2);
                 expect(pending).toHaveLength(2);
             });
 
             it('should not pull already running workflows', async () => {
-                await storage.scheduleWorkflow('workflow1', { data: 1 });
-                await storage.scheduleWorkflow('workflow2', { data: 2 });
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                 // Pull first batch
                 await storage.pullPendingWorkflows(1);
@@ -113,8 +113,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should not pull workflows with future executeAfter', async () => {
                 const futureDate = new Date(Date.now() + 60000); // 1 minute from now
-                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: futureDate });
-                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No executeAfter
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { executeAfter: futureDate });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined); // No executeAfter
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(1);
@@ -123,8 +123,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should pull workflows with past executeAfter', async () => {
                 const pastDate = new Date(Date.now() - 60000); // 1 minute ago
-                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: pastDate });
-                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No executeAfter
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { executeAfter: pastDate });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined); // No executeAfter
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(2);
@@ -132,8 +132,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should pull workflows with null executeAfter', async () => {
-                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: undefined });
-                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No options
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { executeAfter: undefined });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined); // No options
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(2);
@@ -142,7 +142,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             it('should handle exact current time boundary for executeAfter', async () => {
                 const now = new Date();
                 // Schedule workflow with executeAfter exactly at current time
-                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: now });
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { executeAfter: now });
 
                 // Should pull the workflow since executeAfter <= NOW()
                 const pending = await storage.pullPendingWorkflows(10);
@@ -155,10 +155,10 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const futureTime = new Date(Date.now() + 60000); // 1 minute from now
                 const now = new Date();
 
-                await storage.scheduleWorkflow('past', { data: 1 }, { executeAfter: pastTime });
-                await storage.scheduleWorkflow('future', { data: 2 }, { executeAfter: futureTime });
-                await storage.scheduleWorkflow('now', { data: 3 }, { executeAfter: now });
-                await storage.scheduleWorkflow('none', { data: 4 }); // No executeAfter
+                await storage.scheduleWorkflowWithSteps('past', { data: 1 }, [], { executeAfter: pastTime });
+                await storage.scheduleWorkflowWithSteps('future', { data: 2 }, [], { executeAfter: futureTime });
+                await storage.scheduleWorkflowWithSteps('now', { data: 3 }, [], { executeAfter: now });
+                await storage.scheduleWorkflowWithSteps('none', { data: 4 }, [], undefined); // No executeAfter
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(3); // past, now, and none should be pulled
@@ -168,8 +168,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should correctly handle NULL executeAfter values in query', async () => {
                 // Schedule workflows with explicit undefined executeAfter
-                await storage.scheduleWorkflow('workflow1', { data: 1 }, { executeAfter: undefined });
-                await storage.scheduleWorkflow('workflow2', { data: 2 }); // No options object
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { executeAfter: undefined });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined); // No options object
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(2);
@@ -181,8 +181,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 const futureTime = new Date(Date.now() + 60000);
 
                 // Schedule workflows
-                await storage.scheduleWorkflow('past', { data: 1 }, { executeAfter: pastTime });
-                await storage.scheduleWorkflow('future', { data: 2 }, { executeAfter: futureTime });
+                await storage.scheduleWorkflowWithSteps('past', { data: 1 }, [], { executeAfter: pastTime });
+                await storage.scheduleWorkflowWithSteps('future', { data: 2 }, [], { executeAfter: futureTime });
 
                 // Pull once to mark as running and set lease
                 const firstPull = await storage.pullPendingWorkflows(10);
@@ -200,7 +200,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should handle executeAfter with very old dates', async () => {
                 const veryOldDate = new Date('2000-01-01');
-                await storage.scheduleWorkflow('old', { data: 1 }, { executeAfter: veryOldDate });
+                await storage.scheduleWorkflowWithSteps('old', { data: 1 }, [], { executeAfter: veryOldDate });
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(1);
@@ -209,7 +209,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should handle executeAfter with far future dates', async () => {
                 const farFutureDate = new Date('2050-01-01');
-                await storage.scheduleWorkflow('future', { data: 1 }, { executeAfter: farFutureDate });
+                await storage.scheduleWorkflowWithSteps('future', { data: 1 }, [], { executeAfter: farFutureDate });
 
                 const pending = await storage.pullPendingWorkflows(10);
                 expect(pending).toHaveLength(0);
@@ -217,7 +217,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should pull workflows with expired leases', async () => {
                 // Schedule and pull a workflow to make it running with a lease
-                await storage.scheduleWorkflow('lease-test', { data: 1 });
+                await storage.scheduleWorkflowWithSteps('lease-test', { data: 1 }, [], undefined);
                 const firstPull = await storage.pullPendingWorkflows(1);
                 expect(firstPull).toHaveLength(1);
                 expect(firstPull[0].status).toBe('running');
@@ -244,7 +244,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('updateWorkflowStatus', () => {
             it('should update workflow status', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.updateWorkflowStatus(workflowId, 'completed');
 
@@ -260,7 +260,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('updateWorkflowData', () => {
             it('should update workflow data', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { old: 'data' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { old: 'data' }, [], undefined);
 
                 await storage.updateWorkflowData(workflowId, { new: 'data' });
 
@@ -275,7 +275,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('createStepInstances', () => {
             it('should create step instances for a workflow', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const steps = [
                     { name: 'step1', data: { step: 1 } },
@@ -291,7 +291,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should create steps with correct data', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { custom: 'data' } }
@@ -302,7 +302,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should auto-generate sequential order_index values', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'first-step', data: { order: 1 } },
@@ -319,7 +319,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should respect explicit order_index values when provided', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step-c', data: { pos: 3 }, orderIndex: 2 },
@@ -336,7 +336,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should pull steps in order_index order', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step-3', data: { order: 3 }, orderIndex: 2 },
@@ -359,7 +359,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should handle mixed auto-generated and explicit order_index values', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'auto-step-1', data: { type: 'auto' } }, // orderIndex: 0 (auto)
@@ -379,14 +379,14 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('pullPendingSteps', () => {
             it('should return empty array when no pending steps', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const result = await storage.pullPendingSteps(workflowId, 10);
                 expect(result).toEqual([]);
             });
 
             it('should pull pending steps and change status to running', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { data: 1 } },
@@ -400,7 +400,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should respect the limit parameter', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { data: 1 } },
@@ -413,8 +413,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should only pull steps for the specified workflow', async () => {
-                const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
-                const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                 await storage.createStepInstances(workflowId1, [{ name: 'step1', data: { data: 1 } }]);
                 await storage.createStepInstances(workflowId2, [{ name: 'step2', data: { data: 2 } }]);
@@ -432,7 +432,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('updateStepStatus', () => {
             it('should update step status', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -446,7 +446,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should update step data when provided', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { old: 'data' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -466,7 +466,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('getWorkflowInstance', () => {
             it('should return workflow instance for existing workflow', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const result = await storage.getWorkflowInstance(workflowId);
 
@@ -487,14 +487,14 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('getWorkflowSteps', () => {
             it('should return empty array when workflow has no steps', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const result = await storage.getWorkflowSteps(workflowId);
                 expect(result).toEqual([]);
             });
 
             it('should return all steps for a workflow', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { step: 1 } },
@@ -510,7 +510,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should filter steps by status when provided', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { step: 1 } },
@@ -538,7 +538,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should return steps ordered by created_at', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 // Create steps with a small delay to ensure different created_at times
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { step: 1 } }]);
@@ -560,8 +560,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should only return steps for the specified workflow', async () => {
-                const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
-                const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                 await storage.createStepInstances(workflowId1, [
                     { name: 'step1', data: { step: 1 } },
@@ -584,7 +584,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('findWorkflow', () => {
             it('should find workflow by id', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const result = await storage.findWorkflow(workflowId);
 
@@ -595,7 +595,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should find workflow by customId', async () => {
                 const customId = 'my-custom-id-456';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], { customId });
 
                 const result = await storage.findWorkflow(undefined, customId);
 
@@ -606,7 +606,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should find workflow by id when both id and customId are provided', async () => {
                 const customId = 'my-custom-id-789';
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' }, { customId });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], { customId });
 
                 const result = await storage.findWorkflow(workflowId, 'non-existent-custom-id');
 
@@ -632,7 +632,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('lease extension methods', () => {
             it('should extend workflow lease', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const futureDate = new Date(Date.now() + 5000); // 5 seconds from now
                 await storage.extendWorkflowLease(workflowId, futureDate);
@@ -642,7 +642,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should extend step lease', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -675,7 +675,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should pull steps with expired leases', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 // This test verifies that the pull query includes lease expiration logic
                 const result = await storage.pullPendingSteps(workflowId, 10);
@@ -686,7 +686,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
         describe('workflow lifecycle', () => {
             it('should support complete workflow lifecycle', async () => {
                 // Schedule workflow
-                const { workflowId } = await storage.scheduleWorkflow('lifecycle-test', { initial: 'data' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('lifecycle-test', { initial: 'data' }, [], undefined);
 
                 // Verify initial state
                 let workflow = await storage.getWorkflowInstance(workflowId);
@@ -733,7 +733,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
 
                 it('should create a workflow group with waiting workflow', async () => {
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                     const groupId = await storage.createWorkflowGroup('test-group', workflowId);
 
                     const group = await storage.getWorkflowGroup(groupId);
@@ -751,7 +751,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             describe('addWorkflowToGroup', () => {
                 it('should add workflow to group', async () => {
                     const groupId = await storage.createWorkflowGroup('test-group');
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                     await storage.addWorkflowToGroup(groupId, workflowId);
 
@@ -761,7 +761,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
 
                 it('should handle non-existent group gracefully', async () => {
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                     // Should not throw - implementations should handle gracefully
                     await expect(storage.addWorkflowToGroup(randomUUID(), workflowId)).resolves.toBeUndefined();
@@ -780,7 +780,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                     const groupId = await storage.createWorkflowGroup('test-group');
 
                     for (let i = 0; i <= 4; i++) {
-                        const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                        const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                         await storage.addWorkflowToGroup(groupId, workflowId)
                     }
 
@@ -862,8 +862,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
                 it('should return workflows in group', async () => {
                     const groupId = await storage.createWorkflowGroup('test-group');
-                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
-                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
 
                     await storage.addWorkflowToGroup(groupId, workflowId1);
                     await storage.addWorkflowToGroup(groupId, workflowId2);
@@ -883,7 +883,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             describe('setGroupWaitingWorkflow', () => {
                 it('should set waiting workflow for group', async () => {
                     const groupId = await storage.createWorkflowGroup('test-group');
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                     await storage.setGroupWaitingWorkflow(groupId, workflowId);
 
@@ -892,7 +892,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
 
                 it('should handle non-existent group gracefully', async () => {
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                     // Should not throw - implementations should handle gracefully
                     await expect(storage.setGroupWaitingWorkflow(randomUUID(), workflowId)).resolves.toBeUndefined();
@@ -908,14 +908,14 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             describe('getWorkflowGroupsForWorkflow', () => {
                 it('should return empty array for workflow not in any groups', async () => {
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                     const groups = await storage.getWorkflowGroupsForWorkflow(workflowId);
                     expect(groups).toEqual([]);
                 });
 
                 it('should return groups containing the workflow', async () => {
-                    const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                     const groupId1 = await storage.createWorkflowGroup('group1');
                     const groupId2 = await storage.createWorkflowGroup('group2');
 
@@ -928,8 +928,8 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
 
                 it('should return only groups containing the specific workflow', async () => {
-                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('workflow1', { data: 1 });
-                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('workflow2', { data: 2 });
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
                     const groupId1 = await storage.createWorkflowGroup('group1');
                     const groupId2 = await storage.createWorkflowGroup('group2');
 
@@ -955,12 +955,12 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                     const groupId = await storage.createWorkflowGroup('lifecycle-group');
 
                     // Create waiting workflow
-                    const { workflowId: waitingWorkflowId } = await storage.scheduleWorkflow('waiting-workflow', { data: 'wait' });
+                    const { workflowId: waitingWorkflowId } = await storage.scheduleWorkflowWithSteps('waiting-workflow', { data: 'wait' }, [], undefined);
                     await storage.setGroupWaitingWorkflow(groupId, waitingWorkflowId);
 
                     // Create and add child workflows
-                    const { workflowId: workflowId1 } = await storage.scheduleWorkflow('child1', { data: 1 });
-                    const { workflowId: workflowId2 } = await storage.scheduleWorkflow('child2', { data: 2 });
+                    const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('child1', { data: 1 }, [], undefined);
+                    const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('child2', { data: 2 }, [], undefined);
 
                     await storage.addWorkflowToGroup(groupId, workflowId1);
                     await storage.addWorkflowToGroup(groupId, workflowId2);
@@ -993,7 +993,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('updateWorkflowStatusMessage', () => {
             it('should update workflow status message', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.updateWorkflowStatusMessage(workflowId, 'Processing step 1');
 
@@ -1003,7 +1003,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should update workflow status message and data', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const statusData = { progress: 50, step: 'validation' };
                 await storage.updateWorkflowStatusMessage(workflowId, 'Validation in progress', statusData);
@@ -1020,7 +1020,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('abortRemainingSteps', () => {
             it('should abort all remaining steps for a workflow', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { step: 1 } },
@@ -1046,7 +1046,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should abort remaining steps excluding current step', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { step: 1 } },
@@ -1076,7 +1076,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should handle workflow with no steps', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 // Should not throw
                 await expect(storage.abortRemainingSteps(workflowId)).resolves.toBeUndefined();
@@ -1085,7 +1085,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('updateStepStatusMessage', () => {
             it('should update step status message', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -1100,7 +1100,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should update step status message and data', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -1122,7 +1122,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('incrementStepRetryCount', () => {
             it('should increment step retry count', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -1152,7 +1152,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('scheduleStepRetry', () => {
             it('should schedule step retry with future date', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const steps = await storage.pullPendingSteps(workflowId, 1);
@@ -1175,7 +1175,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
         describe('getStepInstance', () => {
             it('should return step instance for existing step', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
 
                 const step = await storage.getStepInstance(workflowId, 'step1');
@@ -1190,7 +1190,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should return null for non-existent step name', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
 
                 const step = await storage.getStepInstance(workflowId, 'non-existent-step');
                 expect(step).toBeNull();
@@ -1202,7 +1202,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
 
             it('should return correct step when multiple steps exist', async () => {
-                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
                 await storage.createStepInstances(workflowId, [
                     { name: 'step1', data: { order: 1 } },
                     { name: 'step2', data: { order: 2 } },

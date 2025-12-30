@@ -325,32 +325,7 @@ export function createWorkflowStorageAtomicTests(storageFactory: () => WorkflowS
             });
         });
 
-        describe('mixed workflow creation patterns', () => {
-            it('should handle workflows created with both old and new methods', async () => {
-                // Create workflow with old method (deprecated)
-                const { workflowId: oldWorkflowId } = await storage.scheduleWorkflow('old-method', { data: 'old' });
 
-                // Create workflow with new atomic method
-                const steps = [{ name: 'atomic-step', data: { data: 'atomic' } }];
-                const { workflowId: newWorkflowId } = await storage.scheduleWorkflowWithSteps('new-method', { data: 'new' }, steps);
-
-                // Both should be pullable
-                const workflows = await storage.pullPendingWorkflows(10);
-                expect(workflows).toHaveLength(2);
-
-                const workflowNames = workflows.map(w => w.name).sort();
-                expect(workflowNames).toEqual(['new-method', 'old-method']);
-
-                // Old workflow should have no steps initially
-                const oldSteps = await storage.getWorkflowSteps(oldWorkflowId);
-                expect(oldSteps).toHaveLength(0);
-
-                // New workflow should have steps immediately
-                const newSteps = await storage.getWorkflowSteps(newWorkflowId);
-                expect(newSteps).toHaveLength(1);
-                expect(newSteps[0].stepName).toBe('atomic-step');
-            });
-        });
     });
 }
 

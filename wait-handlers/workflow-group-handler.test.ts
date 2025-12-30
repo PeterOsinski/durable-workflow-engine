@@ -68,8 +68,8 @@ describe('WorkflowGroupWaitHandler', () => {
             await mockStorage.incrementGroupCompletedTasks(groupId); // Complete both tasks
 
             // Add some workflows to the group
-            const workflow1 = await mockStorage.scheduleWorkflow('test-workflow', {});
-            const workflow2 = await mockStorage.scheduleWorkflow('test-workflow', {});
+            const workflow1 = await mockStorage.scheduleWorkflowWithSteps('test-workflow', {}, []);
+            const workflow2 = await mockStorage.scheduleWorkflowWithSteps('test-workflow', {}, []);
             await mockStorage.addWorkflowToGroup(groupId, workflow1.workflowId);
             await mockStorage.addWorkflowToGroup(groupId, workflow2.workflowId);
 
@@ -96,8 +96,8 @@ describe('WorkflowGroupWaitHandler', () => {
             await mockStorage.incrementGroupFailedTasks(groupId); // Fail both tasks
 
             // Add some workflows to the group
-            const workflow1 = await mockStorage.scheduleWorkflow('test-workflow', {});
-            const workflow2 = await mockStorage.scheduleWorkflow('test-workflow', {});
+            const workflow1 = await mockStorage.scheduleWorkflowWithSteps('test-workflow', {}, []);
+            const workflow2 = await mockStorage.scheduleWorkflowWithSteps('test-workflow', {}, []);
             await mockStorage.addWorkflowToGroup(groupId, workflow1.workflowId);
             await mockStorage.addWorkflowToGroup(groupId, workflow2.workflowId);
 

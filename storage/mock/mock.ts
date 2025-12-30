@@ -12,23 +12,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
     private stepIdCounter = 1;
     private groupIdCounter = 1;
 
-    async scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }> {
-        const id = `wf-${this.workflowIdCounter++}`;
-        this.workflows.push({
-            id,
-            name: workflowName,
-            status: 'pending',
-            data: initialData,
-            retryCount: 0,
-            retryDelayMs: 1000,
-            customId: options?.customId,
-            executeAfter: options?.executeAfter,
-            traceId: options?.traceId,
-            createdAt: new Date(),
-            updatedAt: new Date()
-        });
-        return { workflowId: id };
-    }
+
 
     async scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }> {
         const id = `wf-${this.workflowIdCounter++}`;

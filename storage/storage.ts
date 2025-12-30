@@ -11,8 +11,6 @@ export interface WorkflowGroup {
 }
 
 export interface WorkflowStorage {
-    /** @deprecated Use scheduleWorkflowWithSteps for atomic workflow scheduling */
-    scheduleWorkflow(workflowName: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     /** Atomic workflow scheduling that creates both workflow and steps in a single transaction */
     scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
