@@ -990,6 +990,239 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
             });
         });
+
+        describe('updateWorkflowStatusMessage', () => {
+            it('should update workflow status message', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.updateWorkflowStatusMessage(workflowId, 'Processing step 1');
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.statusMessages).toBe('Processing step 1');
+                expect(workflow?.statusData).toBeUndefined();
+            });
+
+            it('should update workflow status message and data', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                const statusData = { progress: 50, step: 'validation' };
+                await storage.updateWorkflowStatusMessage(workflowId, 'Validation in progress', statusData);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.statusMessages).toBe('Validation in progress');
+                expect(workflow?.statusData).toEqual(statusData);
+            });
+
+            it('should handle non-existent workflow gracefully', async () => {
+                await expect(storage.updateWorkflowStatusMessage(randomUUID(), 'test message')).resolves.toBeUndefined();
+            });
+        });
+
+        describe('abortRemainingSteps', () => {
+            it('should abort all remaining steps for a workflow', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step1', data: { step: 1 } },
+                    { name: 'step2', data: { step: 2 } },
+                    { name: 'step3', data: { step: 3 } }
+                ]);
+
+                // Mark one step as completed
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                await storage.updateStepStatus(steps[0].id, 'completed');
+
+                // Abort remaining steps
+                await storage.abortRemainingSteps(workflowId);
+
+                const allSteps = await storage.getWorkflowSteps(workflowId);
+                expect(allSteps).toHaveLength(3);
+
+                const completedSteps = allSteps.filter(s => s.status === 'completed');
+                const abortedSteps = allSteps.filter(s => s.status === 'aborted');
+
+                expect(completedSteps).toHaveLength(1);
+                expect(abortedSteps).toHaveLength(2);
+            });
+
+            it('should abort remaining steps excluding current step', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step1', data: { step: 1 } },
+                    { name: 'step2', data: { step: 2 } },
+                    { name: 'step3', data: { step: 3 } }
+                ]);
+
+                // Pull two steps as running
+                const runningSteps = await storage.pullPendingSteps(workflowId, 2);
+                expect(runningSteps).toHaveLength(2);
+
+                // Abort remaining steps, excluding the first running step
+                await storage.abortRemainingSteps(workflowId, runningSteps[0].id);
+
+                const allSteps = await storage.getWorkflowSteps(workflowId);
+                expect(allSteps).toHaveLength(3);
+
+                const runningStep = allSteps.find(s => s.id === runningSteps[0].id);
+                const otherRunningStep = allSteps.find(s => s.id === runningSteps[1].id);
+                const abortedSteps = allSteps.filter(s => s.status === 'aborted');
+                const pendingSteps = allSteps.filter(s => s.status === 'pending');
+
+                expect(runningStep?.status).toBe('running'); // Should not be aborted
+                expect(otherRunningStep?.status).toBe('aborted'); // Should be aborted
+                expect(abortedSteps).toHaveLength(2); // Should have aborted the other running step and the pending step
+                expect(pendingSteps).toHaveLength(0); // No steps should remain pending
+            });
+
+            it('should handle workflow with no steps', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                // Should not throw
+                await expect(storage.abortRemainingSteps(workflowId)).resolves.toBeUndefined();
+            });
+        });
+
+        describe('updateStepStatusMessage', () => {
+            it('should update step status message', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+
+                await storage.updateStepStatusMessage(stepId, 'Processing data');
+
+                const updatedSteps = await storage.getWorkflowSteps(workflowId);
+                const step = updatedSteps.find(s => s.id === stepId);
+                expect(step?.statusMessages).toBe('Processing data');
+                expect(step?.statusData).toBeUndefined();
+            });
+
+            it('should update step status message and data', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+
+                const statusData = { progress: 75, remaining: 25 };
+                await storage.updateStepStatusMessage(stepId, 'Almost complete', statusData);
+
+                const updatedSteps = await storage.getWorkflowSteps(workflowId);
+                const step = updatedSteps.find(s => s.id === stepId);
+                expect(step?.statusMessages).toBe('Almost complete');
+                expect(step?.statusData).toEqual(statusData);
+            });
+
+            it('should handle non-existent step gracefully', async () => {
+                await expect(storage.updateStepStatusMessage(randomUUID(), 'test message')).resolves.toBeUndefined();
+            });
+        });
+
+        describe('incrementStepRetryCount', () => {
+            it('should increment step retry count', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+
+                const initialSteps = await storage.getWorkflowSteps(workflowId);
+                const initialStep = initialSteps.find(s => s.id === stepId);
+                expect(initialStep?.retryCount).toBe(0);
+
+                await storage.incrementStepRetryCount(stepId);
+
+                const updatedSteps = await storage.getWorkflowSteps(workflowId);
+                const updatedStep = updatedSteps.find(s => s.id === stepId);
+                expect(updatedStep?.retryCount).toBe(1);
+
+                await storage.incrementStepRetryCount(stepId);
+
+                const finalSteps = await storage.getWorkflowSteps(workflowId);
+                const finalStep = finalSteps.find(s => s.id === stepId);
+                expect(finalStep?.retryCount).toBe(2);
+            });
+
+            it('should handle non-existent step gracefully', async () => {
+                await expect(storage.incrementStepRetryCount(randomUUID())).resolves.toBeUndefined();
+            });
+        });
+
+        describe('scheduleStepRetry', () => {
+            it('should schedule step retry with future date', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+
+                const retryAfter = new Date(Date.now() + 60000); // 1 minute from now
+                await storage.scheduleStepRetry(stepId, retryAfter);
+
+                const updatedSteps = await storage.getWorkflowSteps(workflowId);
+                const step = updatedSteps.find(s => s.id === stepId);
+                expect(step?.status).toBe('pending');
+                expect(step?.retryAfter).toEqual(retryAfter);
+            });
+
+            it('should handle non-existent step gracefully', async () => {
+                const retryAfter = new Date(Date.now() + 60000);
+                await expect(storage.scheduleStepRetry(randomUUID(), retryAfter)).resolves.toBeUndefined();
+            });
+        });
+
+        describe('getStepInstance', () => {
+            it('should return step instance for existing step', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [{ name: 'step1', data: { data: 'test' } }]);
+
+                const step = await storage.getStepInstance(workflowId, 'step1');
+
+                expect(step).not.toBeNull();
+                expect(step?.workflowId).toBe(workflowId);
+                expect(step?.stepName).toBe('step1');
+                expect(step?.status).toBe('pending');
+                expect(step?.data).toEqual({ data: 'test' });
+                expect(step?.createdAt).toBeInstanceOf(Date);
+                expect(step?.updatedAt).toBeInstanceOf(Date);
+            });
+
+            it('should return null for non-existent step name', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+
+                const step = await storage.getStepInstance(workflowId, 'non-existent-step');
+                expect(step).toBeNull();
+            });
+
+            it('should return null for non-existent workflow', async () => {
+                const step = await storage.getStepInstance(randomUUID(), 'step1');
+                expect(step).toBeNull();
+            });
+
+            it('should return correct step when multiple steps exist', async () => {
+                const { workflowId } = await storage.scheduleWorkflow('test-workflow', { data: 'test' });
+                await storage.createStepInstances(workflowId, [
+                    { name: 'step1', data: { order: 1 } },
+                    { name: 'step2', data: { order: 2 } },
+                    { name: 'step3', data: { order: 3 } }
+                ]);
+
+                const step1 = await storage.getStepInstance(workflowId, 'step1');
+                const step2 = await storage.getStepInstance(workflowId, 'step2');
+                const step3 = await storage.getStepInstance(workflowId, 'step3');
+
+                expect(step1?.stepName).toBe('step1');
+                expect(step1?.data).toEqual({ order: 1 });
+
+                expect(step2?.stepName).toBe('step2');
+                expect(step2?.data).toEqual({ order: 2 });
+
+                expect(step3?.stepName).toBe('step3');
+                expect(step3?.data).toEqual({ order: 3 });
+            });
+        });
     });
 }
 
