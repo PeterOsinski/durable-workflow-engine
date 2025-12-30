@@ -617,6 +617,7 @@ export class WorkflowWorker {
             if (!isConfigurationError && step.retryCount < maxRetries) {
                 await this.storage.incrementStepRetryCount(step.id);
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
+                this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
                 const retryAfter = new Date(Date.now() + retryDelayMs);
                 await this.storage.scheduleStepRetry(step.id, retryAfter, workflowId);
 
@@ -627,12 +628,11 @@ export class WorkflowWorker {
                     throw new WorkflowSuspendedError(`Workflow suspended for step retry: ${step.stepName}`);
                 }
 
-                this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
             } else {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
                 const errorMessage = (error as Error).message;
-                await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
+                await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 // Throw exception to fail the workflow
                 throw new Error(`Step '${step.stepName}' failed permanently after ${maxRetries} retries: ${errorMessage}`);
             }
