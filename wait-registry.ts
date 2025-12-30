@@ -1,3 +1,4 @@
+import { WorkflowInstance } from "./workflow";
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
 
@@ -51,7 +52,7 @@ export interface WorkflowGroupResult {
     failedTasks: number;
     status: 'active' | 'completed' | 'failed' | 'timeout';
     timeout: boolean;
-    memberWorkflows: any[]; // WorkflowInstance[]
+    memberWorkflows: WorkflowInstance[];
 }
 
 export interface ExternalApiResult {
