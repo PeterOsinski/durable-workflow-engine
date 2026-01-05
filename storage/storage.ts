@@ -51,7 +51,9 @@ export interface WorkflowStorage {
     createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: any }): Promise<void>;
     getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null>;
     getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }>>;
-    updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void>;
+    updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date; options: any }>): Promise<void>;
     deleteWaitState(workflowId: string): Promise<void>;
     deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void>;
+    getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>>;
+
 }

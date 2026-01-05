@@ -55,11 +55,17 @@ export interface WorkflowGroupResult {
     memberWorkflows: WorkflowInstance[];
 }
 
-export interface ExternalApiResult {
+export interface ExternalApiResult<T = any> {
     type: 'external-api';
     apiCallId: string;
-    response: any;
     statusCode: number;
+    headers: Record<string, string>;
+    body: any;
+    attemptCount: number;
+    completedAt: Date;
+    data?: T;
+    error?: string;
+    errorData?: Record<string, unknown>;
 }
 
 export interface UserInputResult {

@@ -10,6 +10,7 @@ import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
 
@@ -36,6 +37,7 @@ export class WorkflowWorker {
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
         waitRegistry.register(new TimeDelayWaitHandler(this.storage));
+        waitRegistry.register(new ExternalApiWaitHandler(this.storage));
     }
 
     async runLoop(): Promise<void> {

@@ -366,7 +366,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.waitStates.get(workflowId) || null;
     }
 
-    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void> {
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date; options: any }>): Promise<void> {
         const existing = this.waitStates.get(workflowId);
         if (existing) {
             this.waitStates.set(workflowId, { ...existing, ...updates });
@@ -400,4 +400,21 @@ export class MockWorkflowStorage implements WorkflowStorage {
             }
         }
     }
+
+    async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>> {
+        const pending: Array<{ workflowId: string; waitId: string; options: any }> = [];
+        for (const [workflowId, waitState] of this.waitStates.entries()) {
+            if (waitState.type === waitType &&
+                waitState.status === 'waiting' &&
+                waitState.options.nextCheckAt <= dueBefore) {
+                pending.push({
+                    workflowId,
+                    waitId: waitState.id,
+                    options: waitState.options
+                });
+            }
+        }
+        return pending;
+    }
+
 }
