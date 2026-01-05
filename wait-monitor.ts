@@ -21,6 +21,7 @@ export class WaitMonitor implements WaitMonitorInterface {
     private running = true;
     private handlerTimers = new Map<string, NodeJS.Timeout>();
     private timeoutTimer: NodeJS.Timeout | null = null;
+    private started: boolean = false
 
     constructor(
         private worker: WorkflowWorker,
@@ -30,6 +31,9 @@ export class WaitMonitor implements WaitMonitorInterface {
     ) { }
 
     async start(): Promise<void> {
+        if (this.started) {
+            return
+        }
         // Register all handlers from the global registry
         for (const type of waitRegistry.getAllTypes()) {
             const handler = waitRegistry.get(type);
@@ -42,6 +46,7 @@ export class WaitMonitor implements WaitMonitorInterface {
         this.startTimeoutChecking();
 
         this.logger.info('Wait monitor started');
+        this.started = true
     }
 
     private registerHandler(handler: any) {

@@ -428,7 +428,6 @@ class WorkflowFactory {
                     const result = await ctx.waitFor('external-api', `api-call-${ctx.workflowId}`, {
                         method: 'GET',
                         url: apiUrl,
-                        schema: z.object({ id: z.number(), name: z.string() }),
                         responseHandler: (response) => {
                             if (response.statusCode === 200) {
                                 return { type: 'final', data: response.body };
@@ -1162,9 +1161,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
             // Start wait monitor now that workflow is scheduled
-            console.log('Test: Starting wait monitor');
             await env.waitMonitor.start();
-            console.log('Test: Wait monitor started');
 
             // Start worker runLoop in background
             const runLoopPromise = env.worker.runLoop();
@@ -1223,7 +1220,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             let callCount = 0;
             (env.mockHttpClient.request as any).mockImplementation(async (method: string, url: string) => {
                 callCount++;
-                if (callCount === 1) {
+                if (callCount < 8) {
                     // First call - return pending
                     return {
                         statusCode: 202,
@@ -1240,8 +1237,46 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 }
             });
 
-            // Create workflow with polling
-            const workflow = factory.createExternalApiWorkflow();
+            // Create workflow with polling - use a custom response handler that supports polling
+            const dataSchema = z.object({
+                status: z.string(),
+                apiResult: z.any().optional()
+            });
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'call-external-api',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('external-api', `api-call-${ctx.workflowId}`, {
+                            method: 'GET',
+                            url: 'https://api.example.com/data',
+                            responseHandler: (response) => {
+                                if (response.statusCode === 200) {
+                                    return { type: 'final', data: response.body };
+                                } else if (response.statusCode === 202) {
+                                    // Return 'wait' to trigger polling for 202 (processing) responses
+                                    return { type: 'wait' };
+                                } else {
+                                    return { type: 'final', error: 'API call failed' };
+                                }
+                            },
+                            timeoutSeconds: 30,
+                        });
+
+                        await ctx.setData({
+                            status: 'api-completed',
+                            apiResult: result
+                        });
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('external-api-workflow', workflow);
 
             // Schedule and run with wait monitor
             const scheduleResult = await env.manager.scheduleWorkflow('external-api-workflow', {
@@ -1266,7 +1301,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             // Verify polling worked
             const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(finalWorkflow.status).toBe('completed');
-            expect(callCount).toBeGreaterThan(1); // Should have made multiple calls
+            expect(callCount).toBe(8); // Should have made multiple calls
         }, 15000);
     });
 });

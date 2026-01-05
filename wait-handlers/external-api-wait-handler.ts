@@ -8,7 +8,6 @@ export interface ExternalApiWaitOptions<T = any, C = Record<string, unknown>> ex
     url: string;
     headers?: Record<string, string>;
     body?: any;
-    schema: z.ZodSchema<T>;
     /**
      * Response handler function that determines how to handle API responses.
      *
@@ -93,7 +92,6 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
     }
 
     async checkCompletion<T = any>(callId: string, ctx: WaitHandlerContext): Promise<ExternalApiResult<T> | null> {
-
         const waitState = await this.storage.getWaitState<'external-api'>(ctx.workflowId!);
         if (!waitState || waitState.type !== 'external-api' || waitState.id !== callId) return null;
 
@@ -116,12 +114,6 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
             const handlerResult = responseHandler(response);
 
             if (handlerResult.type === 'final') {
-                // Validate data with Zod schema if provided
-                let validatedData: T | undefined;
-                if (handlerResult.data !== undefined) {
-                    validatedData = options.schema.parse(handlerResult.data);
-                }
-
                 return {
                     type: 'external-api',
                     apiCallId: callId,
@@ -130,7 +122,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                     body: response.body,
                     attemptCount: (options.attemptCount || 0) + 1,
                     completedAt: new Date(),
-                    data: validatedData,
+                    data: handlerResult.data,
                     error: handlerResult.error,
                     errorData: handlerResult.errorData
                 };
@@ -218,7 +210,6 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                 url: options.url,
                 headers: options.headers,
                 body: options.body,
-                schema: options.schema,
                 responseHandlerSource,  // Store serialized function
                 maxRetries: options.maxRetries,
                 attemptCount: 0,
