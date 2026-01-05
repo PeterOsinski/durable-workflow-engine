@@ -417,13 +417,15 @@ export class MockWorkflowStorage implements WorkflowStorage {
         for (const [workflowId, waitState] of this.waitStates.entries()) {
             if (waitState.type === waitType &&
                 waitState.status === 'waiting' &&
-                waitState.options.nextCheckAt &&
-                new Date(waitState.options.nextCheckAt) <= dueBefore) {
-                pending.push({
-                    workflowId,
-                    waitId: waitState.id,
-                    options: waitState.options
-                });
+                waitState.options.nextCheckAt) {
+                const checkAt = new Date(waitState.options.nextCheckAt);
+                if (checkAt <= dueBefore) {
+                    pending.push({
+                        workflowId,
+                        waitId: waitState.id,
+                        options: waitState.options
+                    });
+                }
             }
         }
         return pending;

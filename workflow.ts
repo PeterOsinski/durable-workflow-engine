@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DI } from "../utils/di";
 import { WorkflowData } from "./workflow-data";
-import { WaitType, WaitResult, WaitResultWrapper, WaitOptions } from "./wait-registry";
+import { WaitType, WaitResultWrapper, WaitOptionsForType } from "./wait-registry";
 
 export type WorkflowDataObject = Record<string, unknown>;
 
@@ -25,7 +25,7 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     error(message: string, data?: Record<string, unknown>): Promise<void>
     complete(message: string, data?: Record<string, unknown>): Promise<void>
     abort(message: string, data?: Record<string, unknown>): Promise<void>
-    waitFor<Type extends WaitType>(type: Type, id: string, options?: WaitOptions): Promise<WaitResultWrapper<Type>>
+    waitFor<Type extends WaitType>(type: Type, id: string, options?: WaitOptionsForType<Type>): Promise<WaitResultWrapper<Type>>
     createWorkflowGroup(name?: string): Promise<string>
     addWorkflowToGroup(groupId: string, workflowId: string): Promise<void>
     logger: DI._Logger

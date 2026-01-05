@@ -1,14 +1,12 @@
-import { randomUUID } from 'crypto';
 import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions, StepStatus, WorkflowStatus } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
 import { DI } from '../utils/di';
-import { HttpClient } from '../utils/httpClient';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
+import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
@@ -512,7 +510,7 @@ export class WorkflowWorker {
             waitFor: async <T extends WaitType>(
                 type: T,
                 id: string,
-                options: WaitOptions = {}
+                options: WaitOptionsForType<T> = {} as WaitOptionsForType<T>
             ): Promise<WaitResultWrapper<T>> => {
                 // Check if wait has already been resolved (check wait state)
                 const waitState = await this.storage.getWaitState(workflowId);

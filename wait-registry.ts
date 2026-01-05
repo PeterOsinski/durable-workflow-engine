@@ -1,4 +1,5 @@
 import { WorkflowInstance } from "./workflow";
+import { ExternalApiWaitOptions } from "./wait-handlers/external-api-wait-handler";
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
 
@@ -30,6 +31,7 @@ export interface WaitOptions<T = Record<string, unknown>> {
      * Used by the wait monitor to determine which waits are due for checking.
      */
     nextCheckAt?: Date;
+    attemptCount?: number;
 }
 
 export interface WaitMonitor {
@@ -84,6 +86,14 @@ export interface TimeDelayResult {
     delayId: string;
     completedAt: Date;
 }
+
+// Conditional type mapping wait types to their specific options
+export type WaitOptionsForType<T extends WaitType> =
+    T extends 'external-api' ? ExternalApiWaitOptions :
+    T extends 'workflow-group' ? WaitOptions :
+    T extends 'time-delay' ? WaitOptions<{ delaySeconds: number }> :
+    T extends 'user-input' ? WaitOptions :
+    WaitOptions;
 
 export interface WaitHandler<T extends WaitType> {
     readonly type: T;
