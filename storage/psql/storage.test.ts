@@ -2,8 +2,7 @@ import { describe, beforeAll, afterAll, beforeEach } from 'vitest';
 import { Pool } from 'pg';
 import { PsqlWorkflowStorage } from './storage';
 import { createWorkflowStorageTests } from '../storage.test';
-import fs from 'fs';
-import path from 'path';
+import { createWaitStateTests } from '../wait-state.test';
 
 describe('PsqlWorkflowStorage Implementation', () => {
     let pool: Pool;
@@ -63,4 +62,9 @@ describe('PsqlWorkflowStorage Implementation', () => {
 
     // Run all interface tests against PostgreSQL implementation
     createWorkflowStorageTests(() => new PsqlWorkflowStorage(pool));
+
+
+    describe('PsqlWorkflowStorage Wait State Tests', () => {
+        createWaitStateTests(() => new PsqlWorkflowStorage(pool));
+    });
 });

@@ -113,6 +113,13 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
         return this.defaultCheckIntervalMs;
     }
 
+    /**
+     * Check all pending external API waits across all workflows that are due for checking.
+     *
+     * Note: While each workflow can have only one active wait state at a time,
+     * multiple workflows can be waiting for external API calls simultaneously.
+     * This method processes all such waits in batch for efficiency.
+     */
     async checkPendingWaits(): Promise<CompletedWait[]> {
         const now = new Date();
         const dueWaits = await this.storage.getPendingWaitStatesByType('external-api', now);

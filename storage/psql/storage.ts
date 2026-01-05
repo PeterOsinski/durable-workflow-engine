@@ -709,7 +709,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return {
             type: row.wait_type,
             id: row.wait_id,
-            timeoutAt: row.timeout_at,
+            timeoutAt: row.timeout_at || undefined,
             options: row.options,
             status: row.status,
             result: row.result,
@@ -717,7 +717,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         };
     }
 
-    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void> {
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date; options: any }>): Promise<void> {
         await this.initialize();
 
         const setParts: string[] = [];
@@ -739,6 +739,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         if (updates.timeoutAt !== undefined) {
             setParts.push(`timeout_at = $${paramIndex++}`);
             values.push(updates.timeoutAt);
+        }
+        if (updates.options !== undefined) {
+            setParts.push(`options = $${paramIndex++}`);
+            values.push(updates.options);
         }
 
         if (setParts.length > 0) {
@@ -782,5 +786,25 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             'DELETE FROM wait_states WHERE status = $1 AND completed_at < $2',
             ['completed', cutoffDate]
         );
+    }
+
+    async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>> {
+        await this.initialize();
+
+        const result = await this.pool.query(
+            `SELECT workflow_id, wait_id, options
+             FROM wait_states
+             WHERE wait_type = $1
+               AND status = $2
+               AND options->>'nextCheckAt' IS NOT NULL
+               AND options->>'nextCheckAt' <= $3`,
+            [waitType, 'waiting', dueBefore.toISOString()]
+        );
+
+        return result.rows.map(row => ({
+            workflowId: row.workflow_id,
+            waitId: row.wait_id,
+            options: row.options
+        }));
     }
 }

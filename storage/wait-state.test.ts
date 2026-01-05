@@ -11,7 +11,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
 
         describe('createWaitState', () => {
             it('should create a wait state', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const waitInfo = {
                     type: 'time-delay',
                     id: 'wait-1',
@@ -28,13 +28,13 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                     timeoutAt: waitInfo.timeoutAt,
                     options: { delayMs: 60000 },
                     status: 'waiting',
-                    result: undefined,
-                    completedAt: undefined
+                    result: null,
+                    completedAt: null
                 });
             });
 
             it('should create wait state without timeout', async () => {
-                const workflowId = 'wf-2';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const waitInfo = {
                     type: 'workflow-group',
                     id: 'wait-2',
@@ -44,13 +44,13 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 await storage.createWaitState(workflowId, waitInfo);
 
                 const waitState = await storage.getWaitState(workflowId);
-                expect(waitState?.timeoutAt).toBeUndefined();
+                expect(waitState?.timeoutAt).toBeUndefined(); // PostgreSQL returns null for missing optional fields
                 expect(waitState?.status).toBe('waiting');
             });
 
             it('should allow different workflows to have different wait states', async () => {
-                const workflowId1 = 'wf-1';
-                const workflowId2 = 'wf-2';
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
 
                 await storage.createWaitState(workflowId1, {
                     type: 'time-delay',
@@ -74,12 +74,17 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
 
         describe('getWaitState', () => {
             it('should return null for workflow without wait state', async () => {
-                const waitState = await storage.getWaitState('non-existent-wf');
+                // For PostgreSQL, we need to use a valid UUID format, but it won't exist
+                // For mock storage, any string works
+                const nonExistentId = storage instanceof MockWorkflowStorage ?
+                    'non-existent-wf' :
+                    '00000000-0000-0000-0000-000000000000';
+                const waitState = await storage.getWaitState(nonExistentId);
                 expect(waitState).toBeNull();
             });
 
             it('should return correct wait state data', async () => {
-                const workflowId = 'test-wf';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const waitInfo = {
                     type: 'custom-wait',
                     id: 'test-wait',
@@ -96,15 +101,15 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                     timeoutAt: waitInfo.timeoutAt,
                     options: { customData: 'test' },
                     status: 'waiting',
-                    result: undefined,
-                    completedAt: undefined
+                    result: null,
+                    completedAt: null
                 });
             });
         });
 
         describe('updateWaitState', () => {
             it('should update wait state status', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 await storage.createWaitState(workflowId, {
                     type: 'time-delay',
                     id: 'wait-1',
@@ -118,7 +123,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
 
             it('should update wait state result', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 await storage.createWaitState(workflowId, {
                     type: 'time-delay',
                     id: 'wait-1',
@@ -139,7 +144,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
 
             it('should update timeout', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const originalTimeout = new Date(Date.now() + 60000);
                 await storage.createWaitState(workflowId, {
                     type: 'time-delay',
@@ -156,7 +161,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
 
             it('should handle partial updates', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const originalTimeout = new Date(Date.now() + 60000);
                 await storage.createWaitState(workflowId, {
                     type: 'time-delay',
@@ -173,11 +178,28 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 expect(waitState?.timeoutAt).toEqual(originalTimeout);
                 expect(waitState?.options).toEqual({ original: true });
             });
+
+            it('should update wait state options', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
+                const originalOptions = { delayMs: 30000, retryCount: 0 };
+                await storage.createWaitState(workflowId, {
+                    type: 'time-delay',
+                    id: 'wait-1',
+                    options: originalOptions
+                });
+
+                const newOptions = { delayMs: 60000, retryCount: 1, additionalData: 'updated' };
+                await storage.updateWaitState(workflowId, { options: newOptions });
+
+                const waitState = await storage.getWaitState(workflowId);
+                expect(waitState?.options).toEqual(newOptions);
+                expect(waitState?.status).toBe('waiting'); // Other fields unchanged
+            });
         });
 
         describe('deleteWaitState', () => {
             it('should delete existing wait state', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 await storage.createWaitState(workflowId, {
                     type: 'time-delay',
                     id: 'wait-1',
@@ -197,8 +219,13 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
 
             it('should handle deleting non-existent wait state gracefully', async () => {
+                // For PostgreSQL, we need to use a valid UUID format, but it won't exist
+                // For mock storage, any string works
+                const nonExistentId = storage instanceof MockWorkflowStorage ?
+                    'non-existent' :
+                    '00000000-0000-0000-0000-000000000000';
                 // Should not throw
-                await expect(storage.deleteWaitState('non-existent')).resolves.toBeUndefined();
+                await expect(storage.deleteWaitState(nonExistentId)).resolves.toBeUndefined();
             });
         });
 
@@ -214,21 +241,25 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const expiredTimeout = new Date(now.getTime() - 60000); // 1 minute ago
                 const futureTimeout = new Date(now.getTime() + 60000); // 1 minute from now
 
-                await storage.createWaitState('wf-1', {
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+                const { workflowId: wf3 } = await storage.scheduleWorkflowWithSteps('workflow3', {}, [], undefined);
+
+                await storage.createWaitState(wf1, {
                     type: 'time-delay',
                     id: 'expired-wait',
                     timeoutAt: expiredTimeout,
                     options: { delayMs: 30000 }
                 });
 
-                await storage.createWaitState('wf-2', {
+                await storage.createWaitState(wf2, {
                     type: 'workflow-group',
                     id: 'future-wait',
                     timeoutAt: futureTimeout,
                     options: { groupId: 'group-1' }
                 });
 
-                await storage.createWaitState('wf-3', {
+                await storage.createWaitState(wf3, {
                     type: 'no-timeout',
                     id: 'no-timeout-wait',
                     options: {}
@@ -237,14 +268,14 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const expired = await storage.getExpiredWaitStates(now);
 
                 expect(expired).toHaveLength(1);
-                expect(expired[0].workflowId).toBe('wf-1');
+                expect(expired[0].workflowId).toBe(wf1);
                 expect(expired[0].type).toBe('time-delay');
                 expect(expired[0].id).toBe('expired-wait');
                 expect(expired[0].timeoutAt).toEqual(expiredTimeout);
             });
 
             it('should not return wait states that are not waiting', async () => {
-                const workflowId = 'wf-1';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
                 const pastTimeout = new Date(Date.now() - 60000);
 
                 await storage.createWaitState(workflowId, {
@@ -265,14 +296,17 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const pastTime1 = new Date(Date.now() - 120000);
                 const pastTime2 = new Date(Date.now() - 60000);
 
-                await storage.createWaitState('wf-1', {
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+
+                await storage.createWaitState(wf1, {
                     type: 'time-delay',
                     id: 'wait-1',
                     timeoutAt: pastTime1,
                     options: {}
                 });
 
-                await storage.createWaitState('wf-2', {
+                await storage.createWaitState(wf2, {
                     type: 'time-delay',
                     id: 'wait-2',
                     timeoutAt: pastTime2,
@@ -282,7 +316,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const expired = await storage.getExpiredWaitStates(new Date());
                 expect(expired).toHaveLength(2);
                 const workflowIds = expired.map(e => e.workflowId).sort();
-                expect(workflowIds).toEqual(['wf-1', 'wf-2']);
+                expect(workflowIds).toEqual([wf1, wf2].sort());
             });
         });
 
@@ -292,30 +326,34 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const oldDate = new Date(now.getTime() - 120000); // 2 minutes ago
                 const recentDate = new Date(now.getTime() - 30000); // 30 seconds ago
 
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+                const { workflowId: wf3 } = await storage.scheduleWorkflowWithSteps('workflow3', {}, [], undefined);
+
                 // Create old completed wait state
-                await storage.createWaitState('wf-1', {
+                await storage.createWaitState(wf1, {
                     type: 'time-delay',
                     id: 'old-wait',
                     options: {}
                 });
-                await storage.updateWaitState('wf-1', {
+                await storage.updateWaitState(wf1, {
                     status: 'completed',
                     completedAt: oldDate
                 });
 
                 // Create recent completed wait state
-                await storage.createWaitState('wf-2', {
+                await storage.createWaitState(wf2, {
                     type: 'time-delay',
                     id: 'recent-wait',
                     options: {}
                 });
-                await storage.updateWaitState('wf-2', {
+                await storage.updateWaitState(wf2, {
                     status: 'completed',
                     completedAt: recentDate
                 });
 
                 // Create waiting wait state (should not be deleted)
-                await storage.createWaitState('wf-3', {
+                await storage.createWaitState(wf3, {
                     type: 'time-delay',
                     id: 'waiting-wait',
                     options: {}
@@ -325,15 +363,15 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 await storage.deleteCompletedWaitStatesOlderThan(cutoffDate);
 
                 // Old completed should be gone
-                const oldWaitState = await storage.getWaitState('wf-1');
+                const oldWaitState = await storage.getWaitState(wf1);
                 expect(oldWaitState).toBeNull();
 
                 // Recent completed should still exist
-                const recentWaitState = await storage.getWaitState('wf-2');
+                const recentWaitState = await storage.getWaitState(wf2);
                 expect(recentWaitState).not.toBeNull();
 
                 // Waiting should still exist
-                const waitingWaitState = await storage.getWaitState('wf-3');
+                const waitingWaitState = await storage.getWaitState(wf3);
                 expect(waitingWaitState).not.toBeNull();
             });
 
@@ -344,9 +382,137 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
         });
 
+        describe('getPendingWaitStatesByType', () => {
+            it('should return empty array when no wait states exist', async () => {
+                const dueBefore = new Date();
+                const pending = await storage.getPendingWaitStatesByType('external-api', dueBefore);
+                expect(pending).toEqual([]);
+            });
+
+            it('should return pending wait states of specified type due before date', async () => {
+                const pastTime = new Date(Date.now() - 120000); // 2 minutes ago
+                const futureTime = new Date(Date.now() + 120000); // 2 minutes from now
+                const now = new Date(Date.now() - 10000); // 10 seconds ago (between past and future)
+
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+                const { workflowId: wf3 } = await storage.scheduleWorkflowWithSteps('workflow3', {}, [], undefined);
+
+                // Create external-api wait state due in past
+                await storage.createWaitState(wf1, {
+                    type: 'external-api',
+                    id: 'api-wait-1',
+                    options: {
+                        method: 'GET',
+                        url: 'https://api.example.com',
+                        nextCheckAt: pastTime
+                    }
+                });
+
+                // Create external-api wait state due in future
+                await storage.createWaitState(wf2, {
+                    type: 'external-api',
+                    id: 'api-wait-2',
+                    options: {
+                        method: 'POST',
+                        url: 'https://api.example.com/webhook',
+                        nextCheckAt: futureTime
+                    }
+                });
+
+                // Create time-delay wait state (different type)
+                await storage.createWaitState(wf3, {
+                    type: 'time-delay',
+                    id: 'delay-wait',
+                    options: { delayMs: 30000 }
+                });
+
+                const pending = await storage.getPendingWaitStatesByType('external-api', now);
+
+                expect(pending).toHaveLength(1);
+                expect(pending[0]).toEqual({
+                    workflowId: wf1,
+                    waitId: 'api-wait-1',
+                    options: {
+                        method: 'GET',
+                        url: 'https://api.example.com',
+                        nextCheckAt: pastTime
+                    }
+                });
+            });
+
+            it('should return multiple pending wait states of same type', async () => {
+                const pastTime = new Date(Date.now() - 60000);
+
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+
+                await storage.createWaitState(wf1, {
+                    type: 'external-api',
+                    id: 'api-wait-1',
+                    options: { method: 'GET', url: 'https://api1.example.com', nextCheckAt: pastTime }
+                });
+
+                await storage.createWaitState(wf2, {
+                    type: 'external-api',
+                    id: 'api-wait-2',
+                    options: { method: 'POST', url: 'https://api2.example.com', nextCheckAt: pastTime }
+                });
+
+                const pending = await storage.getPendingWaitStatesByType('external-api', new Date());
+
+                expect(pending).toHaveLength(2);
+                const workflowIds = pending.map(p => p.workflowId).sort();
+                expect(workflowIds).toEqual([wf1, wf2].sort());
+            });
+
+            it('should not return completed wait states', async () => {
+                const pastTime = new Date(Date.now() - 60000);
+
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [], undefined);
+                await storage.createWaitState(workflowId, {
+                    type: 'external-api',
+                    id: 'api-wait-1',
+                    options: { method: 'GET', url: 'https://api.example.com', nextCheckAt: pastTime }
+                });
+
+                // Mark as completed
+                await storage.updateWaitState(workflowId, { status: 'completed' });
+
+                const pending = await storage.getPendingWaitStatesByType('external-api', new Date());
+                expect(pending).toHaveLength(0);
+            });
+
+            it('should filter by dueBefore date correctly', async () => {
+                const pastTime = new Date(Date.now() - 120000); // 2 minutes ago
+                const futureTime = new Date(Date.now() + 120000); // 2 minutes from now
+                const middleTime = new Date(Date.now() - 10000); // 10 seconds ago
+
+                const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
+                const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
+
+                await storage.createWaitState(wf1, {
+                    type: 'external-api',
+                    id: randomUUID(),
+                    options: { nextCheckAt: pastTime }
+                });
+
+                await storage.createWaitState(wf2, {
+                    type: 'external-api',
+                    id: randomUUID(),
+                    options: { nextCheckAt: futureTime }
+                });
+
+                const pending = await storage.getPendingWaitStatesByType('external-api', middleTime);
+
+                expect(pending).toHaveLength(1);
+                expect(pending[0].workflowId).toBe(wf1);
+            });
+        });
+
         describe('wait state lifecycle', () => {
             it('should support complete wait state lifecycle', async () => {
-                const workflowId = 'lifecycle-wf';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('lifecycle-workflow', {}, [], undefined);
                 const timeoutAt = new Date(Date.now() + 60000);
 
                 // Create wait state
@@ -390,7 +556,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
             });
 
             it('should handle timeout scenario', async () => {
-                const workflowId = 'timeout-wf';
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('timeout-workflow', {}, [], undefined);
                 const pastTimeout = new Date(Date.now() - 60000);
 
                 // Create wait state with past timeout
@@ -422,10 +588,8 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
 
 // Test runner for MockWorkflowStorage
 import { MockWorkflowStorage } from './mock/mock';
+import { randomUUID } from 'crypto';
 
 describe('MockWorkflowStorage Wait State Tests', () => {
     createWaitStateTests(() => new MockWorkflowStorage());
 });
-
-// PostgreSQL tests are in a separate file: psql/wait-state.test.ts
-// This allows running PostgreSQL tests independently when the database is available

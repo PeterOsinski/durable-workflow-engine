@@ -87,6 +87,20 @@ export interface WaitHandler<T extends WaitType> {
     cancelWait(id: string, context: WaitHandlerContext): Promise<void>;
 
     // Optional: for handlers that need periodic monitoring
+    /**
+     * ## The Background Monitoring Pattern
+
+This method is called by the __wait monitor__ (background service) that periodically checks all pending waits across the entire system. It's not checking one workflow's waits - it's checking all workflows that happen to be waiting for external APIs.
+
+For example:
+
+- __Workflow A__ is waiting for API call to `service1.com`
+- __Workflow B__ is waiting for API call to `service2.com`
+- __Workflow C__ is waiting for a time delay (different wait type)
+
+When `checkPendingWaits()` runs, it finds and processes both Workflow A's and Workflow B's external API waits.
+
+     */
     checkPendingWaits?(): Promise<CompletedWait[]>;
     getCheckInterval?(): number; // milliseconds
 }
