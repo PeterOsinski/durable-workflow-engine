@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto';
 import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObject, ScheduleWorkflowOptions, StepStatus, WorkflowStatus } from './workflow';
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
@@ -7,9 +6,10 @@ import { DI } from '../utils/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptions, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
+import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
 
@@ -22,7 +22,7 @@ export class WorkflowWorker {
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
         private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
-        private deps: DI._Logger,
+        private deps: DI._Logger & DI._HttpClient,
         private rateLimiter?: RateLimiter,
         private tracer?: Tracer,
         private groupManager?: WorkflowGroupManager
@@ -36,6 +36,7 @@ export class WorkflowWorker {
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
         waitRegistry.register(new TimeDelayWaitHandler(this.storage));
+        waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient));
     }
 
     async runLoop(): Promise<void> {
@@ -509,7 +510,7 @@ export class WorkflowWorker {
             waitFor: async <T extends WaitType>(
                 type: T,
                 id: string,
-                options: WaitOptions = {}
+                options: WaitOptionsForType<T> = {} as WaitOptionsForType<T>
             ): Promise<WaitResultWrapper<T>> => {
                 // Check if wait has already been resolved (check wait state)
                 const waitState = await this.storage.getWaitState(workflowId);
@@ -540,7 +541,17 @@ export class WorkflowWorker {
                 }
 
                 // Not complete - setup waiting
-                await handler.setupWait(id, options, handlerContext);
+                const setupResult = await handler.setupWait(id, options, handlerContext);
+
+                // Determine final options based on handler's preference
+                let finalOptions = options;
+                if (setupResult && typeof setupResult === 'object' && 'skipWorkerWaitState' in setupResult && setupResult.skipWorkerWaitState) {
+                    // Handler wants to control wait state options
+                    finalOptions = {
+                        ...options,
+                        ...setupResult.waitStateOptions
+                    };
+                }
 
                 // Store wait state separately from workflow data
                 // Only set timeout if timeoutSeconds is explicitly provided and > 0
@@ -552,7 +563,7 @@ export class WorkflowWorker {
                     type,
                     id,
                     timeoutAt,
-                    options
+                    options: finalOptions
                 });
 
                 // Mark workflow as waiting

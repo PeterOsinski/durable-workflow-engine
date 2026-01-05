@@ -1,4 +1,5 @@
 import { WorkflowInstance } from "./workflow";
+import { ExternalApiWaitOptions } from "./wait-handlers/external-api-wait-handler";
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
 
@@ -22,9 +23,15 @@ export interface WaitHandlerContext {
     workflowId?: string; // Only provided when available (for setupWait/cancelWait)
 }
 
-export interface WaitOptions {
+export interface WaitOptions<T = Record<string, unknown>> {
     timeoutSeconds?: number;
-    customData?: Record<string, unknown>;
+    customData?: T;
+    /**
+     * When this wait should next be checked for completion.
+     * Used by the wait monitor to determine which waits are due for checking.
+     */
+    nextCheckAt?: Date;
+    attemptCount?: number;
 }
 
 export interface WaitMonitor {
@@ -55,11 +62,17 @@ export interface WorkflowGroupResult {
     memberWorkflows: WorkflowInstance[];
 }
 
-export interface ExternalApiResult {
+export interface ExternalApiResult<T = any> {
     type: 'external-api';
     apiCallId: string;
-    response: any;
     statusCode: number;
+    headers: Record<string, string>;
+    body: any;
+    attemptCount: number;
+    completedAt: Date;
+    data?: T;
+    error?: string;
+    errorData?: Record<string, unknown>;
 }
 
 export interface UserInputResult {
@@ -74,13 +87,35 @@ export interface TimeDelayResult {
     completedAt: Date;
 }
 
+// Conditional type mapping wait types to their specific options
+export type WaitOptionsForType<T extends WaitType> =
+    T extends 'external-api' ? ExternalApiWaitOptions :
+    T extends 'workflow-group' ? WaitOptions :
+    T extends 'time-delay' ? WaitOptions<{ delaySeconds: number }> :
+    T extends 'user-input' ? WaitOptions :
+    WaitOptions;
+
 export interface WaitHandler<T extends WaitType> {
     readonly type: T;
     checkCompletion(id: string, context: WaitHandlerContext): Promise<WaitResult<T> | null>;
-    setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void>;
+    setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void | { skipWorkerWaitState: true, waitStateOptions?: Record<string, any> }>;
     cancelWait(id: string, context: WaitHandlerContext): Promise<void>;
 
     // Optional: for handlers that need periodic monitoring
+    /**
+     * ## The Background Monitoring Pattern
+
+This method is called by the __wait monitor__ (background service) that periodically checks all pending waits across the entire system. It's not checking one workflow's waits - it's checking all workflows that happen to be waiting for external APIs.
+
+For example:
+
+- __Workflow A__ is waiting for API call to `service1.com`
+- __Workflow B__ is waiting for API call to `service2.com`
+- __Workflow C__ is waiting for a time delay (different wait type)
+
+When `checkPendingWaits()` runs, it finds and processes both Workflow A's and Workflow B's external API waits.
+
+     */
     checkPendingWaits?(): Promise<CompletedWait[]>;
     getCheckInterval?(): number; // milliseconds
 }

@@ -362,11 +362,22 @@ export class MockWorkflowStorage implements WorkflowStorage {
         });
     }
 
-    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
-        return this.waitStates.get(workflowId) || null;
+    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date | null; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date | null } | null> {
+        const waitState = this.waitStates.get(workflowId);
+        if (!waitState) return null;
+
+        return {
+            type: waitState.type,
+            id: waitState.id,
+            timeoutAt: waitState.timeoutAt,
+            options: waitState.options,
+            status: waitState.status,
+            result: waitState.result ?? null,
+            completedAt: waitState.completedAt ?? null
+        };
     }
 
-    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date }>): Promise<void> {
+    async updateWaitState(workflowId: string, updates: Partial<{ status: 'waiting' | 'completed' | 'cancelled'; result: any; completedAt: Date; timeoutAt: Date; options: any }>): Promise<void> {
         const existing = this.waitStates.get(workflowId);
         if (existing) {
             this.waitStates.set(workflowId, { ...existing, ...updates });
@@ -400,4 +411,24 @@ export class MockWorkflowStorage implements WorkflowStorage {
             }
         }
     }
+
+    async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>> {
+        const pending: Array<{ workflowId: string; waitId: string; options: any }> = [];
+        for (const [workflowId, waitState] of this.waitStates.entries()) {
+            if (waitState.type === waitType &&
+                waitState.status === 'waiting' &&
+                waitState.options.nextCheckAt) {
+                const checkAt = new Date(waitState.options.nextCheckAt);
+                if (checkAt <= dueBefore) {
+                    pending.push({
+                        workflowId,
+                        waitId: waitState.id,
+                        options: waitState.options
+                    });
+                }
+            }
+        }
+        return pending;
+    }
+
 }
