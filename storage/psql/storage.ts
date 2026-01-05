@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
+import { WaitOptions } from '@/workflow-engine/wait-registry';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
@@ -684,7 +685,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     // Wait state management methods
-    async createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: any }): Promise<void> {
+    async createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: WaitOptions<unknown> }): Promise<void> {
         await this.initialize();
 
         await this.pool.query(
@@ -693,7 +694,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: any; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
+    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: WaitOptions<unknown>; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
         await this.initialize();
 
         const result = await this.pool.query(
@@ -710,7 +711,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             type: row.wait_type,
             id: row.wait_id,
             timeoutAt: row.timeout_at || undefined,
-            options: row.options,
+            options: {
+                ...row.options,
+                nextCheckAt: row.options?.nextCheckAt ? new Date(row.options.nextCheckAt) : undefined
+            },
             status: row.status,
             result: row.result,
             completedAt: row.completed_at
@@ -762,7 +766,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }>> {
+    async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: WaitOptions<unknown> }>> {
         await this.initialize();
 
         const result = await this.pool.query(
@@ -775,7 +779,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             type: row.wait_type,
             id: row.wait_id,
             timeoutAt: row.timeout_at,
-            options: row.options
+            options: {
+                ...row.options,
+                // Convert nextCheckAt from ISO string to Date object if present
+                nextCheckAt: row.options?.nextCheckAt ? new Date(row.options.nextCheckAt) : undefined
+            },
         }));
     }
 
@@ -788,7 +796,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>> {
+    async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: WaitOptions<unknown> }>> {
         await this.initialize();
 
         const result = await this.pool.query(
@@ -804,7 +812,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return result.rows.map(row => ({
             workflowId: row.workflow_id,
             waitId: row.wait_id,
-            options: row.options
+            options: {
+                ...row.options,
+                nextCheckAt: row.options?.nextCheckAt ? new Date(row.options.nextCheckAt) : undefined
+            },
         }));
     }
 }

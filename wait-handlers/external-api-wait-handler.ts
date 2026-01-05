@@ -2,46 +2,7 @@ import { z } from 'zod';
 import { WaitHandler, ExternalApiResult, WaitOptions, WaitHandlerContext, CompletedWait } from '../wait-registry';
 import { WorkflowStorage } from '../storage/storage';
 
-export interface ExternalApiCall<T = any> {
-    id: string;
-    workflowId: string;
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
-    url: string;
-    headers?: Record<string, string>;
-    body?: any;
-    schema: z.ZodSchema<T>;
-    responseHandler: (response: {
-        statusCode: number;
-        headers: Record<string, string>;
-        body: any;
-    }) =>
-        | { type: 'final', data?: T, error?: string, errorData?: Record<string, unknown> }
-        | { type: 'wait', retryDelayMs?: number };
-    maxRetries?: number;
-    attemptCount: number;
-    nextCheckAt: Date;
-    createdAt: Date;
-}
-
-export interface ExternalApiWaitState {
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
-    url: string;
-    headers?: Record<string, string>;
-    body?: any;
-    schema: z.ZodSchema<any>;
-    responseHandler: (response: {
-        statusCode: number;
-        headers: Record<string, string>;
-        body: any;
-    }) =>
-        | { type: 'final', data?: any, error?: string, errorData?: Record<string, unknown> }
-        | { type: 'wait', retryDelayMs?: number };
-    maxRetries?: number;
-    attemptCount: number;
-    nextCheckAt: Date;
-}
-
-export interface ExternalApiWaitOptions<T = any> extends WaitOptions {
+export interface ExternalApiWaitOptions<T = any, C = Record<string, unknown>> extends WaitOptions<C> {
     method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
     url: string;
     headers?: Record<string, string>;

@@ -22,9 +22,14 @@ export interface WaitHandlerContext {
     workflowId?: string; // Only provided when available (for setupWait/cancelWait)
 }
 
-export interface WaitOptions {
+export interface WaitOptions<T = Record<string, unknown>> {
     timeoutSeconds?: number;
-    customData?: Record<string, unknown>;
+    customData?: T;
+    /**
+     * When this wait should next be checked for completion.
+     * Used by the wait monitor to determine which waits are due for checking.
+     */
+    nextCheckAt?: Date;
 }
 
 export interface WaitMonitor {

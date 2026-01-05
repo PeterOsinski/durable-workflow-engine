@@ -430,14 +430,11 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const pending = await storage.getPendingWaitStatesByType('external-api', now);
 
                 expect(pending).toHaveLength(1);
+
                 expect(pending[0]).toEqual({
                     workflowId: wf1,
                     waitId: 'api-wait-1',
-                    options: {
-                        method: 'GET',
-                        url: 'https://api.example.com',
-                        nextCheckAt: pastTime
-                    }
+                    options: { method: 'GET', url: 'https://api.example.com', nextCheckAt: pastTime }
                 });
             });
 
@@ -491,15 +488,18 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
                 const { workflowId: wf1 } = await storage.scheduleWorkflowWithSteps('workflow1', {}, [], undefined);
                 const { workflowId: wf2 } = await storage.scheduleWorkflowWithSteps('workflow2', {}, [], undefined);
 
+                const waitId1 = randomUUID();
+                const waitId2 = randomUUID();
+
                 await storage.createWaitState(wf1, {
                     type: 'external-api',
-                    id: randomUUID(),
+                    id: waitId1,
                     options: { nextCheckAt: pastTime }
                 });
 
                 await storage.createWaitState(wf2, {
                     type: 'external-api',
-                    id: randomUUID(),
+                    id: waitId2,
                     options: { nextCheckAt: futureTime }
                 });
 
@@ -507,6 +507,7 @@ export function createWaitStateTests(storageFactory: () => WorkflowStorage) {
 
                 expect(pending).toHaveLength(1);
                 expect(pending[0].workflowId).toBe(wf1);
+                expect(pending[0].waitId).toBe(waitId1);
             });
         });
 
