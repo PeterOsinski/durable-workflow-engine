@@ -98,7 +98,7 @@ export type WaitOptionsForType<T extends WaitType> =
 export interface WaitHandler<T extends WaitType> {
     readonly type: T;
     checkCompletion(id: string, context: WaitHandlerContext): Promise<WaitResult<T> | null>;
-    setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void>;
+    setupWait(id: string, options: WaitOptions, context: WaitHandlerContext): Promise<void | { skipWorkerWaitState: true, waitStateOptions?: Record<string, any> }>;
     cancelWait(id: string, context: WaitHandlerContext): Promise<void>;
 
     // Optional: for handlers that need periodic monitoring

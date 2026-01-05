@@ -541,7 +541,17 @@ export class WorkflowWorker {
                 }
 
                 // Not complete - setup waiting
-                await handler.setupWait(id, options, handlerContext);
+                const setupResult = await handler.setupWait(id, options, handlerContext);
+
+                // Determine final options based on handler's preference
+                let finalOptions = options;
+                if (setupResult && typeof setupResult === 'object' && 'skipWorkerWaitState' in setupResult && setupResult.skipWorkerWaitState) {
+                    // Handler wants to control wait state options
+                    finalOptions = {
+                        ...options,
+                        ...setupResult.waitStateOptions
+                    };
+                }
 
                 // Store wait state separately from workflow data
                 // Only set timeout if timeoutSeconds is explicitly provided and > 0
@@ -553,7 +563,7 @@ export class WorkflowWorker {
                     type,
                     id,
                     timeoutAt,
-                    options
+                    options: finalOptions
                 });
 
                 // Mark workflow as waiting

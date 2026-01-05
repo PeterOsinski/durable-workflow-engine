@@ -199,7 +199,8 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
         }
     }
 
-    async setupWait<T = any>(callId: string, options: ExternalApiWaitOptions<T>, ctx: WaitHandlerContext): Promise<void> {
+    async setupWait<T = any>(callId: string, options: ExternalApiWaitOptions<T>, ctx: WaitHandlerContext):
+        Promise<{ skipWorkerWaitState: true, waitStateOptions: Record<string, any> }> {
 
         const initialDelayMs = options.initialDelayMs || 0;
         const nextCheckAt = new Date(Date.now() + initialDelayMs);
@@ -209,12 +210,10 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
         // The responseHandler is serialized to enable database storage and process restart recovery.
         const responseHandlerSource = options.responseHandler.toString();
 
-        // Create a wait state for workflow management with all handler data in options
-        await this.storage.createWaitState(ctx.workflowId!, {
-            type: 'external-api',
-            id: callId,
-            timeoutAt: options.timeoutSeconds ? new Date(Date.now() + options.timeoutSeconds * 1000) : undefined,
-            options: {
+        // Return wait state options for the worker to use, instead of creating the wait state directly
+        return {
+            skipWorkerWaitState: true,
+            waitStateOptions: {
                 method: options.method,
                 url: options.url,
                 headers: options.headers,
@@ -225,7 +224,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                 attemptCount: 0,
                 nextCheckAt
             }
-        });
+        };
     }
 
     async cancelWait(callId: string, ctx: WaitHandlerContext): Promise<void> {

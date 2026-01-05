@@ -2,7 +2,7 @@ import { Pool } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
-import { WaitOptions } from '@/workflow-engine/wait-registry';
+import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
@@ -694,7 +694,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-    async getWaitState(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: WaitOptions<unknown>; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
+    async getWaitState<T extends WaitType>(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: WaitOptionsForType<T>; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
         await this.initialize();
 
         const result = await this.pool.query(

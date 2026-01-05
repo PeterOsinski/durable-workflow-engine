@@ -5,12 +5,14 @@ import { WorkflowWorker } from './worker';
 import { Workflow } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
-import { Logger, noopLogger } from '../utils/logger';
+import { noopLogger } from '../utils/logger';
 import { WorkflowGroupManager } from './workflow-group-manager';
 import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitMonitor } from './wait-monitor';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
 import { waitRegistry } from './wait-registry';
+import { HttpClient } from '../utils/httpClient';
 
 // Mini Framework for E2E Test Scenarios
 class TestEnvironment {
@@ -19,24 +21,55 @@ class TestEnvironment {
     public worker: WorkflowWorker;
     public groupManager: WorkflowGroupManager;
     public waitMonitor: WaitMonitor;
+    public mockHttpClient: HttpClient;
 
     constructor(options: { concurrency?: number; monitorIntervalMs?: number } = {}) {
         this.storage = new MockWorkflowStorage();
         this.manager = new WorkflowManager(this.storage, { logger: noopLogger });
+        this.mockHttpClient = this.createMockHttpClient();
         this.worker = new WorkflowWorker(this.storage, this.manager, {
             concurrency: options.concurrency ?? 2,
             loopDelayMs: 10
-        }, { logger: noopLogger });
+        }, { logger: noopLogger, httpClient: this.mockHttpClient });
         this.groupManager = new WorkflowGroupManager(this.storage, this.worker, noopLogger);
-        this.waitMonitor = new WaitMonitor(this.worker, noopLogger, this.storage, options.monitorIntervalMs ?? 1); // Even faster: 1ms for tests
+        this.waitMonitor = new WaitMonitor(this.worker, noopLogger, this.storage, options.monitorIntervalMs ?? 10); // 1ms for tests, ignore options
 
         // Set group manager on worker for automatic notifications
         (this.worker as any).groupManager = this.groupManager;
     }
 
+    private createMockHttpClient(): HttpClient {
+        return {
+            request: vi.fn()
+        };
+    }
+
+    configureApiResponse(options: {
+        method: string;
+        url: string;
+        response: { statusCode: number; headers?: Record<string, string>; body: any };
+        delay?: number;
+    }) {
+        const mockRequest = (this.mockHttpClient.request as any).mockImplementation(async (reqMethod: string, reqUrl: string) => {
+            if (reqMethod === options.method && reqUrl === options.url) {
+                if (options.delay) {
+                    await new Promise(resolve => setTimeout(resolve, options.delay));
+                }
+                return {
+                    statusCode: options.response.statusCode,
+                    headers: options.response.headers || { 'content-type': 'application/json' },
+                    body: options.response.body
+                };
+            }
+            throw new Error(`Unexpected request: ${reqMethod} ${reqUrl}`);
+        });
+        return mockRequest;
+    }
+
     async setup(): Promise<void> {
         // Register common wait handlers with fast check intervals for testing
         waitRegistry.register(new TimeDelayWaitHandler(this.storage, 10)); // 10ms for tests
+        waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.mockHttpClient, 10)); // 10ms for tests
         await this.waitMonitor.start();
     }
 
@@ -365,6 +398,58 @@ class WorkflowFactory {
 
         return workflow;
     }
+
+    createExternalApiWorkflow(options: {
+        name?: string;
+        apiUrl?: string;
+        successResponse?: any;
+        errorResponse?: any;
+    } = {}): Workflow<{}, any> {
+        const {
+            name = 'external-api-workflow',
+            apiUrl = 'https://api.example.com/data',
+            successResponse = { id: 123, name: 'test' }
+        } = options;
+
+        const dataSchema = z.object({
+            status: z.string(),
+            apiResult: z.any().optional()
+        });
+
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        workflow.setSteps([
+            {
+                name: 'call-external-api',
+                execute: async (ctx) => {
+                    const result = await ctx.waitFor('external-api', `api-call-${ctx.workflowId}`, {
+                        method: 'GET',
+                        url: apiUrl,
+                        schema: z.object({ id: z.number(), name: z.string() }),
+                        responseHandler: (response) => {
+                            if (response.statusCode === 200) {
+                                return { type: 'final', data: response.body };
+                            } else {
+                                return { type: 'final', error: 'API call failed' };
+                            }
+                        },
+                        timeoutSeconds: 30,
+                    });
+
+                    await ctx.setData({
+                        status: 'api-completed',
+                        apiResult: result
+                    });
+                }
+            }
+        ]);
+
+        this.env.manager.registerWorkflow(name, workflow);
+        return workflow;
+    }
 }
 
 class ScenarioRunner {
@@ -573,7 +658,8 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
     beforeEach(async () => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: noopLogger });
-        worker = new WorkflowWorker(storage, manager, { concurrency: 2, loopDelayMs: 10 }, { logger: noopLogger });
+        const mockHttpClient: HttpClient = { request: vi.fn() };
+        worker = new WorkflowWorker(storage, manager, { concurrency: 2, loopDelayMs: 10 }, { logger: noopLogger, httpClient: mockHttpClient });
         groupManager = new WorkflowGroupManager(storage, worker, noopLogger);
         waitMonitor = new WaitMonitor(worker, noopLogger, storage, 100); // 100ms for fast testing
         // Set group manager on worker for automatic notifications
@@ -1033,6 +1119,154 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             childWorkflows.forEach(child => {
                 expect(child.status).toBe('completed');
             });
+        }, 15000);
+    });
+
+    describe('External API Wait Integration', () => {
+        let env: TestEnvironment;
+        let factory: WorkflowFactory;
+        let runner: ScenarioRunner;
+
+        beforeEach(async () => {
+            env = new TestEnvironment();
+            factory = new WorkflowFactory(env);
+            runner = new ScenarioRunner(env);
+            await env.setup();
+        });
+
+        afterEach(async () => {
+            await env.cleanup();
+        });
+
+        it('should complete workflow after successful external API call', async () => {
+            // Setup mock response
+            env.configureApiResponse({
+                method: 'GET',
+                url: 'https://api.example.com/data',
+                response: {
+                    statusCode: 200,
+                    headers: { 'content-type': 'application/json' },
+                    body: { id: 123, name: 'test-data' }
+                }
+            });
+
+            // Create and register workflow
+            const workflow = factory.createExternalApiWorkflow({
+                apiUrl: 'https://api.example.com/data'
+            });
+
+            // Schedule workflow
+            const scheduleResult = await env.manager.scheduleWorkflow('external-api-workflow', {
+                status: 'starting'
+            });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Start wait monitor now that workflow is scheduled
+            console.log('Test: Starting wait monitor');
+            await env.waitMonitor.start();
+            console.log('Test: Wait monitor started');
+
+            // Start worker runLoop in background
+            const runLoopPromise = env.worker.runLoop();
+
+            // Wait for workflow to complete
+            await runner.waitForWorkflowCompletion(workflowId);
+
+            // Stop the worker
+            await env.worker.stop();
+            await runLoopPromise;
+
+            // Verify results
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect((finalWorkflow.data as any).status).toBe('api-completed');
+            expect((finalWorkflow.data as any).apiResult.result.data).toEqual({ id: 123, name: 'test-data' });
+        }, 15000);
+
+        it('should handle external API errors gracefully', async () => {
+            // Setup mock error response
+            env.configureApiResponse({
+                method: 'GET',
+                url: 'https://api.example.com/data',
+                response: {
+                    statusCode: 500,
+                    headers: { 'content-type': 'application/json' },
+                    body: { error: 'Internal server error' }
+                }
+            });
+
+            // Create workflow
+            const workflow = factory.createExternalApiWorkflow();
+
+            // Schedule and run
+            const scheduleResult = await env.manager.scheduleWorkflow('external-api-workflow', {
+                status: 'starting'
+            });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Start wait monitor now that workflow is scheduled
+            await env.waitMonitor.start();
+
+            const runLoopPromise = env.worker.runLoop();
+            await runner.waitForWorkflowCompletion(workflowId);
+            await env.worker.stop();
+            await runLoopPromise;
+
+            // Verify error handling
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect((finalWorkflow.data as any).apiResult.result.error).toBe('API call failed');
+        }, 15000);
+
+        it('should support API polling with wait-monitor', async () => {
+            // Setup initial pending response, then success response
+            let callCount = 0;
+            (env.mockHttpClient.request as any).mockImplementation(async (method: string, url: string) => {
+                callCount++;
+                if (callCount === 1) {
+                    // First call - return pending
+                    return {
+                        statusCode: 202,
+                        headers: { 'content-type': 'application/json' },
+                        body: { status: 'processing' }
+                    };
+                } else {
+                    // Subsequent calls - return success
+                    return {
+                        statusCode: 200,
+                        headers: { 'content-type': 'application/json' },
+                        body: { id: 123, name: 'completed' }
+                    };
+                }
+            });
+
+            // Create workflow with polling
+            const workflow = factory.createExternalApiWorkflow();
+
+            // Schedule and run with wait monitor
+            const scheduleResult = await env.manager.scheduleWorkflow('external-api-workflow', {
+                status: 'starting'
+            });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Start wait monitor now that workflow is scheduled
+            await env.waitMonitor.start();
+
+            // Execute initial step (this will start waiting)
+            await expect(env.worker.executeStep(workflowId, 'call-external-api')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Wait monitor should eventually complete the wait
+            await new Promise(resolve => setTimeout(resolve, 100)); // Allow wait monitor to check
+
+            const runLoopPromise = env.worker.runLoop();
+            await runner.waitForWorkflowCompletion(workflowId);
+            await env.worker.stop();
+            await runLoopPromise;
+
+            // Verify polling worked
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect(callCount).toBeGreaterThan(1); // Should have made multiple calls
         }, 15000);
     });
 });

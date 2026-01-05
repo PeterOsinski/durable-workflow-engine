@@ -34,7 +34,7 @@ describe('ExternalApiWaitHandler', () => {
     });
 
     describe('setupWait', () => {
-        it('should store API call configuration', async () => {
+        it('should return API call configuration options', async () => {
             const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {
                 method: 'GET',
@@ -49,18 +49,18 @@ describe('ExternalApiWaitHandler', () => {
                 }
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
 
-            // Verify wait state was created
-            const waitState = await mockStorage.getWaitState('wf-1');
-            expect(waitState).toBeDefined();
-            expect(waitState!.type).toBe('external-api');
-            expect(waitState!.id).toBe('call-1');
-            expect(waitState!.options.method).toBe('GET');
-            expect(waitState!.options.url).toBe('https://api.example.com/users/123');
+            // Verify setupWait returns the expected options
+            expect(setupResult).toBeDefined();
+            expect(setupResult).toHaveProperty('skipWorkerWaitState', true);
+            expect(setupResult).toHaveProperty('waitStateOptions');
+            expect(setupResult!.waitStateOptions.method).toBe('GET');
+            expect(setupResult!.waitStateOptions.url).toBe('https://api.example.com/users/123');
+            expect(setupResult!.waitStateOptions.responseHandlerSource).toContain('response.statusCode === 200');
         });
 
-        it('should handle initial delay', async () => {
+        it('should handle initial delay in returned options', async () => {
             const schema = z.object({ status: z.string() });
             const options: ExternalApiWaitOptions<{ status: string }> = {
                 method: 'GET',
@@ -71,12 +71,12 @@ describe('ExternalApiWaitHandler', () => {
             };
 
             const beforeSetup = new Date();
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
             const afterSetup = new Date();
 
-            const waitState = await mockStorage.getWaitState('wf-1');
-            expect(waitState!.options.nextCheckAt.getTime()).toBeGreaterThanOrEqual(beforeSetup.getTime() + 5000);
-            expect(waitState!.options.nextCheckAt.getTime()).toBeLessThanOrEqual(afterSetup.getTime() + 5000);
+            // Verify the nextCheckAt is set correctly in the returned options
+            expect(setupResult!.waitStateOptions.nextCheckAt.getTime()).toBeGreaterThanOrEqual(beforeSetup.getTime() + 5000);
+            expect(setupResult!.waitStateOptions.nextCheckAt.getTime()).toBeLessThanOrEqual(afterSetup.getTime() + 5000);
         });
     });
 
@@ -103,7 +103,13 @@ describe('ExternalApiWaitHandler', () => {
                 }
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             const result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
 
@@ -142,7 +148,13 @@ describe('ExternalApiWaitHandler', () => {
                 }
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             const result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
 
@@ -177,7 +189,13 @@ describe('ExternalApiWaitHandler', () => {
                 }
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             const result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
 
@@ -204,7 +222,13 @@ describe('ExternalApiWaitHandler', () => {
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             const result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
 
@@ -228,7 +252,13 @@ describe('ExternalApiWaitHandler', () => {
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             // First attempt - should continue waiting
             let result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
@@ -260,7 +290,13 @@ describe('ExternalApiWaitHandler', () => {
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             const result = await handler.checkCompletion('call-1', { workflowId: 'wf-1' });
 
@@ -279,7 +315,13 @@ describe('ExternalApiWaitHandler', () => {
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 
-            await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            // Setup wait and create wait state manually
+            const setupResult = await handler.setupWait('call-1', options, { workflowId: 'wf-1' });
+            await mockStorage.createWaitState('wf-1', {
+                type: 'external-api',
+                id: 'call-1',
+                options: setupResult!.waitStateOptions
+            });
 
             // Verify wait state exists
             let waitState = await mockStorage.getWaitState('wf-1');
