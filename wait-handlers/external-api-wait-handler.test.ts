@@ -2,18 +2,23 @@ import { describe, it, expect, beforeEach, vi, MockedFunction, afterAll } from '
 import { z } from 'zod';
 import { ExternalApiWaitHandler, ExternalApiWaitOptions } from './external-api-wait-handler';
 import { MockWorkflowStorage } from '../storage/mock/mock';
+import { HttpClient } from '../../utils/httpClient';
 
 // Mock fetch globally
 global.fetch = vi.fn();
 
 describe('ExternalApiWaitHandler', () => {
     let mockStorage: MockWorkflowStorage;
+    let mockHttpClient: HttpClient;
     let handler: ExternalApiWaitHandler;
     let mockFetch: MockedFunction<typeof fetch>;
 
     beforeEach(() => {
         mockStorage = new MockWorkflowStorage();
-        handler = new ExternalApiWaitHandler(mockStorage);
+        mockHttpClient = {
+            request: vi.fn()
+        };
+        handler = new ExternalApiWaitHandler(mockStorage, mockHttpClient);
         mockFetch = global.fetch as MockedFunction<typeof fetch>;
         mockFetch.mockClear();
     });
@@ -78,11 +83,11 @@ describe('ExternalApiWaitHandler', () => {
     describe('checkCompletion', () => {
         it('should make HTTP request and return result when successful', async () => {
             // Setup mock response
-            mockFetch.mockResolvedValueOnce({
-                status: 200,
-                headers: new Headers({ 'content-type': 'application/json' }),
-                json: () => Promise.resolve({ id: 123, name: 'John' })
-            } as Response);
+            (mockHttpClient.request as any).mockResolvedValueOnce({
+                statusCode: 200,
+                headers: { 'content-type': 'application/json' },
+                body: { id: 123, name: 'John' }
+            });
 
             const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {
@@ -109,20 +114,19 @@ describe('ExternalApiWaitHandler', () => {
             expect(result!.data).toEqual({ id: 123, name: 'John' });
             expect(result!.attemptCount).toBe(1);
 
-            // Verify fetch was called correctly
-            expect(mockFetch).toHaveBeenCalledWith('https://api.example.com/users/123', {
-                method: 'GET',
-                headers: { 'Content-Type': 'application/json' },
+            // Verify HttpClient was called correctly
+            expect(mockHttpClient.request).toHaveBeenCalledWith('GET', 'https://api.example.com/users/123', {
+                headers: undefined,
                 body: undefined
             });
         });
 
         it('should handle error responses', async () => {
-            mockFetch.mockResolvedValueOnce({
-                status: 404,
-                headers: new Headers({ 'content-type': 'application/json' }),
-                json: () => Promise.resolve({ error: 'Not found' })
-            } as Response);
+            (mockHttpClient.request as any).mockResolvedValueOnce({
+                statusCode: 404,
+                headers: { 'content-type': 'application/json' },
+                body: { error: 'Not found' }
+            });
 
             const schema = z.object({ id: z.number() });
             const options: ExternalApiWaitOptions<{ id: number }> = {
@@ -151,11 +155,11 @@ describe('ExternalApiWaitHandler', () => {
         });
 
         it('should continue waiting when response handler returns wait', async () => {
-            mockFetch.mockResolvedValueOnce({
-                status: 202,
-                headers: new Headers({ 'content-type': 'application/json' }),
-                json: () => Promise.resolve({ status: 'processing' })
-            } as Response);
+            (mockHttpClient.request as any).mockResolvedValueOnce({
+                statusCode: 202,
+                headers: { 'content-type': 'application/json' },
+                body: { status: 'processing' }
+            });
 
             const schema = z.object({ status: z.string() });
             const options: ExternalApiWaitOptions<{ status: string }> = {
@@ -189,7 +193,7 @@ describe('ExternalApiWaitHandler', () => {
         });
 
         it('should handle network errors', async () => {
-            mockFetch.mockRejectedValueOnce(new Error('Network timeout'));
+            (mockHttpClient.request as any).mockRejectedValueOnce(new Error('Network timeout'));
 
             const schema = z.object({ result: z.string() });
             const options: ExternalApiWaitOptions<{ result: string }> = {
@@ -213,7 +217,7 @@ describe('ExternalApiWaitHandler', () => {
         });
 
         it('should fail after max retries on network errors', async () => {
-            mockFetch.mockRejectedValue(new Error('Network timeout'));
+            (mockHttpClient.request as any).mockRejectedValue(new Error('Network timeout'));
 
             const schema = z.object({ result: z.string() });
             const options: ExternalApiWaitOptions<{ result: string }> = {
@@ -242,11 +246,11 @@ describe('ExternalApiWaitHandler', () => {
         });
 
         it('should validate response data with Zod schema', async () => {
-            mockFetch.mockResolvedValueOnce({
-                status: 200,
-                headers: new Headers({ 'content-type': 'application/json' }),
-                json: () => Promise.resolve({ id: 123, name: 'John' }) // Valid data
-            } as Response);
+            (mockHttpClient.request as any).mockResolvedValueOnce({
+                statusCode: 200,
+                headers: { 'content-type': 'application/json' },
+                body: { id: 123, name: 'John' }
+            });
 
             const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {

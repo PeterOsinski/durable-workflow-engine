@@ -4,6 +4,7 @@ import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
 import { DI } from '../utils/di';
+import { HttpClient } from '../utils/httpClient';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';
@@ -23,7 +24,7 @@ export class WorkflowWorker {
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
         private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
-        private deps: DI._Logger,
+        private deps: DI._Logger & DI._HttpClient,
         private rateLimiter?: RateLimiter,
         private tracer?: Tracer,
         private groupManager?: WorkflowGroupManager
@@ -37,7 +38,7 @@ export class WorkflowWorker {
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
         waitRegistry.register(new TimeDelayWaitHandler(this.storage));
-        waitRegistry.register(new ExternalApiWaitHandler(this.storage));
+        waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient));
     }
 
     async runLoop(): Promise<void> {

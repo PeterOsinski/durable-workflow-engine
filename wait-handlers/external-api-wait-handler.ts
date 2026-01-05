@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { WaitHandler, ExternalApiResult, WaitOptions, WaitHandlerContext, CompletedWait } from '../wait-registry';
 import { WorkflowStorage } from '../storage/storage';
+import { HttpClient } from '../../utils/httpClient';
 
 export interface ExternalApiWaitOptions<T = any, C = Record<string, unknown>> extends WaitOptions<C> {
     method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
@@ -24,51 +25,9 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
 
     constructor(
         private storage: WorkflowStorage,
-        private defaultCheckIntervalMs: number = 30 * 1000, // Default 30 seconds
-        private httpClient?: {
-            request: (method: string, url: string, options?: {
-                headers?: Record<string, string>;
-                body?: any;
-            }) => Promise<{
-                statusCode: number;
-                headers: Record<string, string>;
-                body: any;
-            }>;
-        }
-    ) {
-        // Default HTTP client using fetch
-        this.httpClient = this.httpClient || {
-            request: async (method: string, url: string, options: { headers?: Record<string, string>; body?: any } = {}) => {
-                const response = await fetch(url, {
-                    method,
-                    headers: {
-                        'Content-Type': 'application/json',
-                        ...options.headers
-                    },
-                    body: options.body ? JSON.stringify(options.body) : undefined
-                });
-
-                const headers: Record<string, string> = {};
-                response.headers.forEach((value, key) => {
-                    headers[key] = value;
-                });
-
-                let body: any;
-                const contentType = response.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
-                    body = await response.json();
-                } else {
-                    body = await response.text();
-                }
-
-                return {
-                    statusCode: response.status,
-                    headers,
-                    body
-                };
-            }
-        };
-    }
+        private httpClient: HttpClient,
+        private defaultCheckIntervalMs: number = 30 * 1000 // Default 30 seconds
+    ) { }
 
     getCheckInterval(): number {
         return this.defaultCheckIntervalMs;
