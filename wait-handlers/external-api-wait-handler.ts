@@ -1,7 +1,15 @@
-import { z } from 'zod';
 import { WaitHandler, ExternalApiResult, WaitOptions, WaitHandlerContext, CompletedWait, WaitOptionsForType } from '../wait-registry';
 import { WorkflowStorage } from '../storage/storage';
 import { HttpClient } from '../../utils/httpClient';
+
+export interface ExternalApiWaitResponse {
+    statusCode: number;
+    headers: Record<string, string>;
+    body: any;
+}
+export type ExternalApiWaitReturn<T> =
+    | { type: 'final', data?: T, error?: string, errorData?: Record<string, unknown> }
+    | { type: 'wait', retryDelayMs?: number };
 
 export interface ExternalApiWaitOptions<T = any, C = Record<string, unknown>> extends WaitOptions<C> {
     method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
@@ -32,13 +40,7 @@ export interface ExternalApiWaitOptions<T = any, C = Record<string, unknown>> ex
      * }
      * ```
      */
-    responseHandler: (response: {
-        statusCode: number;
-        headers: Record<string, string>;
-        body: any;
-    }) =>
-        | { type: 'final', data?: T, error?: string, errorData?: Record<string, unknown> }
-        | { type: 'wait', retryDelayMs?: number };
+    responseHandler: (response: ExternalApiWaitResponse) => ExternalApiWaitReturn<T>
     responseHandlerSource?: string,
     maxRetries?: number;
     initialDelayMs?: number;
