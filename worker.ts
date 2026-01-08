@@ -161,7 +161,7 @@ export class WorkflowWorker {
                     clearTimeout(timeout);
                     resolve();
                 } else {
-                    setTimeout(checkStop, 10); // Check every 10ms
+                    setTimeout(checkStop, 1000); // Check every 1000ms
                 }
             };
             checkStop();
