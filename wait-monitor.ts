@@ -1,7 +1,7 @@
 import { WorkflowStorage } from './storage/storage';
 import { WorkflowWorker } from './worker';
 import { Logger } from '../utils/logger';
-import { waitRegistry, WaitMonitor as WaitMonitorInterface, WaitResultWrapper, WaitType } from './wait-registry';
+import { waitRegistry, WaitMonitor as WaitMonitorInterface, WaitResultWrapper, WaitType, WaitHandler } from './wait-registry';
 
 /**
  * Background monitoring service for asynchronous workflow waiting.
@@ -49,27 +49,30 @@ export class WaitMonitor implements WaitMonitorInterface {
         this.started = true
     }
 
-    private registerHandler(handler: any) {
-        if (handler.checkPendingWaits && handler.getCheckInterval) {
-            const timer = setInterval(async () => {
-                if (this.running) {
-                    try {
-                        const completedWaits = await handler.checkPendingWaits();
-                        for (const wait of completedWaits) {
-                            // Wrap normal completion results in WaitResultWrapper
-                            const resultWrapper: WaitResultWrapper<any> = {
-                                timeout: false,
-                                result: wait.result
-                            };
-                            await this.resumeWorkflow(wait.workflowId, wait.waitType, wait.waitId, resultWrapper);
-                        }
-                    } catch (error) {
-                        this.logger.error(`Error checking pending waits for ${handler.type}`, { error });
-                    }
-                }
-            }, handler.getCheckInterval());
-            this.handlerTimers.set(handler.type, timer);
+    private registerHandler(handler: WaitHandler<any>) {
+        if (!handler.checkPendingWaits && !handler.getCheckInterval) {
+            return
         }
+
+        const timer = setInterval(async () => {
+            if (this.running) {
+                try {
+                    const completedWaits = await handler.checkPendingWaits!();
+                    for (const wait of completedWaits) {
+                        // Wrap normal completion results in WaitResultWrapper
+                        const resultWrapper: WaitResultWrapper<any> = {
+                            timeout: false,
+                            result: wait.result
+                        };
+                        await this.resumeWorkflow(wait.workflowId, wait.waitType, wait.waitId, resultWrapper);
+                    }
+                } catch (error) {
+                    this.logger.error(`Error checking pending waits for ${handler.type}`, { error });
+                }
+            }
+        }, handler.getCheckInterval!());
+        this.handlerTimers.set(handler.type, timer);
+
     }
 
     private startTimeoutChecking(): void {
