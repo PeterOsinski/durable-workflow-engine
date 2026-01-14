@@ -36,7 +36,7 @@ export class WorkflowWorker {
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
         waitRegistry.register(new TimeDelayWaitHandler(this.storage));
-        waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient));
+        waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient, 30 * 1000, this.logger.clone('external-api-wait-handler')));
     }
 
     async runLoop(): Promise<void> {
@@ -291,7 +291,8 @@ export class WorkflowWorker {
             if (handler) {
                 try {
                     const handlerContext: WaitHandlerContext = {
-                        workflowId
+                        workflowId,
+                        logger: this.logger.clone('wait-handler')
                     };
                     await handler.cancelWait(waitState.id, handlerContext);
                 } catch (error) {
@@ -427,10 +428,6 @@ export class WorkflowWorker {
             }
         }, this.options.heartbeatIntervalMs!);
 
-        this.logger.info("Step starting", { stepName: step.stepName });
-
-        this.tracer?.startStep(step.id, step.stepName, workflowId);
-
         const stepDef = workflow.getDefinition().steps.find((s: WorkflowStep<any, any>) => s.name === step.stepName);
         if (!stepDef) {
             this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
@@ -449,9 +446,10 @@ export class WorkflowWorker {
 
         const data = wfInstance.data as WorkflowDataObject;
 
-        const loggerInstance = this.logger.clone('process-step');
-        loggerInstance.setContext({ workflow: wfInstance.name, step: step.stepName });
-        const logger = { logger: loggerInstance };
+        const logger = this.logger.clone('process-step');
+        logger.setContext({ workflow: wfInstance.name, step: step.stepName, workflowId: workflowId, stepId: step.id });
+        logger.info("Step starting");
+        this.tracer?.startStep(step.id, step.stepName, workflowId);
 
         let helperMethodCalled: 'error' | 'complete' | 'abort' | undefined;
         let helperMethodData: { message: string, data?: Record<string, unknown> }
@@ -515,6 +513,7 @@ export class WorkflowWorker {
                 // Check if wait has already been resolved (check wait state)
                 const waitState = await this.storage.getWaitState(workflowId);
                 if (waitState?.status === 'completed' && waitState.result) {
+                    logger.info('wait completed, returning results', { callId: id, type: type })
                     // Clean up the completed wait state after returning result
                     await this.storage.deleteWaitState(workflowId);
                     return waitState.result as WaitResultWrapper<T>;
@@ -529,7 +528,8 @@ export class WorkflowWorker {
 
                 // Check if already complete
                 const handlerContext: WaitHandlerContext = {
-                    workflowId
+                    workflowId,
+                    logger: logger.clone('wait-handler')
                 };
                 const result = await handler.checkCompletion(id, handlerContext);
                 if (result) {
@@ -541,6 +541,7 @@ export class WorkflowWorker {
                 }
 
                 // Not complete - setup waiting
+                logger.info('setting up wait handler', { callId: id, type: type })
                 const setupResult = await handler.setupWait(id, options, handlerContext);
 
                 // Determine final options based on handler's preference
@@ -578,7 +579,7 @@ export class WorkflowWorker {
             addWorkflowToGroup: async (groupId: string, workflowIdToAdd: string) => {
                 await this.storage.addWorkflowToGroup(groupId, workflowIdToAdd);
             },
-            logger
+            logger: { logger }
         };
 
         try {
@@ -591,8 +592,8 @@ export class WorkflowWorker {
                     case 'complete': status = 'completed'; break
                     case 'error': status = 'failed'; break
                 }
-                const { message, data } = helperMethodData!
-                this.logger.info("Helper method called", { stepName: step.stepName, helperMethodCalled, message });
+                const { message, data } = helperMethodData!;
+                logger.log(helperMethodCalled === 'error' ? 'error' : 'info', "Helper method called", { stepName: step.stepName, helperMethodCalled, message, data });
                 await this.updateStepStatusWithValidation(step.id, step.status, status);
                 await this.storage.updateStepStatusMessage(step.id, message, data);
                 // Use validated status update to prevent invalid transitions
@@ -601,7 +602,7 @@ export class WorkflowWorker {
                 await this.storage.abortRemainingSteps(workflowId, step.id);
             } else {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'completed');
-                this.logger.info("Step completed", { stepName: step.stepName });
+                logger.info("Step completed", { stepName: step.stepName });
             }
 
         } catch (error) {
@@ -628,7 +629,7 @@ export class WorkflowWorker {
             if (!isConfigurationError && step.retryCount < maxRetries) {
                 await this.storage.incrementStepRetryCount(step.id);
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
-                this.logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
+                logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
                 const retryAfter = new Date(Date.now() + retryDelayMs);
                 await this.storage.scheduleStepRetry(step.id, retryAfter, workflowId);
 
@@ -642,7 +643,7 @@ export class WorkflowWorker {
             } else {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
                 const errorMessage = (error as Error).message;
-                this.logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage });
+                logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage, stack: (error as Error).stack });
                 await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 // Throw exception to fail the workflow
                 throw new Error(`Step '${step.stepName}' failed permanently after ${maxRetries} retries: ${errorMessage}`);

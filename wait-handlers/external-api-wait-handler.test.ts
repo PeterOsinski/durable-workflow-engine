@@ -35,11 +35,9 @@ describe('ExternalApiWaitHandler', () => {
 
     describe('setupWait', () => {
         it('should return API call configuration options', async () => {
-            const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/users/123',
-                schema,
                 responseHandler: (response) => {
                     if (response.statusCode === 200) {
                         return { type: 'final', data: response.body };
@@ -61,11 +59,10 @@ describe('ExternalApiWaitHandler', () => {
         });
 
         it('should handle initial delay in returned options', async () => {
-            const schema = z.object({ status: z.string() });
             const options: ExternalApiWaitOptions<{ status: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/status',
-                schema,
+
                 initialDelayMs: 5000,
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
@@ -89,11 +86,9 @@ describe('ExternalApiWaitHandler', () => {
                 body: { id: 123, name: 'John' }
             });
 
-            const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/users/123',
-                schema,
                 responseHandler: (response) => {
                     if (response.statusCode === 200) {
                         return { type: 'final', data: response.body };
@@ -134,11 +129,9 @@ describe('ExternalApiWaitHandler', () => {
                 body: { error: 'Not found' }
             });
 
-            const schema = z.object({ id: z.number() });
             const options: ExternalApiWaitOptions<{ id: number }> = {
                 method: 'GET',
                 url: 'https://api.example.com/users/999',
-                schema,
                 responseHandler: (response) => {
                     if (response.statusCode === 200) {
                         return { type: 'final', data: response.body };
@@ -173,11 +166,9 @@ describe('ExternalApiWaitHandler', () => {
                 body: { status: 'processing' }
             });
 
-            const schema = z.object({ status: z.string() });
             const options: ExternalApiWaitOptions<{ status: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/job/123',
-                schema,
                 responseHandler: (response) => {
                     if (response.statusCode === 200) {
                         return { type: 'final', data: response.body };
@@ -213,11 +204,9 @@ describe('ExternalApiWaitHandler', () => {
         it('should handle network errors', async () => {
             (mockHttpClient.request as any).mockRejectedValueOnce(new Error('Network timeout'));
 
-            const schema = z.object({ result: z.string() });
             const options: ExternalApiWaitOptions<{ result: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/test',
-                schema,
                 maxRetries: 3,
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
@@ -243,11 +232,9 @@ describe('ExternalApiWaitHandler', () => {
         it('should fail after max retries on network errors', async () => {
             (mockHttpClient.request as any).mockRejectedValue(new Error('Network timeout'));
 
-            const schema = z.object({ result: z.string() });
             const options: ExternalApiWaitOptions<{ result: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/test',
-                schema,
                 maxRetries: 2,
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
@@ -282,11 +269,9 @@ describe('ExternalApiWaitHandler', () => {
                 body: { id: 123, name: 'John' }
             });
 
-            const schema = z.object({ id: z.number(), name: z.string() });
             const options: ExternalApiWaitOptions<{ id: number; name: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/users/123',
-                schema,
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 
@@ -307,11 +292,9 @@ describe('ExternalApiWaitHandler', () => {
 
     describe('cancelWait', () => {
         it('should remove wait state', async () => {
-            const schema = z.object({ status: z.string() });
             const options: ExternalApiWaitOptions<{ status: string }> = {
                 method: 'GET',
                 url: 'https://api.example.com/test',
-                schema,
                 responseHandler: (response) => ({ type: 'final', data: response.body })
             };
 

@@ -1,6 +1,7 @@
 import { WaitHandler, ExternalApiResult, WaitOptions, WaitHandlerContext, CompletedWait, WaitOptionsForType } from '../wait-registry';
 import { WorkflowStorage } from '../storage/storage';
 import { HttpClient } from '../../utils/httpClient';
+import { Logger } from '@/utils/logger';
 
 export interface ExternalApiWaitResponse {
     statusCode: number;
@@ -52,7 +53,8 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
     constructor(
         private storage: WorkflowStorage,
         private httpClient: HttpClient,
-        private defaultCheckIntervalMs: number = 30 * 1000 // Default 30 seconds
+        private defaultCheckIntervalMs: number = 30 * 1000, // Default 30 seconds
+        private logger = new Logger(undefined, 'external-api-wait-handler')
     ) { }
 
     getCheckInterval(): number {
@@ -97,9 +99,12 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
         const waitState = await this.storage.getWaitState<'external-api'>(ctx.workflowId!);
         if (!waitState || waitState.type !== 'external-api' || waitState.id !== callId) return null;
 
+        const logger = ctx.logger || this.logger
+        logger.addToContext({ workflowId: ctx.workflowId, callId })
         const options = waitState.options as WaitOptionsForType<'external-api'>;
 
         try {
+            logger.info('wait handler request', { url: options.url, method: options.method })
 
             // Make the HTTP request
             const response = await this.httpClient!.request(options.method, options.url, {
@@ -107,13 +112,37 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                 body: options.body
             });
 
+            logger.info('wait handler response', { status: response.statusCode })
+
             // Reconstruct the response handler from stored source code
             // SECURITY WARNING: This uses new Function() which can execute arbitrary code.
             // Only simple, validated handler functions should be stored.
             const responseHandler = new Function('response', `return (${options.responseHandlerSource})(response);`);
 
             // Call the reconstructed response handler
-            const handlerResult = responseHandler(response);
+            let handlerResult
+            try {
+                handlerResult = responseHandler(response) as ExternalApiWaitReturn<unknown>;
+            } catch (error) {
+                logger.error('error from responseHandler', { error: (error as Error).message, stack: (error as Error).stack })
+                // if the response handler throw an error, dont retry
+                return {
+                    type: 'external-api',
+                    apiCallId: callId,
+                    statusCode: 0,
+                    headers: {},
+                    body: null,
+                    attemptCount: options.attemptCount || 1,
+                    completedAt: new Date(),
+                    error: 'respondeHandler throw error',
+                    errorData: { originalError: error instanceof Error ? error.message : String(error) }
+                };
+            }
+
+            logger.info('wait handler response parsed', { handlerResultType: handlerResult.type })
+            if (handlerResult.type === 'final' && handlerResult.error) {
+                logger.error('wait handler response error', { error: handlerResult.error, data: handlerResult.errorData })
+            }
 
             if (handlerResult.type === 'final') {
                 return {
@@ -124,7 +153,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                     body: response.body,
                     attemptCount: (options.attemptCount || 0) + 1,
                     completedAt: new Date(),
-                    data: handlerResult.data,
+                    data: handlerResult.data as any,
                     error: handlerResult.error,
                     errorData: handlerResult.errorData
                 };
@@ -165,6 +194,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
             // Network or other error - could be retried or fail
             const newAttemptCount = (options.attemptCount || 0) + 1;
 
+            logger.error('wait handler response error', { workflowId: ctx.workflowId, waitId: callId, error: (error as Error).message, stack: (error as Error).stack, options, newAttemptCount })
             if (options.maxRetries && newAttemptCount > options.maxRetries) {
                 return {
                     type: 'external-api',
@@ -172,7 +202,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                     statusCode: 0,
                     headers: {},
                     body: null,
-                    attemptCount: newAttemptCount,
+                    attemptCount: options.attemptCount || 1,
                     completedAt: new Date(),
                     error: 'Request failed after max retries',
                     errorData: { originalError: error instanceof Error ? error.message : String(error) }
@@ -213,7 +243,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                 headers: options.headers,
                 body: options.body,
                 responseHandlerSource,  // Store serialized function
-                maxRetries: options.maxRetries,
+                maxRetries: options.maxRetries || 3,
                 attemptCount: 0,
                 nextCheckAt
             }

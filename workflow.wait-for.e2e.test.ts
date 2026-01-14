@@ -1266,6 +1266,7 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                                 }
                             },
                             timeoutSeconds: 30,
+                            maxRetries: 8
                         });
 
                         await ctx.setData({

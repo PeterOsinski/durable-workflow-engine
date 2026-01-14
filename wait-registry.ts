@@ -1,5 +1,6 @@
 import { WorkflowInstance } from "./workflow";
 import { ExternalApiWaitOptions } from "./wait-handlers/external-api-wait-handler";
+import { Logger } from "@/utils/logger";
 
 export type WaitType = 'workflow-group' | 'external-api' | 'user-input' | 'time-delay';
 
@@ -21,6 +22,7 @@ export type WaitResult<T extends WaitType> =
 
 export interface WaitHandlerContext {
     workflowId?: string; // Only provided when available (for setupWait/cancelWait)
+    logger?: Logger
 }
 
 export interface WaitOptions<T = Record<string, unknown>> {
