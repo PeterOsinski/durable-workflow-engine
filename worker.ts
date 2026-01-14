@@ -2,7 +2,7 @@ import { WorkflowInstance, StepInstance, Workflow, WorkflowStep, WorkflowDataObj
 import { WorkflowStorage } from "./storage/storage";
 import { WorkflowManager } from './manager';
 import { Logger } from '../utils/logger';
-import { DI } from '../utils/di';
+import { DI } from '../apps/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
 import { WorkflowSuspendedError } from './workflow-errors';

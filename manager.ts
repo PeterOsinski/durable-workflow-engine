@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
 import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow } from './workflow';
-import { DI } from '../utils/di';
+import { DI } from '../apps/di';
 import { randomUUID } from 'crypto';
 
 const workflowStepSchema = z.object({

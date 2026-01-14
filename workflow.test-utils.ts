@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import { WorkflowStepContext, BaseRegistry } from './workflow';
-import { DI } from '../utils/di';
+import { DI } from '../apps/di';
 
 export interface MockStepContextResult<T, D, Registry extends BaseRegistry = BaseRegistry> {
     context: WorkflowStepContext<T, D, Registry>;
