@@ -71,8 +71,9 @@ describe('WorkflowManager', () => {
 
     it('should return error for unknown workflow', async () => {
         //@ts-expect-error
-        const result = await manager.scheduleWorkflow('unknown-workflow');
-        expect(result).toHaveProperty('error');
+        const result = manager.scheduleWorkflow('unknown-workflow');
+
+        await expect(result).rejects.toThrow('workflow not found (unknown-workflow) - register workflow first')
     });
 
     it('should pass executeAfter option to storage', async () => {

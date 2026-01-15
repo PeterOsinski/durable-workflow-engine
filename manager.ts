@@ -54,7 +54,8 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
     ): Promise<{ workflowId: string } | { error: string }> {
         const workflow = this.workflows.get(name as string);
         if (!workflow) {
-            return { error: `Workflow '${String(name)}' not found` };
+            this.deps.logger.error("workflow not found", { name })
+            throw new Error(`workflow not found (${String(name)}) - register workflow first`)
         }
 
         if (!options) {
