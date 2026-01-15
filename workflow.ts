@@ -44,7 +44,9 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
     tracingContextExtractor?: (data: D) => Record<string, unknown>;
 }
 
-export type WorkflowStatus = 'pending' | 'running' | 'completed' | 'failed' | 'retry' | 'aborted' | 'waiting';
+export const WorkflowStatuses = ['pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting'] as const
+export const WorkflowStatusSchema = z.enum(WorkflowStatuses)
+export type WorkflowStatus = z.infer<typeof WorkflowStatusSchema>
 export type StepStatus = 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'retry' | 'aborted';
 
 export interface WorkflowInstance {
