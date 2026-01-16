@@ -2,6 +2,9 @@ import { z } from "zod";
 import { DI } from "../apps/di";
 import { WorkflowData } from "./workflow-data";
 import { WaitType, WaitResultWrapper, WaitOptionsForType } from "./wait-registry";
+export function isOneOf<T>(str: T, options: readonly T[]) {
+    return options.includes(str);
+}
 
 export type WorkflowDataObject = Record<string, unknown>;
 
@@ -146,18 +149,4 @@ export function CreateWorkflow<Deps, Data, Registry extends BaseRegistry>(
     data: WorkflowData<Data>
 ): Workflow<Deps, Data, Registry> {
     return new Workflow<Deps, Data, Registry>(deps, data);
-}
-
-export class WorkflowHelper {
-    constructor(private instance: WorkflowInstance) { }
-
-    isStatusFinal(): boolean {
-        switch (this.instance.status) {
-            case 'aborted':
-            case 'completed':
-            case 'failed':
-                return true
-        }
-        return false
-    }
 }
