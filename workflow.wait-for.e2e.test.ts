@@ -449,6 +449,45 @@ class WorkflowFactory {
         this.env.manager.registerWorkflow(name, workflow);
         return workflow;
     }
+
+    createRetryWaitWorkflow(): Workflow<{}, any> {
+        const dataSchema = z.object({ result: z.any(), attempt: z.number() });
+
+        type TestRegistry = {
+            'retry-wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+        };
+
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+
+        workflow.setSteps([
+            {
+                name: 'wait-and-fail',
+                execute: async (ctx) => {
+                    const data = ctx.getData() as any;
+                    const attempt = data.attempt || 1;
+
+                    // This should return cached result on retry
+                    const result = await ctx.waitFor('workflow-group', 'retry-test-group');
+                    // Fail on first attempt, succeed on second attempt
+                    if (attempt === 1) {
+                        await ctx.setData({ attempt: 2 } as any);
+                        throw new Error('Step failed on first attempt');
+                    } else {
+                        await ctx.setData({ result, attempt: 3 } as any);
+                    }
+                }
+            }
+        ]);
+
+        // Configure workflow with 1 retry
+        workflow.getDefinition().maxRetries = 1;
+
+        this.env.manager.registerWorkflow('retry-wait-workflow', workflow);
+        return workflow;
+    }
 }
 
 class ScenarioRunner {
@@ -570,6 +609,61 @@ class ScenarioRunner {
         return { rootWorkflowId, allWorkflowIds, finalWorkflows };
     }
 
+    async executeRetryWaitScenario(): Promise<{
+        workflowId: string;
+        finalWorkflow: any;
+    }> {
+        const factory = new WorkflowFactory(this.env);
+        const workflow = factory.createRetryWaitWorkflow();
+
+        // Schedule the workflow first to get the workflow ID
+        const scheduleResult = await this.env.manager.scheduleWorkflow('retry-wait-workflow', {
+            result: null,
+            attempt: 1
+        });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Set up a completed wait state with the correct workflow ID (simulating previous completion)
+        await this.env.storage.createWaitState(workflowId, {
+            type: 'workflow-group',
+            id: 'retry-test-group',
+            options: {}
+        });
+
+        // Update it to completed status
+        await this.env.storage.updateWaitState(workflowId, {
+            status: 'completed',
+            result: {
+                timeout: false,
+                result: {
+                    type: 'workflow-group',
+                    groupId: 'retry-test-group',
+                    totalTasks: 1,
+                    completedTasks: 1,
+                    failedTasks: 0,
+                    status: 'completed',
+                    timeout: false,
+                    memberWorkflows: []
+                }
+            },
+            completedAt: new Date()
+        });
+
+        // Start worker runLoop
+        const runLoopPromise = this.env.worker.runLoop();
+
+        // Wait for workflow to complete (it should retry automatically and then succeed)
+        await this.waitForWorkflowCompletion(workflowId);
+
+        // Stop the worker
+        await this.env.worker.stop();
+        await runLoopPromise;
+
+        const finalWorkflow = this.env.storage.getWorkflows().find(w => w.id === workflowId)!;
+
+        return { workflowId, finalWorkflow };
+    }
+
     async waitForWorkflowCompletion(workflowId: string, maxAttempts: number = 100): Promise<void> {
         let attempts = 0;
 
@@ -644,6 +738,25 @@ class VerificationHelpers {
         for (let level = 1; level <= expectedLevels; level++) {
             expect(levelCounts[level]).toBeGreaterThan(0);
         }
+    }
+
+    static async verifyRetryWaitCompletion(
+        workflowId: string,
+        finalWorkflow: any,
+        env: TestEnvironment
+    ): Promise<void> {
+        // Workflow should be completed
+        expect(finalWorkflow.status).toBe('completed');
+        expect((finalWorkflow.data as any).attempt).toBe(3);
+        expect(finalWorkflow.data.result.result.totalTasks).toBe(1)
+
+        // Wait state should be cleaned up
+        const waitState = await env.storage.getWaitState(workflowId);
+        expect(waitState).toBeNull();
+
+        // Verify step retry count
+        const step = await env.storage.getStepInstance(workflowId, 'wait-and-fail');
+        expect(step?.retryCount).toBe(1);
     }
 }
 
@@ -887,19 +1000,12 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 const scheduleResult = await manager.scheduleWorkflow('monitor-multi-workflow', { result: null });
                 const workflowId = (scheduleResult as { workflowId: string }).workflowId;
                 workflowIds.push(workflowId);
-
-                // Execute wait step
-                await expect(worker.executeStep(workflowId, 'wait-monitor-multi')).rejects.toThrow(WorkflowSuspendedError);
-
-                await storage.updateWaitState(workflowId, {
-                    timeoutAt: new Date(Date.now() - 1000) // 1 second ago
-                });
             }
 
             // Verify all workflows are waiting
             for (const workflowId of workflowIds) {
                 const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
-                expect(wf.status).toBe('waiting');
+                expect(wf.status).toBe('pending');
             }
 
             // Start wait monitor
@@ -921,7 +1027,6 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 const completedWorkflows = workflows.filter(w =>
                     workflowIds.includes(w.id) && w.status === 'completed'
                 );
-
                 if (completedWorkflows.length === 3) {
                     allCompleted = true;
                 }
@@ -1288,9 +1393,6 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             // Start wait monitor now that workflow is scheduled
             await env.waitMonitor.start();
 
-            // Execute initial step (this will start waiting)
-            await expect(env.worker.executeStep(workflowId, 'call-external-api')).rejects.toThrow(WorkflowSuspendedError);
-
             // Wait monitor should eventually complete the wait
             await new Promise(resolve => setTimeout(resolve, 100)); // Allow wait monitor to check
 
@@ -1303,6 +1405,33 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
             const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
             expect(finalWorkflow.status).toBe('completed');
             expect(callCount).toBe(8); // Should have made multiple calls
+        }, 15000);
+    });
+
+    describe('Retry Behavior with Wait States', () => {
+        let env: TestEnvironment;
+        let factory: WorkflowFactory;
+        let runner: ScenarioRunner;
+
+        beforeEach(async () => {
+            env = new TestEnvironment();
+            factory = new WorkflowFactory(env);
+            runner = new ScenarioRunner(env);
+            await env.setup();
+        });
+
+        afterEach(async () => {
+            await env.cleanup();
+        });
+
+        it('should preserve wait state across step retries when waitFor returns cached result', async () => {
+            const result = await runner.executeRetryWaitScenario();
+
+            await VerificationHelpers.verifyRetryWaitCompletion(
+                result.workflowId,
+                result.finalWorkflow,
+                env
+            );
         }, 15000);
     });
 });

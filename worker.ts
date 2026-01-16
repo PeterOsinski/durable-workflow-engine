@@ -514,8 +514,6 @@ export class WorkflowWorker {
                 const waitState = await this.storage.getWaitState(workflowId);
                 if (waitState?.status === 'completed' && waitState.result) {
                     logger.info('wait completed, returning results', { callId: id, type: type })
-                    // Clean up the completed wait state after returning result
-                    await this.storage.deleteWaitState(workflowId);
                     return waitState.result as WaitResultWrapper<T>;
                 }
 
@@ -656,6 +654,11 @@ export class WorkflowWorker {
             const finalStep = await this.storage.getStepInstance(workflowId, step.stepName);
             if (finalStep) {
                 this.tracer?.endStep(step.id, finalStep.status);
+
+                // Clean up wait state if step reached terminal state
+                if (['completed', 'failed', 'aborted'].includes(finalStep.status)) {
+                    await this.storage.deleteWaitState(workflowId);
+                }
             }
         }
     }

@@ -17,7 +17,8 @@ describe('Workflows with Wait-For Steps', () => {
     beforeEach(() => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
-        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+        const mockHttpClient = { request: vi.fn() };
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: mockHttpClient });
     });
 
     describe('Basic Workflow Group Wait', () => {
@@ -371,6 +372,102 @@ describe('Workflows with Wait-For Steps', () => {
 
             // Wait state should be cleaned up after result retrieval
             const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeNull();
+        });
+
+        it('should preserve wait state across step retries when waitFor returns cached result', async () => {
+            const dataSchema = z.object({ result: z.any(), attempt: z.number() });
+            type TestRegistry = {
+                'retry-wait-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-and-fail',
+                    execute: async (ctx) => {
+                        const data = ctx.getData() as any;
+                        const attempt = data.attempt || 1;
+
+                        // This should return cached result on retry
+                        const result = await ctx.waitFor('workflow-group', 'retry-test-group');
+
+                        // Fail on first attempt, succeed on second attempt
+                        if (attempt === 1) {
+                            ctx.setData({ result, attempt: 2 } as any);
+                            throw new Error('Step failed on first attempt');
+                        } else {
+                            ctx.setData({ result, attempt: 2 } as any);
+                            ctx.complete('Step succeeded on retry');
+                        }
+                    }
+                }
+            ]);
+
+            // Configure workflow with 1 retry
+            workflow.getDefinition().maxRetries = 1;
+
+            manager.registerWorkflow('retry-wait-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('retry-wait-workflow', { result: null, attempt: 1 });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            // Manually set up a completed wait state (simulating previous completion)
+            await storage.createWaitState(workflowId, {
+                type: 'workflow-group',
+                id: 'retry-test-group',
+                options: {}
+            });
+
+            // Update it to completed status
+            await storage.updateWaitState(workflowId, {
+                status: 'completed',
+                result: {
+                    timeout: false,
+                    result: {
+                        type: 'workflow-group',
+                        groupId: 'retry-test-group',
+                        totalTasks: 1,
+                        completedTasks: 1,
+                        failedTasks: 0,
+                        status: 'completed',
+                        timeout: false,
+                        memberWorkflows: []
+                    }
+                },
+                completedAt: new Date()
+            });
+
+            // First execution - waitFor should return cached result, but step should fail and trigger retry
+            await expect(worker.executeStep(workflowId, 'wait-and-fail')).rejects.toThrow(WorkflowSuspendedError);
+
+            // Verify step was scheduled for retry (retryCount should be incremented)
+            const step = await storage.getStepInstance(workflowId, 'wait-and-fail');
+            expect(step?.retryCount).toBe(1);
+
+            // Verify wait state still exists (not deleted after first waitFor call)
+            let waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.status).toBe('completed');
+
+            // Simulate retry by manually updating workflow to running and resetting step status
+            await storage.updateWorkflowStatus(workflowId, 'running');
+            await storage.updateStepStatus(step!.id, 'pending');
+
+            // Second execution (retry) - waitFor should return cached result again, step should succeed
+            await worker.executeStep(workflowId, 'wait-and-fail');
+
+            // Verify workflow completed successfully
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).attempt).toBe(2);
+
+            // Verify wait state is now cleaned up (step reached terminal state)
+            waitState = await storage.getWaitState(workflowId);
             expect(waitState).toBeNull();
         });
     });
