@@ -163,6 +163,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
 
                 // Check if we've exceeded max retries (maxRetries is total attempts allowed, so > maxRetries means exceeded)
                 if (options.maxRetries && newAttemptCount > options.maxRetries) {
+                    // logger.debug('wait retry count exceeded', { newAttemptCount, maxRetries: options.maxRetries })
                     return {
                         type: 'external-api',
                         apiCallId: callId,
@@ -179,6 +180,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                 // Update wait state options for next attempt
                 const retryDelayMs = handlerResult.retryDelayMs || this.defaultCheckIntervalMs;
                 const nextCheckAt = new Date(Date.now() + retryDelayMs);
+                // logger.debug('wait received', { newAttemptCount, retryDelayMs, nextCheckAt })
                 await this.storage.updateWaitState(ctx.workflowId!, {
                     options: {
                         ...options,

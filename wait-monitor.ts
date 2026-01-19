@@ -58,6 +58,7 @@ export class WaitMonitor implements WaitMonitorInterface {
             if (this.running) {
                 try {
                     const completedWaits = await handler.checkPendingWaits!();
+                    this.logger.debug('check pending waits', { handler: handler.type, completedWaits: completedWaits.length })
                     for (const wait of completedWaits) {
                         // Wrap normal completion results in WaitResultWrapper
                         const resultWrapper: WaitResultWrapper<any> = {
@@ -90,6 +91,7 @@ export class WaitMonitor implements WaitMonitorInterface {
     private async checkExpiredTimeouts(): Promise<void> {
         const now = new Date();
         const expiredWaits = await this.storage.getExpiredWaitStates(now);
+        this.logger.debug('checking expired timeouts', { expiredWaits: expiredWaits.length })
 
         for (const expiredWait of expiredWaits) {
             try {
@@ -100,14 +102,14 @@ export class WaitMonitor implements WaitMonitorInterface {
                     timeoutAt: expiredWait.timeoutAt,
                 });
 
-                this.logger.info('Workflow resumed due to timeout', {
+                this.logger.info('workflow resumed due to timeout', {
                     workflowId: expiredWait.workflowId,
                     waitType: expiredWait.type,
                     waitId: expiredWait.id,
                     timeoutAt: expiredWait.timeoutAt
                 });
             } catch (error) {
-                this.logger.error('Error resuming workflow due to timeout', {
+                this.logger.error('error resuming workflow due to timeout', {
                     workflowId: expiredWait.workflowId,
                     waitType: expiredWait.type,
                     waitId: expiredWait.id,

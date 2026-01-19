@@ -18,7 +18,8 @@ describe('WaitMonitor', () => {
         } as any;
         logger = {
             info: vi.fn(),
-            error: vi.fn()
+            error: vi.fn(),
+            debug: vi.fn(),
         } as any;
 
         monitor = new WaitMonitor(worker, logger, storage);
