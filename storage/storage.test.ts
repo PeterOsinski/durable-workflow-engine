@@ -256,6 +256,88 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 // Should not throw - implementations should handle gracefully
                 await expect(storage.updateWorkflowStatus(randomUUID(), 'completed')).resolves.toBeUndefined();
             });
+
+            describe('timestamp tracking', () => {
+                it('should set startedAt when workflow status becomes running', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+
+                    // Initially should not have startedAt set
+                    let workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.startedAt).toBeUndefined();
+
+                    // Change to running - should set startedAt
+                    await storage.updateWorkflowStatus(workflowId, 'running');
+
+                    workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.status).toBe('running');
+                    expect(workflow?.startedAt).toBeInstanceOf(Date);
+                    expect(workflow?.finishedAt).toBeUndefined();
+
+                    const startedAt = workflow?.startedAt;
+                    expect(startedAt).toBeDefined();
+
+                    // Change status again - startedAt should not be overwritten
+                    await storage.updateWorkflowStatus(workflowId, 'waiting');
+
+                    workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.startedAt).toEqual(startedAt);
+                });
+
+                it('should set finishedAt when workflow status becomes final', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+
+                    // Initially should not have finishedAt set
+                    let workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.finishedAt).toBeUndefined();
+
+                    // Change to completed - should set finishedAt
+                    await storage.updateWorkflowStatus(workflowId, 'completed');
+
+                    workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.status).toBe('completed');
+                    expect(workflow?.finishedAt).toBeInstanceOf(Date);
+
+                    const finishedAt = workflow?.finishedAt;
+                    expect(finishedAt).toBeDefined();
+
+                    // Change status again - finishedAt should not be overwritten
+                    await storage.updateWorkflowStatus(workflowId, 'running');
+
+                    workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.finishedAt).toEqual(finishedAt);
+                });
+
+                it('should set finishedAt for all final statuses', async () => {
+                    const finalStatuses = WorkflowHelper.getFinalStatuses();
+
+                    for (const finalStatus of finalStatuses) {
+                        const { workflowId } = await storage.scheduleWorkflowWithSteps(`test-workflow-${finalStatus}`, { data: 'test' }, [], undefined);
+
+                        await storage.updateWorkflowStatus(workflowId, finalStatus);
+
+                        const workflow = await storage.getWorkflowInstance(workflowId);
+                        expect(workflow?.status).toBe(finalStatus);
+                        expect(workflow?.finishedAt).toBeInstanceOf(Date);
+                    }
+                });
+
+                it('should allow setting both startedAt and finishedAt in sequence', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+
+                    // Set startedAt
+                    await storage.updateWorkflowStatus(workflowId, 'running');
+                    let workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.startedAt).toBeInstanceOf(Date);
+                    expect(workflow?.finishedAt).toBeUndefined();
+
+                    // Set finishedAt
+                    await storage.updateWorkflowStatus(workflowId, 'completed');
+                    workflow = await storage.getWorkflowInstance(workflowId);
+                    expect(workflow?.startedAt).toBeInstanceOf(Date);
+                    expect(workflow?.finishedAt).toBeInstanceOf(Date);
+                    expect(workflow!.startedAt!.getTime()).toBeLessThanOrEqual(workflow!.finishedAt!.getTime());
+                });
+            });
         });
 
         describe('updateWorkflowData', () => {
@@ -358,6 +440,103 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
             it('should handle non-existent step gracefully', async () => {
                 await expect(storage.updateStepStatus(randomUUID(), 'completed')).resolves.toBeUndefined();
+            });
+
+            describe('timestamp tracking', () => {
+                it('should set startedAt when step status becomes running', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [
+                        { name: 'step1', data: { step: 1 } }
+                    ], undefined);
+
+                    const steps = await storage.pullPendingSteps(workflowId, 1);
+                    const stepId = steps[0].id;
+
+                    // Verify step is now running and has startedAt set
+                    let allSteps = await storage.getWorkflowSteps(workflowId);
+                    let step = allSteps.find(s => s.id === stepId);
+                    expect(step?.status).toBe('running');
+                    expect(step?.startedAt).toBeInstanceOf(Date);
+                    expect(step?.finishedAt).toBeUndefined();
+
+                    const startedAt = step?.startedAt;
+                    expect(startedAt).toBeDefined();
+
+                    // Change status again - startedAt should not be overwritten
+                    await storage.updateStepStatus(stepId, 'waiting');
+
+                    allSteps = await storage.getWorkflowSteps(workflowId);
+                    step = allSteps.find(s => s.id === stepId);
+                    expect(step?.startedAt).toEqual(startedAt);
+                });
+
+                it('should set finishedAt when step status becomes final', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [
+                        { name: 'step1', data: { step: 1 } }
+                    ], undefined);
+
+                    const steps = await storage.pullPendingSteps(workflowId, 1);
+                    const stepId = steps[0].id;
+
+                    await storage.updateStepStatus(stepId, 'completed');
+
+                    let allSteps = await storage.getWorkflowSteps(workflowId);
+                    let step = allSteps.find(s => s.id === stepId);
+                    expect(step?.status).toBe('completed');
+                    expect(step?.finishedAt).toBeInstanceOf(Date);
+
+                    const finishedAt = step?.finishedAt;
+                    expect(finishedAt).toBeDefined();
+
+                    // Change status again - finishedAt should not be overwritten
+                    await storage.updateStepStatus(stepId, 'running');
+
+                    allSteps = await storage.getWorkflowSteps(workflowId);
+                    step = allSteps.find(s => s.id === stepId);
+                    expect(step?.finishedAt).toEqual(finishedAt);
+                });
+
+                it('should set finishedAt for all final step statuses', async () => {
+                    const finalStatuses = WorkflowHelper.getStepFinalStatuses();
+
+                    for (const finalStatus of finalStatuses) {
+                        const { workflowId } = await storage.scheduleWorkflowWithSteps(`test-workflow-${finalStatus}`, { data: 'test' }, [
+                            { name: 'step1', data: { step: 1 } }
+                        ], undefined);
+
+                        const steps = await storage.pullPendingSteps(workflowId, 1);
+                        const stepId = steps[0].id;
+
+                        await storage.updateStepStatus(stepId, finalStatus);
+
+                        const allSteps = await storage.getWorkflowSteps(workflowId);
+                        const step = allSteps.find(s => s.id === stepId);
+                        expect(step?.status).toBe(finalStatus);
+                        expect(step?.finishedAt).toBeInstanceOf(Date);
+                    }
+                });
+
+                it('should allow setting both startedAt and finishedAt in sequence', async () => {
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [
+                        { name: 'step1', data: { step: 1 } }
+                    ], undefined);
+
+                    const steps = await storage.pullPendingSteps(workflowId, 1);
+                    const stepId = steps[0].id;
+
+                    // Step should already have startedAt set from pullPendingSteps
+                    let allSteps = await storage.getWorkflowSteps(workflowId);
+                    let step = allSteps.find(s => s.id === stepId);
+                    expect(step?.startedAt).toBeInstanceOf(Date);
+                    expect(step?.finishedAt).toBeUndefined();
+
+                    // Set finishedAt
+                    await storage.updateStepStatus(stepId, 'completed');
+                    allSteps = await storage.getWorkflowSteps(workflowId);
+                    step = allSteps.find(s => s.id === stepId);
+                    expect(step?.startedAt).toBeInstanceOf(Date);
+                    expect(step?.finishedAt).toBeInstanceOf(Date);
+                    expect(step!.startedAt!.getTime()).toBeLessThanOrEqual(step!.finishedAt!.getTime());
+                });
             });
         });
 
@@ -1112,6 +1291,7 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
 
 // Test runner for MockWorkflowStorage
 import { MockWorkflowStorage } from './mock/mock';
+import { WorkflowHelper } from '../workflow-helper';
 
 describe('MockWorkflowStorage Implementation', () => {
     createWorkflowStorageTests(() => new MockWorkflowStorage());

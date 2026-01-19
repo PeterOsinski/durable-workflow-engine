@@ -21,9 +21,11 @@ export function createWorkflowInstancesTable(): string {
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
-            
+
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS trace_id UUID;
-            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS execute_after TIMESTAMP WITH TIME ZONE
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS execute_after TIMESTAMP WITH TIME ZONE;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS started_at TIMESTAMP WITH TIME ZONE;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;
     `;
 }
 
@@ -48,6 +50,9 @@ export function createStepInstancesTable(): string {
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
+
+        ALTER TABLE step_instances ADD COLUMN IF NOT EXISTS started_at TIMESTAMP WITH TIME ZONE;
+        ALTER TABLE step_instances ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;
     `;
 }
 

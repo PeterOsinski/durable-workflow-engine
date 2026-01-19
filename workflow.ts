@@ -50,7 +50,9 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
 export const WorkflowStatuses = ['pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting'] as const
 export const WorkflowStatusSchema = z.enum(WorkflowStatuses)
 export type WorkflowStatus = z.infer<typeof WorkflowStatusSchema>
-export type StepStatus = 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'retry' | 'aborted';
+export const StepStatuses = ['pending', 'running', 'waiting', 'completed', 'failed', 'retry', 'aborted'] as const
+export const StepStatusSchema = z.enum(StepStatuses)
+export type StepStatus = z.infer<typeof StepStatusSchema>
 
 export interface WorkflowInstance {
     id: string;
@@ -67,6 +69,8 @@ export interface WorkflowInstance {
     leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;
+    startedAt?: Date;
+    finishedAt?: Date;
 }
 
 export interface StepInstance {
@@ -83,6 +87,8 @@ export interface StepInstance {
     leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;
+    startedAt?: Date;
+    finishedAt?: Date;
 }
 
 export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {

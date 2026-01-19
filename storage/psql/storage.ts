@@ -3,6 +3,7 @@ import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDat
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
+import { WorkflowHelper } from '../../workflow-helper';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
@@ -35,8 +36,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
             // Insert workflow
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId]
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId, null]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -83,7 +84,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     trace_id,
                     leased_until,
                     created_at,
-                    updated_at
+                    updated_at,
+                    started_at,
+                    finished_at
                 FROM workflow_instances
                 WHERE (status = $1 OR (
                     status = $2 AND (leased_until IS NULL OR leased_until < Now())) OR (
@@ -131,7 +134,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 traceId: row.trace_id || undefined,
                 leasedUntil: row.leased_until || undefined,
                 createdAt: row.created_at,
-                updatedAt: row.updated_at
+                updatedAt: row.updated_at,
+                startedAt: row.started_at || undefined,
+                finishedAt: row.finished_at || undefined
             }));
         } catch (error) {
             await client.query('ROLLBACK');
@@ -144,10 +149,24 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
-            'UPDATE workflow_instances SET status = $1, updated_at = NOW() WHERE id = $2',
-            [status, workflowId]
-        );
+        // Build update query with timestamp logic
+        let setParts: string[] = ['status = $1', 'updated_at = NOW()'];
+        const params: any[] = [status, workflowId];
+        let paramIndex = 2;
+
+        // Set startedAt when status becomes 'running' (if not already set)
+        if (status === 'running') {
+            setParts.push(`started_at = COALESCE(started_at, NOW())`);
+        }
+
+        // Set finishedAt when status becomes final (if not already set)
+        if (WorkflowHelper.isStatusFinal(status)) {
+            setParts.push(`finished_at = COALESCE(finished_at, NOW())`);
+        }
+
+        const query = `UPDATE workflow_instances SET ${setParts.join(', ')} WHERE id = $${paramIndex}`;
+
+        await this.pool.query(query, params);
     }
 
     async updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void> {
@@ -198,15 +217,15 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             await client.query('BEGIN');
 
             const result = await client.query(
-                `SELECT 
-                    id, workflow_id, step_name, status, data, status_messages, 
-                    status_data, retry_count, retry_delay_ms, retry_after, leased_until, 
-                    order_index, created_at, updated_at 
-                FROM step_instances 
+                `SELECT
+                    id, workflow_id, step_name, status, data, status_messages,
+                    status_data, retry_count, retry_delay_ms, retry_after, leased_until,
+                    order_index, created_at, updated_at, started_at, finished_at
+                FROM step_instances
                 WHERE workflow_id = $1 AND (
-                    status = $2 OR (status = $3 AND 
+                    status = $2 OR (status = $3 AND
                     (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after < NOW()
-                ) ORDER BY 
+                ) ORDER BY
                 order_index LIMIT $4 FOR UPDATE SKIP LOCKED`,
                 [workflowId, 'pending', 'running', limit]
             );
@@ -215,7 +234,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 const ids = result.rows.map(r => r.id);
                 const leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
                 await client.query(
-                    'UPDATE step_instances SET status = $1, leased_until = $2, updated_at = NOW() WHERE id = ANY($3)',
+                    'UPDATE step_instances SET status = $1, leased_until = $2, updated_at = NOW(), started_at = COALESCE(started_at, NOW()) WHERE id = ANY($3)',
                     ['running', leasedUntil, ids]
                 );
             }
@@ -234,7 +253,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 retryDelayMs: row.retry_delay_ms,
                 retryAfter: row.retry_after,
                 createdAt: row.created_at,
-                updatedAt: row.updated_at
+                updatedAt: row.updated_at,
+                startedAt: row.started_at || undefined,
+                finishedAt: row.finished_at || undefined
             }));
         } catch (error) {
             await client.query('ROLLBACK');
@@ -247,10 +268,28 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
         await this.initialize();
 
-        const query = data !== undefined
-            ? 'UPDATE step_instances SET status = $1, data = $2, updated_at = NOW() WHERE id = $3'
-            : 'UPDATE step_instances SET status = $1, updated_at = NOW() WHERE id = $2';
-        const params = data !== undefined ? [status, data, stepId] : [status, stepId];
+        // Build update query with timestamp logic
+        let setParts: string[] = ['status = $1', 'updated_at = NOW()'];
+        const params: any[] = [status];
+        let paramIndex = 2;
+
+        if (data !== undefined) {
+            setParts.push(`data = $${paramIndex++}`);
+            params.push(data);
+        }
+
+        // Set startedAt when status becomes 'running' (if not already set)
+        if (status === 'running') {
+            setParts.push(`started_at = COALESCE(started_at, NOW())`);
+        }
+
+        // Set finishedAt when status becomes final (if not already set)
+        if (WorkflowHelper.isStatusFinal(status)) {
+            setParts.push(`finished_at = COALESCE(finished_at, NOW())`);
+        }
+
+        const query = `UPDATE step_instances SET ${setParts.join(', ')} WHERE id = $${paramIndex}`;
+        params.push(stepId);
 
         await this.pool.query(query, params);
     }
@@ -270,7 +309,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.pool.query(
-            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at FROM workflow_instances WHERE id = $1',
+            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
 
@@ -293,7 +332,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             traceId: row.trace_id || undefined,
             leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
-            updatedAt: row.updated_at
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
         };
     }
 
@@ -304,7 +345,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             return null;
         }
 
-        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at FROM workflow_instances WHERE ';
+        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at FROM workflow_instances WHERE ';
         const params: any[] = [];
         const conditions: string[] = [];
 
@@ -341,7 +382,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             traceId: row.trace_id || undefined,
             leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
-            updatedAt: row.updated_at
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
         };
     }
 
@@ -406,7 +449,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.pool.query(
-            'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
+            'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at, started_at, finished_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
             [workflowId, stepName]
         );
 
@@ -427,14 +470,16 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryDelayMs: row.retry_delay_ms,
             retryAfter: row.retry_after,
             createdAt: row.created_at,
-            updatedAt: row.updated_at
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
         };
     }
 
     async getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]> {
         await this.initialize();
 
-        let query = 'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, order_index, created_at, updated_at FROM step_instances WHERE workflow_id = $1';
+        let query = 'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, order_index, created_at, updated_at, started_at, finished_at FROM step_instances WHERE workflow_id = $1';
         const params: any[] = [workflowId];
 
         if (status) {
@@ -458,7 +503,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryDelayMs: row.retry_delay_ms,
             retryAfter: row.retry_after,
             createdAt: row.created_at,
-            updatedAt: row.updated_at
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
         }));
     }
 
@@ -601,7 +648,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             traceId: row.trace_id || undefined,
             leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
-            updatedAt: row.updated_at
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
         }));
     }
 

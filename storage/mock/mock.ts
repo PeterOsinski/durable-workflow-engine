@@ -27,7 +27,9 @@ export class MockWorkflowStorage implements WorkflowStorage {
             executeAfter: options?.executeAfter,
             traceId: options?.traceId,
             createdAt: new Date(),
-            updatedAt: new Date()
+            updatedAt: new Date(),
+            startedAt: undefined,
+            finishedAt: undefined
         });
 
         // Create steps atomically
@@ -47,6 +49,8 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 retryDelayMs: 1000,
                 createdAt: new Date(),
                 updatedAt: new Date(),
+                startedAt: undefined,
+                finishedAt: undefined,
                 // Store orderIndex for mock testing
                 orderIndex: step.orderIndex
             } as any);
@@ -87,6 +91,15 @@ export class MockWorkflowStorage implements WorkflowStorage {
         if (wf) {
             wf.status = status;
             wf.updatedAt = new Date();
+
+            // Set timestamps based on status transitions
+            if (status === 'running' && !wf.startedAt) {
+                wf.startedAt = new Date();
+            } else if (status === 'completed' || status === 'failed' || status === 'aborted') {
+                if (!wf.finishedAt) {
+                    wf.finishedAt = new Date();
+                }
+            }
         }
     }
 
@@ -142,6 +155,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
         available.forEach(s => {
             s.status = 'running';
             s.leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
+            // Set startedAt when status becomes running (if not already set)
+            if (!s.startedAt) {
+                s.startedAt = new Date();
+            }
         });
 
         return available;
@@ -155,6 +172,15 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 step.data = data;
             }
             step.updatedAt = new Date();
+
+            // Set timestamps based on status transitions
+            if (status === 'running' && !step.startedAt) {
+                step.startedAt = new Date();
+            } else if (status === 'completed' || status === 'failed' || status === 'aborted') {
+                if (!step.finishedAt) {
+                    step.finishedAt = new Date();
+                }
+            }
         }
     }
 

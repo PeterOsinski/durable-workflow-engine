@@ -1,4 +1,4 @@
-import { isOneOf, WorkflowStatus } from "./workflow";
+import { isOneOf, StepStatus, WorkflowStatus } from "./workflow";
 
 export class WorkflowHelper {
     constructor() { }
@@ -18,4 +18,21 @@ export class WorkflowHelper {
 
         return isOneOf<WorkflowStatus>(status, ['completed']);
     }
+
+    static getStepFinalStatuses(): StepStatus[] {
+        return ['aborted', 'completed', 'failed'];
+    }
+
+    static isStepStatusFinal(status: StepStatus): boolean {
+        return isOneOf(status, this.getStepFinalStatuses());
+    }
+
+    static isStepFinalStatusSuccsess(status: StepStatus): boolean | undefined {
+        if (!this.isStepStatusFinal(status)) {
+            return;
+        }
+
+        return isOneOf<StepStatus>(status, ['completed']);
+    }
+
 }
