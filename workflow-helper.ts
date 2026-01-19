@@ -1,21 +1,21 @@
-import { WorkflowInstance, isOneOf, WorkflowStatus } from "./workflow";
+import { isOneOf, WorkflowStatus } from "./workflow";
 
 export class WorkflowHelper {
-    constructor(private instance: WorkflowInstance) { }
+    constructor() { }
 
-    isStatusFinal(): boolean {
-        return isOneOf(this.instance.status, this.getFinalStatuses());
+    static isStatusFinal(status: WorkflowStatus): boolean {
+        return isOneOf(status, this.getFinalStatuses());
     }
 
-    getFinalStatuses(): WorkflowStatus[] {
+    static getFinalStatuses(): WorkflowStatus[] {
         return ['aborted', 'completed', 'failed'];
     }
 
-    isFinalStatusSuccsess(): boolean | undefined {
-        if (!this.isStatusFinal()) {
+    static isFinalStatusSuccsess(status: WorkflowStatus): boolean | undefined {
+        if (!this.isStatusFinal(status)) {
             return;
         }
 
-        return isOneOf<WorkflowStatus>(this.instance.status, ['completed']);
+        return isOneOf<WorkflowStatus>(status, ['completed']);
     }
 }

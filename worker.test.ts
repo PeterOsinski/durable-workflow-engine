@@ -15,7 +15,7 @@ describe('WorkflowWorker - Basic Workflow Processing', () => {
     beforeEach(() => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
-        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: { request: vi.fn() } });
     });
 
     it('should process a workflow successfully', async () => {

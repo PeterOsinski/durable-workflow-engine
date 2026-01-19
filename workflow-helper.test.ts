@@ -17,9 +17,8 @@ describe('WorkflowHelper', () => {
     describe('getFinalStatuses', () => {
         it('should return the correct final statuses', () => {
             const instance = createMockWorkflowInstance('pending');
-            const helper = new WorkflowHelper(instance);
 
-            const finalStatuses = helper.getFinalStatuses();
+            const finalStatuses = WorkflowHelper.getFinalStatuses();
 
             expect(finalStatuses).toEqual(['aborted', 'completed', 'failed']);
         });
@@ -31,9 +30,7 @@ describe('WorkflowHelper', () => {
 
             finalStatuses.forEach(status => {
                 const instance = createMockWorkflowInstance(status);
-                const helper = new WorkflowHelper(instance);
-
-                expect(helper.isStatusFinal()).toBe(true);
+                expect(WorkflowHelper.isStatusFinal(instance.status)).toBe(true);
             });
         });
 
@@ -42,9 +39,8 @@ describe('WorkflowHelper', () => {
 
             nonFinalStatuses.forEach(status => {
                 const instance = createMockWorkflowInstance(status);
-                const helper = new WorkflowHelper(instance);
 
-                expect(helper.isStatusFinal()).toBe(false);
+                expect(WorkflowHelper.isStatusFinal(instance.status)).toBe(false);
             });
         });
     });
@@ -55,31 +51,27 @@ describe('WorkflowHelper', () => {
 
             nonFinalStatuses.forEach(status => {
                 const instance = createMockWorkflowInstance(status);
-                const helper = new WorkflowHelper(instance);
 
-                expect(helper.isFinalStatusSuccsess()).toBeUndefined();
+                expect(WorkflowHelper.isFinalStatusSuccsess(instance.status)).toBeUndefined();
             });
         });
 
         it('should return true for completed status', () => {
             const instance = createMockWorkflowInstance('completed');
-            const helper = new WorkflowHelper(instance);
 
-            expect(helper.isFinalStatusSuccsess()).toBe(true);
+            expect(WorkflowHelper.isFinalStatusSuccsess(instance.status)).toBe(true);
         });
 
         it('should return false for failed status', () => {
             const instance = createMockWorkflowInstance('failed');
-            const helper = new WorkflowHelper(instance);
 
-            expect(helper.isFinalStatusSuccsess()).toBe(false);
+            expect(WorkflowHelper.isFinalStatusSuccsess(instance.status)).toBe(false);
         });
 
         it('should return false for aborted status', () => {
             const instance = createMockWorkflowInstance('aborted');
-            const helper = new WorkflowHelper(instance);
 
-            expect(helper.isFinalStatusSuccsess()).toBe(false);
+            expect(WorkflowHelper.isFinalStatusSuccsess(instance.status)).toBe(false);
         });
     });
 });
