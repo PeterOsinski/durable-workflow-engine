@@ -137,8 +137,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             });
     }
 
-    async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
-        const now = new Date();
+    async pullPendingSteps(workflowId: string, limit: number, now: Date = new Date()): Promise<StepInstance[]> {
         const available = this.steps
             .filter(s => s.workflowId === workflowId &&
                 // Normal pending steps

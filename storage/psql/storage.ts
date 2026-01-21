@@ -209,12 +209,16 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.pool.query(query, params);
     }
 
-    async pullPendingSteps(workflowId: string, limit: number): Promise<StepInstance[]> {
+    async pullPendingSteps(workflowId: string, limit: number, now?: Date): Promise<StepInstance[]> {
         await this.initialize();
 
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
+
+            // Use provided timestamp or database NOW() for consistency
+            const timeCondition = now ? `<= $${5}` : `<= NOW()`;
+            const timeValue = now ? [now] : [];
 
             const result = await client.query(
                 `SELECT
@@ -224,10 +228,10 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 FROM step_instances
                 WHERE workflow_id = $1 AND (
                     status = $2 OR (status = $3 AND
-                    (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after <= NOW()
+                    (leased_until IS NULL OR leased_until < ${now ? '$5' : 'NOW()'}))) AND (retry_after IS NULL OR retry_after ${timeCondition}
                 ) ORDER BY
                 order_index LIMIT $4 FOR UPDATE SKIP LOCKED`,
-                [workflowId, 'pending', 'running', limit]
+                [workflowId, 'pending', 'running', limit, ...timeValue]
             );
 
             if (result.rows.length > 0) {
