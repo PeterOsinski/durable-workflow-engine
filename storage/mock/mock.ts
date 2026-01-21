@@ -146,7 +146,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 // Running steps with expired leases
                 (s.status === 'running' && (!s.leasedUntil || s.leasedUntil < now))
             )
-            .filter(s => !s.retryAfter || s.retryAfter < now)
+            .filter(s => !s.retryAfter || s.retryAfter <= now)
             // Sort by orderIndex for proper execution order
             .sort((a, b) => ((a as any).orderIndex ?? 0) - ((b as any).orderIndex ?? 0))
             .slice(0, limit);

@@ -224,7 +224,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 FROM step_instances
                 WHERE workflow_id = $1 AND (
                     status = $2 OR (status = $3 AND
-                    (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after < NOW()
+                    (leased_until IS NULL OR leased_until < NOW()))) AND (retry_after IS NULL OR retry_after <= NOW()
                 ) ORDER BY
                 order_index LIMIT $4 FOR UPDATE SKIP LOCKED`,
                 [workflowId, 'pending', 'running', limit]
