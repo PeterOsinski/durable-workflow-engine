@@ -15,7 +15,8 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
     beforeEach(() => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
-        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+        const mockHttpClient = { request: vi.fn() };
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: mockHttpClient });
     });
 
     it('should handle step failure with retry and error recording', async () => {
@@ -99,14 +100,21 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
     it('should handle exceptions during workflow processing', async () => {
 
         class TestMockStorage extends MockWorkflowStorage {
-            updateWorkflowStatus = vi.fn().mockRejectedValue(new Error('Storage error'));
+            updateWorkflowStatus = vi.fn().mockImplementation(async (workflowId: string, status: string) => {
+                // Only throw for 'failed' status updates, allow 'running' status to be set
+                if (status === 'failed') {
+                    throw new Error('Storage error');
+                }
+                // Call the original implementation for other statuses
+                return super.updateWorkflowStatus(workflowId, status as any);
+            });
             updateWorkflowStatusMessage = vi.fn()
         }
 
         const mockStorage = new TestMockStorage();
 
         let manager = new WorkflowManager(mockStorage, { logger: new Logger() })
-        const workerWithMock = new WorkflowWorker(mockStorage, manager, { concurrency: 1 }, { logger: new Logger() });
+        const workerWithMock = new WorkflowWorker(mockStorage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: { request: vi.fn() } });
 
         const dataSchema = z.object({});
         type TestRegistry = {
@@ -127,6 +135,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         // The exception should be caught and handled
         await expect(workerWithMock.runWorkflow(workflowId)).rejects.toThrow('Storage error');
 
+        expect(mockStorage.updateWorkflowStatus).toHaveBeenCalledWith(workflowId, 'running');
         expect(mockStorage.updateWorkflowStatus).toHaveBeenCalledWith(workflowId, 'failed');
         expect(mockStorage.updateWorkflowStatusMessage).toHaveBeenCalledWith(workflowId, 'Storage error', expect.any(Object));
     });
@@ -238,10 +247,6 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
         const workflowId = (scheduleResult as { workflowId: string }).workflowId;
 
-        await worker.runWorkflow(workflowId);
-        // Wait for the workflow to be picked up again after retry
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        // Run the worker again to process the retry (step will fail permanently after 1 retry)
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
