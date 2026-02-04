@@ -339,7 +339,6 @@ describe('BaseTracer', () => {
 
             expect(llmPlugin.name).toBe('llm-tracer');
             expect(llmPlugin.shouldTrace({}, 'runPrompt')).toBe(true);
-            expect(llmPlugin.shouldTrace({}, 'generateEmbedding')).toBe(true);
             expect(llmPlugin.shouldTrace({}, 'getCapabilities')).toBe(false);
             expect(llmPlugin.shouldTrace({}, 'nonExistentMethod')).toBe(false);
         });

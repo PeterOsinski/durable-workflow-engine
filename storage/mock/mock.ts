@@ -81,6 +81,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
         available.forEach(w => {
             w.status = 'running';
             w.leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
+            // Set startedAt when status becomes running (if not already set)
+            if (!w.startedAt) {
+                w.startedAt = new Date();
+            }
         });
 
         return available;

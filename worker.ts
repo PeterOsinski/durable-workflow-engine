@@ -327,6 +327,11 @@ export class WorkflowWorker {
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
+        // Ensure workflow is in running state and started_at is set
+        if (wf.status !== 'running') {
+            await this.storage.updateWorkflowStatus(wf.id, 'running');
+            wf.status = 'running';
+        }
 
         this.tracer?.startWorkflow(wf.id, wf.name, wf.traceId);
 

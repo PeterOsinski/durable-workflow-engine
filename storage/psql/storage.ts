@@ -113,7 +113,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 const ids = result.rows.map(r => r.id);
                 const leasedUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes from now
                 await client.query(
-                    'UPDATE workflow_instances SET status = $1, leased_until = $2, updated_at = NOW() WHERE id = ANY($3)',
+                    'UPDATE workflow_instances SET status = $1, leased_until = $2, started_at = COALESCE(started_at, NOW()), updated_at = NOW() WHERE id = ANY($3)',
                     ['running', leasedUntil, ids]
                 );
             }

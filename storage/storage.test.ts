@@ -240,6 +240,30 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(thirdPull[0].id).toBe(workflowId);
                 expect(thirdPull[0].status).toBe('running');
             });
+
+            it('should set started_at timestamp when pulling pending workflows', async () => {
+                // Schedule a workflow
+                await storage.scheduleWorkflowWithSteps('timestamp-test', { data: 1 }, [], undefined);
+
+                // Verify started_at is initially undefined
+                const workflowId = (await storage.pullPendingWorkflows(1))[0].id;
+                let workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.startedAt).toBeInstanceOf(Date);
+                expect(workflow?.status).toBe('running');
+
+                const startedAt = workflow?.startedAt;
+                expect(startedAt).toBeDefined();
+
+                // Verify started_at is not overwritten on subsequent pulls
+                // First extend lease to past to allow re-pulling
+                const pastTime = new Date(Date.now() - 60000);
+                await storage.extendWorkflowLease(workflowId, pastTime);
+
+                // Pull again - should not change started_at
+                await storage.pullPendingWorkflows(10);
+                workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.startedAt).toEqual(startedAt);
+            });
         });
 
         describe('updateWorkflowStatus', () => {
