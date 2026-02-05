@@ -1,14 +1,15 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
 import { WorkflowHelper } from '../../workflow-helper';
+import { Logger } from '@/utils/logger';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
 
-    constructor(private pool: Pool) { }
+    constructor(private pool: Pool, private logger: Logger = new Logger(undefined, 'psql-workflow-storage')) { }
 
     /**
      * Initialize the storage by creating necessary tables and indexes
@@ -19,21 +20,53 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         const schemas = generateSchemaSQL();
 
         for (const schemaSQL of schemas) {
-            await this.pool.query(schemaSQL);
+            await this.executeQuery(schemaSQL);
         }
 
         this.initialized = true;
     }
 
+    private async executeQuery(queryText: string, params?: any[]) {
+        const startTime = Date.now();
+        try {
+            const result = await this.pool.query(queryText, params);
+            const duration = Date.now() - startTime;
 
+            this.logger.debug(`Query`, {
+                queryText, duration
+                //params
+            });
+
+            return result;
+        } catch (error) {
+            const duration = Date.now() - startTime;
+            this.logger.error(`Query error`, {
+                queryText, duration, error,
+                //params
+            })
+            throw error;
+        }
+    }
+
+    private async executeTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const result = await callback(client);
+            await client.query('COMMIT');
+            return result;
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally {
+            client.release();
+        }
+    }
 
     async scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string }> {
         await this.initialize();
 
-        const client = await this.pool.connect();
-        try {
-            await client.query('BEGIN');
-
+        return this.executeTransaction(async (client) => {
             // Insert workflow
             const workflowResult = await client.query(
                 'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id',
@@ -54,23 +87,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 );
             }
 
-            await client.query('COMMIT');
             return { workflowId };
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+        });
     }
 
     async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
         await this.initialize();
 
-        const client = await this.pool.connect();
-        try {
-            await client.query('BEGIN');
-
+        return this.executeTransaction(async (client) => {
             let query = `SELECT id,
                     name,
                     status,
@@ -118,8 +142,6 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 );
             }
 
-            await client.query('COMMIT');
-
             return result.rows.map(row => ({
                 id: row.id,
                 name: row.name,
@@ -138,12 +160,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 startedAt: row.started_at || undefined,
                 finishedAt: row.finished_at || undefined
             }));
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+        });
     }
 
     async updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void> {
@@ -166,13 +183,13 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
         const query = `UPDATE workflow_instances SET ${setParts.join(', ')} WHERE id = $${paramIndex}`;
 
-        await this.pool.query(query, params);
+        await this.executeQuery(query, params);
     }
 
     async updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE workflow_instances SET data = $1, updated_at = NOW() WHERE id = $2',
             [data, workflowId]
         );
@@ -181,7 +198,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateWorkflowStatusMessage(workflowId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE workflow_instances SET status_messages = $1, status_data = $2, updated_at = NOW() WHERE id = $3',
             [statusMessage, statusData, workflowId]
         );
@@ -190,7 +207,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateWorkflowExecuteAfter(workflowId: string, executeAfter: Date): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE workflow_instances SET execute_after = $1, updated_at = NOW() WHERE id = $2',
             [executeAfter, workflowId]
         );
@@ -206,16 +223,13 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             ? ['aborted', workflowId, currentStepId, 'completed', 'failed', 'aborted']
             : ['aborted', workflowId, 'completed', 'failed', 'aborted'];
 
-        await this.pool.query(query, params);
+        await this.executeQuery(query, params);
     }
 
     async pullPendingSteps(workflowId: string, limit: number, now?: Date): Promise<StepInstance[]> {
         await this.initialize();
 
-        const client = await this.pool.connect();
-        try {
-            await client.query('BEGIN');
-
+        return this.executeTransaction(async (client) => {
             // Use provided timestamp or database NOW() for consistency
             const timeCondition = now ? `<= $${5}` : `<= NOW()`;
             const timeValue = now ? [now] : [];
@@ -243,8 +257,6 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 );
             }
 
-            await client.query('COMMIT');
-
             return result.rows.map(row => ({
                 id: row.id,
                 workflowId: row.workflow_id,
@@ -261,12 +273,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 startedAt: row.started_at || undefined,
                 finishedAt: row.finished_at || undefined
             }));
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+        });
     }
 
     async updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void> {
@@ -295,13 +302,13 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         const query = `UPDATE step_instances SET ${setParts.join(', ')} WHERE id = $${paramIndex}`;
         params.push(stepId);
 
-        await this.pool.query(query, params);
+        await this.executeQuery(query, params);
     }
 
     async updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE step_instances SET status_messages = $1, status_data = $2, updated_at = NOW() WHERE id = $3',
             [statusMessage, statusData, stepId]
         );
@@ -312,7 +319,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at FROM workflow_instances WHERE id = $1',
             [workflowId]
         );
@@ -365,7 +372,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
         query += conditions.join(' OR ');
 
-        const result = await this.pool.query(query, params);
+        const result = await this.executeQuery(query, params);
 
         if (result.rows.length === 0) {
             return null;
@@ -395,7 +402,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE workflow_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
             [errorMessage, errorDetails, workflowId]
         );
@@ -404,7 +411,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async updateStepError(stepId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE step_instances SET error_message = $1, error_details = $2, updated_at = NOW() WHERE id = $3',
             [errorMessage, errorDetails, stepId]
         );
@@ -413,7 +420,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async incrementStepRetryCount(stepId: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE step_instances SET retry_count = retry_count + 1, updated_at = NOW() WHERE id = $1',
             [stepId]
         );
@@ -422,10 +429,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void> {
         await this.initialize();
 
-        const client = await this.pool.connect();
-        try {
-            await client.query('BEGIN');
-
+        return this.executeTransaction(async (client) => {
             // Schedule step retry
             await client.query(
                 'UPDATE step_instances SET status = $1, retry_after = $2, updated_at = NOW() WHERE id = $3',
@@ -439,20 +443,13 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     ['retry', retryAfter, workflowId]
                 );
             }
-
-            await client.query('COMMIT');
-        } catch (error) {
-            await client.query('ROLLBACK');
-            throw error;
-        } finally {
-            client.release();
-        }
+        });
     }
 
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at, started_at, finished_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
             [workflowId, stepName]
         );
@@ -493,7 +490,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
         query += ' ORDER BY order_index';
 
-        const result = await this.pool.query(query, params);
+        const result = await this.executeQuery(query, params);
 
         return result.rows.map(row => ({
             id: row.id,
@@ -516,7 +513,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE workflow_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
             [leasedUntil, workflowId]
         );
@@ -525,7 +522,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async extendStepLease(stepId: string, leasedUntil: Date): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'UPDATE step_instances SET leased_until = $1, updated_at = NOW() WHERE id = $2',
             [leasedUntil, stepId]
         );
@@ -535,7 +532,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'INSERT INTO workflow_groups (name, waiting_workflow_id) VALUES ($1, $2) RETURNING id',
             [name || null, waitingWorkflowId]
         );
@@ -545,31 +542,25 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async addWorkflowToGroup(groupId: string, workflowId: string): Promise<void> {
         await this.initialize();
 
-        const client = await this.pool.connect();
         try {
-            await client.query('BEGIN');
-
-            // Insert the workflow into the group
-            const insertResult = await client.query(
-                'INSERT INTO workflow_group_members (group_id, workflow_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-                [groupId, workflowId]
-            );
-
-            // If the insert actually added a row (not a conflict), increment total_tasks
-            if (insertResult.rowCount && insertResult.rowCount > 0) {
-                await client.query(
-                    'UPDATE workflow_groups SET total_tasks = total_tasks + 1, updated_at = NOW() WHERE id = $1',
-                    [groupId]
+            return await this.executeTransaction(async (client) => {
+                // Insert the workflow into the group
+                const insertResult = await client.query(
+                    'INSERT INTO workflow_group_members (group_id, workflow_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+                    [groupId, workflowId]
                 );
-            }
 
-            await client.query('COMMIT');
+                // If the insert actually added a row (not a conflict), increment total_tasks
+                if (insertResult.rowCount && insertResult.rowCount > 0) {
+                    await client.query(
+                        'UPDATE workflow_groups SET total_tasks = total_tasks + 1, updated_at = NOW() WHERE id = $1',
+                        [groupId]
+                    );
+                }
+            });
         } catch (error) {
-            await client.query('ROLLBACK');
             // Ignore foreign key constraint violations - this matches the expected behavior
             // where operations on non-existent entities should be graceful
-        } finally {
-            client.release();
         }
     }
 
@@ -577,7 +568,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         try {
-            await this.pool.query(`
+            await this.executeQuery(`
                 UPDATE workflow_groups
                 SET completed_tasks = completed_tasks + 1,
                     status = CASE WHEN completed_tasks + 1 + failed_tasks >= total_tasks THEN 'completed' ELSE 'active' END,
@@ -593,7 +584,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         try {
-            await this.pool.query(`
+            await this.executeQuery(`
                 UPDATE workflow_groups
                 SET failed_tasks = failed_tasks + 1,
                     status = CASE WHEN completed_tasks + failed_tasks + 1 >= total_tasks THEN 'failed' ELSE 'active' END,
@@ -608,7 +599,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWorkflowGroup(groupId: string): Promise<import("../storage").WorkflowGroup | null> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT id, name, total_tasks, completed_tasks, failed_tasks, waiting_workflow_id, status FROM workflow_groups WHERE id = $1',
             [groupId]
         );
@@ -632,7 +623,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWorkflowsInGroup(groupId: string): Promise<WorkflowInstance[]> {
         await this.initialize();
 
-        const result = await this.pool.query(`
+        const result = await this.executeQuery(`
             SELECT wi.* FROM workflow_instances wi
             JOIN workflow_group_members wgm ON wi.id = wgm.workflow_id
             WHERE wgm.group_id = $1
@@ -662,7 +653,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         try {
-            await this.pool.query(
+            await this.executeQuery(
                 'UPDATE workflow_groups SET waiting_workflow_id = $1, updated_at = NOW() WHERE id = $2',
                 [workflowId, groupId]
             );
@@ -674,7 +665,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT group_id FROM workflow_group_members WHERE workflow_id = $1',
             [workflowId]
         );
@@ -685,7 +676,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async createTimeDelay(delay: { id: string; workflowId: string; completionTime: Date; createdAt: Date }): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'INSERT INTO time_delays (id, workflow_id, completion_time, created_at) VALUES ($1, $2, $3, $4)',
             [delay.id, delay.workflowId, delay.completionTime, delay.createdAt]
         );
@@ -694,7 +685,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getTimeDelay(delayId: string): Promise<{ id: string; workflowId: string; completionTime: Date; createdAt: Date } | null> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT id, workflow_id, completion_time, created_at FROM time_delays WHERE id = $1',
             [delayId]
         );
@@ -715,7 +706,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getTimeDelaysDueBefore(dueBefore: Date): Promise<Array<{ id: string; workflowId: string; completionTime: Date; createdAt: Date }>> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT id, workflow_id, completion_time, created_at FROM time_delays WHERE completion_time <= $1 ORDER BY completion_time',
             [dueBefore]
         );
@@ -731,7 +722,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async deleteTimeDelay(delayId: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'DELETE FROM time_delays WHERE id = $1',
             [delayId]
         );
@@ -741,7 +732,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async createWaitState(workflowId: string, waitInfo: { type: string; id: string; timeoutAt?: Date; options: WaitOptions<unknown> }): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'INSERT INTO wait_states (workflow_id, wait_type, wait_id, timeout_at, options, status) VALUES ($1, $2, $3, $4, $5, $6)',
             [workflowId, waitInfo.type, waitInfo.id, waitInfo.timeoutAt, waitInfo.options, 'waiting']
         );
@@ -750,7 +741,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getWaitState<T extends WaitType>(workflowId: string): Promise<{ type: string; id: string; timeoutAt?: Date; options: WaitOptionsForType<T>; status: 'waiting' | 'completed' | 'cancelled'; result?: any; completedAt?: Date } | null> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT wait_type, wait_id, timeout_at, options, status, result, completed_at FROM wait_states WHERE workflow_id = $1',
             [workflowId]
         );
@@ -806,14 +797,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             setParts.push('updated_at = NOW()');
             const query = `UPDATE wait_states SET ${setParts.join(', ')} WHERE workflow_id = $${paramIndex}`;
             values.push(workflowId);
-            await this.pool.query(query, values);
+            await this.executeQuery(query, values);
         }
     }
 
     async deleteWaitState(workflowId: string): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'DELETE FROM wait_states WHERE workflow_id = $1',
             [workflowId]
         );
@@ -822,7 +813,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: WaitOptions<unknown> }>> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             'SELECT workflow_id, wait_type, wait_id, timeout_at, options FROM wait_states WHERE status = $1 AND timeout_at IS NOT NULL AND timeout_at <= $2',
             ['waiting', beforeDate]
         );
@@ -843,7 +834,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void> {
         await this.initialize();
 
-        await this.pool.query(
+        await this.executeQuery(
             'DELETE FROM wait_states WHERE status = $1 AND completed_at < $2',
             ['completed', cutoffDate]
         );
@@ -852,7 +843,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     async getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: WaitOptions<unknown> }>> {
         await this.initialize();
 
-        const result = await this.pool.query(
+        const result = await this.executeQuery(
             `SELECT workflow_id, wait_id, options
              FROM wait_states
              WHERE wait_type = $1
