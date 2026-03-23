@@ -1,5 +1,12 @@
 import { WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from './workflow';
 
+// Type transformation to make all methods async (for traced dependencies)
+export type DeepAsync<T> = T extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : T extends object
+    ? { [K in keyof T]: DeepAsync<T[K]> }
+    : T;
+
 export interface TracingContext {
     workflowId: string;
     stepId: string;
@@ -35,8 +42,8 @@ export function createTracedDeps<T>(
     originalDeps: T,
     context: TracingContext,
     tracer?: Tracer
-): T {
-    if (!tracer || tracer.getDependencyPlugins().length === 0) return originalDeps;
+): DeepAsync<T> {
+    if (!tracer || tracer.getDependencyPlugins().length === 0) return originalDeps as any;
 
     return new Proxy(originalDeps as any, {
         get(target, prop) {

@@ -43,7 +43,7 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
 
     const context: WorkflowStepContext<T, D, Registry> = {
         workflowId: 'mock-workflow-id',
-        getDeps: () => options.deps,
+        getDeps: () => options.deps as any,
         getData: () => currentData,
         setData: async (data: D) => {
             currentData = data;
