@@ -10,6 +10,7 @@ import { WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions
 import { BasicWorkflowData } from './workflow-data';
 import { LLMTracingPlugin } from '../workflow-plugins/llm-tracing-plugin';
 import { z } from 'zod';
+import { noopLogger } from '../utils/logger';
 
 // Mock plugin for testing
 class MockTracingPlugin implements DependencyTracingPlugin {
@@ -149,7 +150,7 @@ describe('BaseTracer', () => {
             const deps = { testMethod: (arg1: string, arg2: string) => 'result' };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            const result = await tracedDeps.testMethod('arg1', 'arg2');
+            const result = tracedDeps.testMethod('arg1', 'arg2'); // Sync function, no await
 
             expect(result).toBe('result');
             expect(plugin.shouldTrace).toHaveBeenCalledWith(deps, 'testMethod');
@@ -168,7 +169,7 @@ describe('BaseTracer', () => {
             const deps = { testMethod: () => 'result' };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            await tracedDeps.testMethod();
+            tracedDeps.testMethod(); // Sync function, no await
 
             expect(plugin.shouldTrace).toHaveBeenCalledWith(deps, 'testMethod');
             expect(plugin.trace).not.toHaveBeenCalled();
@@ -203,11 +204,12 @@ describe('BaseTracer', () => {
             const deps = {
                 failingMethod() {
                     throw error;
+                    return
                 }
             };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            await expect(tracedDeps.failingMethod()).rejects.toThrow(error);
+            expect(() => tracedDeps.failingMethod()).toThrow(error); // Sync function throws directly
             expect(plugin.trace).toHaveBeenCalledWith(
                 context,
                 deps,
@@ -227,7 +229,7 @@ describe('BaseTracer', () => {
             const deps = { testMethod: () => 'result' };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            await tracedDeps.testMethod();
+            tracedDeps.testMethod(); // Sync function, no await
 
             // Only first plugin should be called
             expect(plugin.trace).toHaveBeenCalledTimes(1);
@@ -244,7 +246,7 @@ describe('BaseTracer', () => {
             };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            const result = await tracedDeps.nested.method();
+            const result = tracedDeps.nested.method(); // Sync function, no await
 
             expect(result).toBe('nested-result');
             expect(plugin.trace).toHaveBeenCalledWith(
@@ -282,7 +284,7 @@ describe('BaseTracer', () => {
 
             expect(tracedDeps.value).toBe('test');
             expect(tracedDeps.number).toBe(42);
-            expect(await tracedDeps.method()).toBe('result');
+            expect(tracedDeps.method()).toBe('result'); // Sync function, no await
         });
 
         it('should handle symbol properties', async () => {
@@ -296,7 +298,7 @@ describe('BaseTracer', () => {
             tracer.addDependencyPlugin(plugin);
 
             const tracedDeps = createTracedDeps(deps, {} as TracingContext, tracer);
-            const result = await tracedDeps[symbolKey]();
+            const result = tracedDeps[symbolKey](); // Sync function, no await
 
             expect(result).toBe('symbol-result');
             expect(plugin.trace).toHaveBeenCalledWith(
@@ -321,7 +323,7 @@ describe('BaseTracer', () => {
             // Create an instance and wrap it directly
             const instance = new TestClass('test');
             const tracedInstance = createTracedDeps(instance, {} as TracingContext, tracer);
-            const result = await tracedInstance.method();
+            const result = tracedInstance.method(); // Sync function, no await
 
             expect(result).toBe('instance-method');
             expect(plugin.trace).toHaveBeenCalledWith(
@@ -335,7 +337,7 @@ describe('BaseTracer', () => {
 
         it('should work with LLM tracing plugin type safety', () => {
             // This test ensures the LLM plugin can be imported and instantiated
-            const llmPlugin = new LLMTracingPlugin();
+            const llmPlugin = new LLMTracingPlugin(noopLogger);
 
             expect(llmPlugin.name).toBe('llm-tracer');
             expect(llmPlugin.shouldTrace({}, 'runPrompt')).toBe(true);
@@ -361,7 +363,7 @@ describe('BaseTracer', () => {
             const deps = { testMethod: () => 'result' };
             const tracedDeps = createTracedDeps(deps, context, tracer);
 
-            const result = await tracedDeps.testMethod();
+            const result = tracedDeps.testMethod(); // Sync function, no await
 
             expect(result).toBe('result');
             expect(plugin.trace).toHaveBeenCalledWith(
@@ -483,7 +485,7 @@ describe('BaseTracer', () => {
             const tracedDeps = createTracedDeps(deps, {} as TracingContext, tracer);
 
             // Should still return result despite plugin error
-            const result = await tracedDeps.method();
+            const result = tracedDeps.method(); // Sync function, no await
             expect(result).toBe('result');
         });
 
@@ -499,7 +501,7 @@ describe('BaseTracer', () => {
             const deps = { method: () => 'result' };
             const tracedDeps = createTracedDeps(deps, {} as TracingContext, tracer);
 
-            await tracedDeps.method();
+            tracedDeps.method(); // Sync function, no await
 
             expect(plugin.shouldTrace).toHaveBeenCalledWith(deps, 'method');
             expect(plugin.trace).not.toHaveBeenCalled(); // shouldTrace returned false
@@ -511,7 +513,7 @@ describe('BaseTracer', () => {
             const deps = { method: () => 'result' };
             const tracedDeps = createTracedDeps(deps, {} as TracingContext, tracer);
 
-            expect(await tracedDeps.method()).toBe('result');
+            expect(tracedDeps.method()).toBe('result'); // Sync function, no await
         });
     });
 });

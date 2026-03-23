@@ -1,12 +1,5 @@
 import { WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from './workflow';
 
-// Type transformation to make all methods async (for traced dependencies)
-export type DeepAsync<T> = T extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<Awaited<R>>
-    : T extends object
-    ? { [K in keyof T]: DeepAsync<T[K]> }
-    : T;
-
 export interface TracingContext {
     workflowId: string;
     stepId: string;
@@ -42,7 +35,7 @@ export function createTracedDeps<T>(
     originalDeps: T,
     context: TracingContext,
     tracer?: Tracer
-): DeepAsync<T> {
+): T {
     if (!tracer || tracer.getDependencyPlugins().length === 0) return originalDeps as any;
 
     return new Proxy(originalDeps as any, {
@@ -53,37 +46,73 @@ export function createTracedDeps<T>(
                 return createTracedDeps(value, context, tracer);
             }
             if (typeof value === 'function') {
-                return async (...args: any[]) => {
+                return (...args: any[]) => {
+                    // Find the first plugin that wants to handle this call
+                    const plugins = tracer.getDependencyPlugins();
+                    let tracingPlugin = null;
+                    for (const plugin of plugins) {
+                        if (plugin.shouldTrace(target, prop)) {
+                            tracingPlugin = plugin;
+                            break; // Only one plugin handles each call
+                        }
+                    }
+
                     let result;
                     try {
-                        result = await value.apply(target, args);
+                        result = value.apply(target, args);
                     } catch (error) {
-                        // Find the first plugin that wants to handle this call
-                        const plugins = tracer.getDependencyPlugins();
-                        for (const plugin of plugins) {
-                            if (plugin.shouldTrace(target, prop)) {
-                                plugin.trace(context, target, prop, args, undefined);
-                                break; // Only one plugin handles each call
+                        // Trace the error if we have a plugin
+                        if (tracingPlugin) {
+                            try {
+                                tracingPlugin.trace(context, target, prop, args, undefined);
+                            } catch (traceError) {
+                                // Log plugin errors but don't fail the operation
+                                console.warn(`Dependency tracing plugin '${tracingPlugin.name}' failed:`, traceError);
                             }
                         }
                         throw error;
                     }
 
-                    // Find the first plugin that wants to handle this call
-                    const plugins = tracer.getDependencyPlugins();
-                    for (const plugin of plugins) {
-                        if (plugin.shouldTrace(target, prop)) {
-                            try {
-                                plugin.trace(context, target, prop, args, result);
-                            } catch (error) {
-                                // Log plugin errors but don't fail the operation
-                                console.warn(`Dependency tracing plugin '${plugin.name}' failed:`, error);
+                    // Handle async results
+                    if (result instanceof Promise) {
+                        return result.then(
+                            (actualResult) => {
+                                // Trace successful async result
+                                if (tracingPlugin) {
+                                    try {
+                                        tracingPlugin.trace(context, target, prop, args, actualResult);
+                                    } catch (traceError) {
+                                        // Log plugin errors but don't fail the operation
+                                        console.warn(`Dependency tracing plugin '${tracingPlugin.name}' failed:`, traceError);
+                                    }
+                                }
+                                return actualResult;
+                            },
+                            (error) => {
+                                // Trace async error
+                                if (tracingPlugin) {
+                                    try {
+                                        tracingPlugin.trace(context, target, prop, args, undefined);
+                                    } catch (traceError) {
+                                        // Log plugin errors but don't fail the operation
+                                        console.warn(`Dependency tracing plugin '${tracingPlugin.name}' failed:`, traceError);
+                                    }
+                                }
+                                throw error;
                             }
-                            break; // Only one plugin handles each call
+                        );
+                    } else {
+                        // Handle sync results
+                        if (tracingPlugin) {
+                            try {
+                                tracingPlugin.trace(context, target, prop, args, result);
+                            } catch (traceError) {
+                                // Log plugin errors but don't fail the operation
+                                console.warn(`Dependency tracing plugin '${tracingPlugin.name}' failed:`, traceError);
+                            }
                         }
+                        return result;
                     }
-
-                    return result;
                 };
             }
             return value;

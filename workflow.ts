@@ -2,7 +2,6 @@ import { z } from "zod";
 import { DI } from "../apps/di";
 import { WorkflowData } from "./workflow-data";
 import { WaitType, WaitResultWrapper, WaitOptionsForType } from "./wait-registry";
-import { DeepAsync } from "./workflow-tracing";
 export function isOneOf<T>(str: T, options: readonly T[]) {
     return options.includes(str);
 }
@@ -21,7 +20,7 @@ export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSche
 
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     workflowId: string
-    getDeps(): DeepAsync<T>
+    getDeps(): T
     getData(): Readonly<D>
     setData(data: D): Promise<{}>
     scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string } | { error: string }>
