@@ -16,6 +16,7 @@ export interface WorkflowStorage {
     scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
     pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]>;
+    listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
     updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void>;
     updateWorkflowStatusMessage(workflowId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void>;

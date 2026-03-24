@@ -235,6 +235,37 @@ export class MockWorkflowStorage implements WorkflowStorage {
         ) || null;
     }
 
+    async listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }> {
+        let filtered = [...this.workflows];
+
+        if (options?.status) {
+            filtered = filtered.filter(w => w.status === options.status);
+        }
+
+        if (options?.name) {
+            filtered = filtered.filter(w => w.name === options.name);
+        }
+
+        if (options?.createdAfter) {
+            filtered = filtered.filter(w => w.createdAt >= options.createdAfter!);
+        }
+
+        if (options?.createdBefore) {
+            filtered = filtered.filter(w => w.createdAt <= options.createdBefore!);
+        }
+
+        // Sort by created date descending
+        filtered.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+        const total = filtered.length;
+        const limit = options?.limit || 50;
+        const offset = options?.offset || 0;
+
+        const workflows = filtered.slice(offset, offset + limit);
+
+        return { workflows, total };
+    }
+
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
         return this.steps.find(s => s.workflowId === workflowId && s.stepName === stepName) || null;
     }

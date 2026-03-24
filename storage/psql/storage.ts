@@ -399,6 +399,77 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         };
     }
 
+    async listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }> {
+        await this.initialize();
+
+        const limit = options?.limit || 50;
+        const offset = options?.offset || 0;
+
+        // Build WHERE conditions
+        const conditions: string[] = [];
+        const params: any[] = [];
+
+        if (options?.status) {
+            conditions.push(`status = $${params.length + 1}`);
+            params.push(options.status);
+        }
+
+        if (options?.name) {
+            conditions.push(`name = $${params.length + 1}`);
+            params.push(options.name);
+        }
+
+        if (options?.createdAfter) {
+            conditions.push(`created_at >= $${params.length + 1}`);
+            params.push(options.createdAfter);
+        }
+
+        if (options?.createdBefore) {
+            conditions.push(`created_at <= $${params.length + 1}`);
+            params.push(options.createdBefore);
+        }
+
+        const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+        // Get total count
+        const countQuery = `SELECT COUNT(*) as total FROM workflow_instances ${whereClause}`;
+        const countResult = await this.executeQuery(countQuery, params);
+        const total = parseInt(countResult.rows[0].total);
+
+        // Get workflows with pagination
+        const selectQuery = `
+            SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at
+            FROM workflow_instances
+            ${whereClause}
+            ORDER BY created_at DESC
+            LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+        `;
+
+        params.push(limit, offset);
+        const result = await this.executeQuery(selectQuery, params);
+
+        const workflows = result.rows.map(row => ({
+            id: row.id,
+            name: row.name,
+            status: row.status as WorkflowStatus,
+            data: row.data,
+            statusMessages: row.status_messages || undefined,
+            statusData: row.status_data || undefined,
+            retryCount: row.retry_count,
+            retryDelayMs: row.retry_delay_ms,
+            customId: row.custom_id || undefined,
+            executeAfter: row.execute_after || undefined,
+            traceId: row.trace_id || undefined,
+            leasedUntil: row.leased_until || undefined,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+            startedAt: row.started_at || undefined,
+            finishedAt: row.finished_at || undefined
+        }));
+
+        return { workflows, total };
+    }
+
     async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
         await this.initialize();
 
