@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { randomUUID } from 'crypto';
 import { WorkflowStorage } from './storage';
+import { WorkflowHelper } from '../workflow-helper';
 
 export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage) {
     describe('WorkflowStorage Interface', () => {
@@ -1310,12 +1311,230 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(step3?.data).toEqual({ order: 3 });
             });
         });
+
+        describe('listWorkflows', () => {
+            it('should return empty result when no workflows exist', async () => {
+                const result = await storage.listWorkflows();
+
+                expect(result.workflows).toEqual([]);
+                expect(result.total).toBe(0);
+            });
+
+            it('should return all workflows when no filters are applied', async () => {
+                // Create multiple workflows
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                const result = await storage.listWorkflows();
+
+                expect(result.workflows).toHaveLength(3);
+                expect(result.total).toBe(3);
+                expect(result.workflows.map(w => w.name).sort()).toEqual(['workflow1', 'workflow2', 'workflow3']);
+            });
+
+            it('should filter workflows by status', async () => {
+                // Create workflows with different statuses
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                const { workflowId: workflowId3 } = await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                // Update statuses
+                await storage.updateWorkflowStatus(workflowId2, 'running');
+                await storage.updateWorkflowStatus(workflowId3, 'completed');
+
+                // Filter by pending status
+                const pendingResult = await storage.listWorkflows({ status: 'pending' });
+                expect(pendingResult.workflows).toHaveLength(1);
+                expect(pendingResult.workflows[0].name).toBe('workflow1');
+                expect(pendingResult.total).toBe(1);
+
+                // Filter by running status
+                const runningResult = await storage.listWorkflows({ status: 'running' });
+                expect(runningResult.workflows).toHaveLength(1);
+                expect(runningResult.workflows[0].name).toBe('workflow2');
+                expect(runningResult.total).toBe(1);
+
+                // Filter by completed status
+                const completedResult = await storage.listWorkflows({ status: 'completed' });
+                expect(completedResult.workflows).toHaveLength(1);
+                expect(completedResult.workflows[0].name).toBe('workflow3');
+                expect(completedResult.total).toBe(1);
+            });
+
+            it('should filter workflows by exact name match', async () => {
+                // Create workflows with different names
+                await storage.scheduleWorkflowWithSteps('document-processing-workflow', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('matching-workflow', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('document-processing-workflow', { data: 3 }, [], undefined); // Same name as first
+
+                // Filter by exact name
+                const result = await storage.listWorkflows({ name: 'document-processing-workflow' });
+
+                expect(result.workflows).toHaveLength(2);
+                expect(result.total).toBe(2);
+                expect(result.workflows.every(w => w.name === 'document-processing-workflow')).toBe(true);
+            });
+
+            it('should filter workflows by date ranges', async () => {
+                const now = new Date();
+                const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+                const oneHourFromNow = new Date(now.getTime() + 60 * 60 * 1000);
+
+                // Create workflows at different times (simulate by creating and then checking)
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+
+                // Get all workflows to check their creation times
+                const allWorkflows = await storage.listWorkflows();
+                expect(allWorkflows.workflows.length).toBeGreaterThanOrEqual(2);
+
+                // Filter by createdAfter
+                const recentResult = await storage.listWorkflows({ createdAfter: oneHourAgo });
+                expect(recentResult.total).toBe(allWorkflows.total);
+
+                // Filter by createdBefore (future date should include all)
+                const futureResult = await storage.listWorkflows({ createdBefore: oneHourFromNow });
+                expect(futureResult.total).toBe(allWorkflows.total);
+            });
+
+            it('should combine multiple filters', async () => {
+                // Create workflows with different combinations
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 3 }, [], undefined); // Same name, different data
+
+                // Update one to running status
+                await storage.updateWorkflowStatus(workflowId2, 'running');
+
+                // Filter by name AND status
+                const result = await storage.listWorkflows({ name: 'workflow1', status: 'pending' });
+
+                expect(result.workflows).toHaveLength(2);
+                expect(result.total).toBe(2);
+                expect(result.workflows.every(w => w.name === 'workflow1' && w.status === 'pending')).toBe(true);
+            });
+
+            it('should respect limit parameter', async () => {
+                // Create multiple workflows
+                for (let i = 0; i < 5; i++) {
+                    await storage.scheduleWorkflowWithSteps(`workflow${i}`, { data: i }, [], undefined);
+                }
+
+                const result = await storage.listWorkflows({ limit: 3 });
+
+                expect(result.workflows).toHaveLength(3);
+                expect(result.total).toBe(5);
+            });
+
+            it('should respect offset parameter', async () => {
+                // Create multiple workflows
+                for (let i = 0; i < 5; i++) {
+                    await storage.scheduleWorkflowWithSteps(`workflow${i}`, { data: i }, [], undefined);
+                    await sleep(10); // Ensure different created_at timestamps
+                }
+
+                const result = await storage.listWorkflows({ limit: 2, offset: 2 });
+                expect(result.workflows).toHaveLength(2);
+                expect(result.total).toBe(5);
+                // Should get workflows 2 and 3 (0-indexed offset, ordered by created_at DESC)
+                expect(result.workflows[0].name).toBe('workflow2');
+                expect(result.workflows[1].name).toBe('workflow1');
+            });
+
+            it('should return workflows ordered by created_at descending', async () => {
+                // Create workflows with a small delay to ensure different timestamps
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await new Promise(resolve => setTimeout(resolve, 10));
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await new Promise(resolve => setTimeout(resolve, 10));
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                const result = await storage.listWorkflows();
+
+                expect(result.workflows).toHaveLength(3);
+                // Should be ordered by created_at descending (newest first)
+                expect(result.workflows[0].name).toBe('workflow3');
+                expect(result.workflows[1].name).toBe('workflow2');
+                expect(result.workflows[2].name).toBe('workflow1');
+            });
+
+            it('should handle pagination correctly', async () => {
+                // Create 10 workflows
+                for (let i = 0; i < 10; i++) {
+                    await storage.scheduleWorkflowWithSteps(`workflow${i}`, { data: i }, [], undefined);
+                }
+
+                // Get first page
+                const page1 = await storage.listWorkflows({ limit: 3, offset: 0 });
+                expect(page1.workflows).toHaveLength(3);
+                expect(page1.total).toBe(10);
+
+                // Get second page
+                const page2 = await storage.listWorkflows({ limit: 3, offset: 3 });
+                expect(page2.workflows).toHaveLength(3);
+                expect(page2.total).toBe(10);
+
+                // Get third page
+                const page3 = await storage.listWorkflows({ limit: 3, offset: 6 });
+                expect(page3.workflows).toHaveLength(3);
+                expect(page3.total).toBe(10);
+
+                // Get last page
+                const page4 = await storage.listWorkflows({ limit: 3, offset: 9 });
+                expect(page4.workflows).toHaveLength(1);
+                expect(page4.total).toBe(10);
+            });
+
+            it('should return correct workflow data structure', async () => {
+                const customId = 'test-custom-id';
+                const traceId = '550e8400-e29b-41d4-a716-446655440000'; // Valid UUID
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { test: 'data' }, [], {
+                    customId,
+                    traceId
+                });
+
+                const result = await storage.listWorkflows({ name: 'test-workflow' });
+
+                expect(result.workflows).toHaveLength(1);
+                const workflow = result.workflows[0];
+
+                expect(workflow.id).toBe(workflowId);
+                expect(workflow.name).toBe('test-workflow');
+                expect(workflow.status).toBe('pending');
+                expect(workflow.data).toEqual({ test: 'data' });
+                expect(workflow.customId).toBe(customId);
+                expect(workflow.traceId).toBe(traceId);
+                expect(workflow.createdAt).toBeInstanceOf(Date);
+                expect(workflow.updatedAt).toBeInstanceOf(Date);
+                expect(workflow.startedAt).toBeUndefined();
+                expect(workflow.finishedAt).toBeUndefined();
+            });
+
+            it('should handle empty filter options gracefully', async () => {
+                await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+
+                const result = await storage.listWorkflows({});
+
+                expect(result.workflows).toHaveLength(1);
+                expect(result.total).toBe(1);
+            });
+
+            it('should handle undefined filter options gracefully', async () => {
+                await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+
+                const result = await storage.listWorkflows(undefined);
+
+                expect(result.workflows).toHaveLength(1);
+                expect(result.total).toBe(1);
+            });
+        });
     });
 }
 
 // Test runner for MockWorkflowStorage
 import { MockWorkflowStorage } from './mock/mock';
-import { WorkflowHelper } from '../workflow-helper';
+import { sleep } from '../../utils/utils';
 
 describe('MockWorkflowStorage Implementation', () => {
     createWorkflowStorageTests(() => new MockWorkflowStorage());
