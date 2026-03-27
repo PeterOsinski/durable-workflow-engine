@@ -392,6 +392,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     // Helper methods for testing
+    createWorkflow(workflow: WorkflowInstance): void {
+        this.workflows.push(workflow);
+    }
+
     getWorkflows(): WorkflowInstance[] {
         return this.workflows;
     }

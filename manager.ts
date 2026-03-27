@@ -96,4 +96,55 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
     getRegisteredWorkflowNames(): string[] {
         return Array.from(this.workflows.keys());
     }
+
+    async resumeFromStep(workflowId: string, stepName: string): Promise<{ stepsReset: string[] }> {
+        const wf = await this.storage.getWorkflowInstance(workflowId);
+        if (!wf) {
+            throw new Error(`Workflow ${workflowId} not found`);
+        }
+
+        const workflow = this.workflows.get(wf.name);
+        if (!workflow) {
+            throw new Error(`Workflow definition '${wf.name}' not found`);
+        }
+
+        // Get all steps from the workflow definition to determine order
+        const workflowSteps = workflow.getDefinition().steps;
+        const targetStepIndex = workflowSteps.findIndex(step => step.name === stepName);
+        if (targetStepIndex === -1) {
+            throw new Error(`Step '${stepName}' not found in workflow definition '${wf.name}'`);
+        }
+
+        // Get all step names that come at or after the target step
+        const stepsToReset = workflowSteps.slice(targetStepIndex).map(step => step.name);
+
+        // Get all step instances for this workflow
+        const allStepInstances = await this.storage.getWorkflowSteps(workflowId);
+
+        // Reset the target step and all subsequent steps to pending
+        for (const stepInstance of allStepInstances) {
+            if (stepsToReset.includes(stepInstance.stepName)) {
+                // Only reset if step is in a terminal or error state
+                if (['completed', 'failed', 'aborted'].includes(stepInstance.status)) {
+                    // Use direct storage update for administrative reset (bypassing state machine validation)
+                    await this.storage.updateStepStatus(stepInstance.id, 'pending');
+                    await this.storage.updateStepStatusMessage(stepInstance.id, undefined); // Clear any error messages
+                }
+            }
+        }
+
+        // Clear any wait state
+        await this.storage.deleteWaitState(workflowId);
+
+        // Reset workflow status to running (use direct storage update for administrative reset)
+        await this.storage.updateWorkflowStatus(workflowId, 'running');
+        await this.storage.updateWorkflowStatusMessage(workflowId, undefined); // Clear any error messages
+
+        // Expire the workflow lease so it gets picked up by the normal processing loop
+        await this.storage.extendWorkflowLease(workflowId, new Date(Date.now() - 1000));
+
+        this.deps.logger.info("Workflow resumed from step", { workflowId, stepName, stepsReset: stepsToReset });
+
+        return { stepsReset: stepsToReset };
+    }
 }
