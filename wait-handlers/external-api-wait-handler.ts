@@ -134,7 +134,7 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                     body: null,
                     attemptCount: options.attemptCount || 1,
                     completedAt: new Date(),
-                    error: 'respondeHandler throw error',
+                    error: 'responseHandler throw error',
                     errorData: { originalError: error instanceof Error ? error.message : String(error) }
                 };
             }
