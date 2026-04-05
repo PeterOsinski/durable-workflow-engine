@@ -525,6 +525,12 @@ export class WorkflowWorker {
                 helperMethodData = { message, data }
                 this.tracer?.abort(message, data);
             },
+            assert: async (truthy: boolean, errMsg: string) => {
+                if (!truthy) {
+                    await ctx.error(errMsg);
+                    return;
+                }
+            },
             waitFor: async <T extends WaitType>(
                 type: T,
                 id: string,
