@@ -12,6 +12,7 @@ import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
+import { WorkflowHelper } from './workflow-helper';
 
 export class WorkflowWorker {
     private running = true;
@@ -74,9 +75,13 @@ export class WorkflowWorker {
                     this.activeWorkflows.add(wf.id);
                     processedAny = true;
                     // Process workflow in background
-                    this.processWorkflow(wf).finally(() => {
+                    this.processWorkflow(wf).finally(async () => {
                         this.activeWorkflows.delete(wf.id);
-                        this.rateLimiter!.recordWorkflowEnd(wf.name);
+                        // Only decrement counter if workflow reached a final state
+                        const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+                        if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                            this.rateLimiter!.recordWorkflowEnd(wf.name);
+                        }
                     });
                 }
             }
@@ -195,7 +200,11 @@ export class WorkflowWorker {
         } finally {
             this.activeWorkflows.delete(wf.id);
             if (this.rateLimiter) {
-                this.rateLimiter.recordWorkflowEnd(wf.name);
+                // Only decrement counter if workflow reached a final state
+                const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+                if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                    this.rateLimiter.recordWorkflowEnd(wf.name);
+                }
             }
         }
     }
@@ -232,7 +241,11 @@ export class WorkflowWorker {
         } finally {
             this.activeWorkflows.delete(wf.id);
             if (this.rateLimiter) {
-                this.rateLimiter.recordWorkflowEnd(wf.name);
+                // Only decrement counter if workflow reached a final state
+                const finalWorkflow = await this.storage.getWorkflowInstance(workflowId);
+                if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                    this.rateLimiter.recordWorkflowEnd(wf.name);
+                }
             }
         }
     }

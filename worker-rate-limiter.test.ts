@@ -7,12 +7,14 @@ import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
 import { InMemoryRateLimiter, WorkflowRateLimits } from './rate-limiter';
+import { HttpClient } from '../utils/httpClient';
 
 // Test registry for our workflows
 type TestRegistry = {
     'workflow-a': Workflow<{ dep: () => string }, { counter: number }>,
     'workflow-b': Workflow<{ dep: () => string }, { counter: number }>,
-    'workflow-c': Workflow<{ dep: () => string }, { counter: number }>
+    'workflow-c': Workflow<{ dep: () => string }, { counter: number }>,
+    'workflow-d': Workflow<{ dep: () => string }, { counter: number }>
 };
 
 describe('WorkflowWorker with Rate Limiter', () => {
@@ -34,7 +36,8 @@ describe('WorkflowWorker with Rate Limiter', () => {
         };
         rateLimiter = new InMemoryRateLimiter(limits, 10);
 
-        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger() }, rateLimiter);
+        const mockHttpClient = { request: vi.fn() };
+        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, rateLimiter);
 
         // Register test workflows
         setupTestWorkflows();
@@ -87,6 +90,22 @@ describe('WorkflowWorker with Rate Limiter', () => {
             }
         }]);
         manager.registerWorkflow('workflow-c', workflowC);
+
+        // Workflow D - suspending workflow for testing
+        const workflowD = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflowD.setSteps([{
+            name: 'wait-step',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1000 });
+                // This will suspend the workflow
+                await ctx.waitFor('time-delay', 'test-wait', { customData: { delaySeconds: 1 } });
+            }
+        }]);
+        manager.registerWorkflow('workflow-d', workflowD);
     };
 
     describe('Manual workflow execution', () => {
@@ -221,7 +240,8 @@ describe('WorkflowWorker with Rate Limiter', () => {
             await manager.scheduleWorkflow('workflow-a', { counter: 0 });
 
             // Run loop again briefly
-            worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger() }, rateLimiter);
+            const mockHttpClient2 = { request: vi.fn() };
+            worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient2 }, rateLimiter);
 
             const stopPromise2 = new Promise<void>((resolve) => {
                 setTimeout(() => {
@@ -314,6 +334,65 @@ describe('WorkflowWorker with Rate Limiter', () => {
             // Fill workflow-a
             rateLimiter.recordWorkflowStart('workflow-a');
             expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(0);
+        });
+    });
+
+    describe('Suspended workflow handling', () => {
+        it('should not decrement counter when workflow suspends (waiting state)', async () => {
+            // Schedule a suspending workflow
+            const result = await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Start the workflow - it should suspend
+            worker.runWorkflow(workflowId);
+
+            // Wait a bit for the workflow to start and suspend
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            // Check that the workflow is suspended and counter is still incremented
+            const workflow = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(workflow?.status).toBe('waiting');
+            expect(rateLimiter.getActiveCount('workflow-d')).toBe(1); // Should still be counted as active
+
+            // The key test: suspended workflows should NOT have their counters decremented
+            // This verifies the fix for the bug where counters were decremented prematurely
+        });
+
+        it('should handle suspended workflows in runLoop without prematurely decrementing counters', async () => {
+            // Schedule a suspending workflow
+            await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+
+            // Monitor active count during execution
+            let activeCountDuringExecution = 0;
+            const monitorInterval = setInterval(() => {
+                activeCountDuringExecution = Math.max(activeCountDuringExecution, rateLimiter.getActiveCount('workflow-d'));
+            }, 10);
+
+            // Run loop briefly - just long enough for workflow to start and suspend
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100); // Brief execution to catch suspension
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            clearInterval(monitorInterval);
+
+            // The workflow should have been active (count = 1) during suspension
+            expect(activeCountDuringExecution).toBe(1);
+
+            // Workflow should be suspended, not completed
+            const workflows = storage.getWorkflows().filter(w => w.name === 'workflow-d');
+            expect(workflows.length).toBe(1);
+            expect(workflows[0].status).toBe('waiting');
+
+            // Counter should still be 1 since workflow is suspended
+            expect(rateLimiter.getActiveCount('workflow-d')).toBe(1);
         });
     });
 
