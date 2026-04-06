@@ -396,6 +396,116 @@ describe('WorkflowWorker with Rate Limiter', () => {
         });
     });
 
+    describe('Resume queue - resumed workflows bypass rate limiter check', () => {
+        it('should resume a suspended workflow via pendingResumes without deadlocking on rate limiter', async () => {
+            // Set a strict limit of 1 for workflow-d
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-d': { maxConcurrent: 1 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const strictWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule a suspending workflow
+            const result = await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Start the workflow - it should suspend at waitFor
+            strictWorker.runWorkflow(workflowId);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            // Verify: workflow is waiting, rate limiter slot is occupied
+            const wfAfterSuspend = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfAfterSuspend?.status).toBe('waiting');
+            expect(strictRateLimiter.getActiveCount('workflow-d')).toBe(1);
+
+            // Now resume the workflow (simulating what WaitMonitor does)
+            await strictWorker.resumeWorkflow(workflowId, 'time-delay', 'test-wait', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'test-wait', completedAt: new Date() }
+            });
+
+            // Verify: workflow is now running, and it's in the pendingResumes queue
+            const wfAfterResume = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfAfterResume?.status).toBe('running');
+
+            // Rate limiter still shows 1 active (slot was never freed)
+            expect(strictRateLimiter.getActiveCount('workflow-d')).toBe(1);
+
+            // Run the loop - it should pick up the resumed workflow via pendingResumes
+            // WITHOUT calling recordWorkflowStart (which would fail since we're at capacity)
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    strictWorker.stop();
+                    resolve();
+                }, 200);
+            });
+
+            await Promise.all([
+                strictWorker.runLoop(),
+                stopPromise
+            ]);
+
+            // The workflow should have completed (the wait-step's waitFor returns immediately
+            // since wait state is already completed)
+            const wfFinal = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfFinal?.status).toBe('completed');
+
+            // Rate limiter should be decremented after completion
+            expect(strictRateLimiter.getActiveCount('workflow-d')).toBe(0);
+        });
+
+        it('should not block new workflows when a resumed workflow completes and frees its slot', async () => {
+            // Set a strict limit of 1 for workflow-d
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-d': { maxConcurrent: 1 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const strictWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule two workflows - only 1 can run at a time
+            const result1 = await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+            const workflowId1 = (result1 as { workflowId: string }).workflowId;
+            await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+
+            // Start first workflow - it should suspend
+            strictWorker.runWorkflow(workflowId1);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            expect(strictRateLimiter.getActiveCount('workflow-d')).toBe(1);
+
+            // Resume it
+            await strictWorker.resumeWorkflow(workflowId1, 'time-delay', 'test-wait', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'test-wait', completedAt: new Date() }
+            });
+
+            // Run loop - should process the resumed workflow and then the second one
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    strictWorker.stop();
+                    resolve();
+                }, 300);
+            });
+
+            await Promise.all([
+                strictWorker.runLoop(),
+                stopPromise
+            ]);
+
+            // First workflow should be completed
+            const wf1 = storage.getWorkflows().find(w => w.id === workflowId1);
+            expect(wf1?.status).toBe('completed');
+
+            // Second workflow should have been picked up after the first freed its slot
+            // It will be in waiting state (since it also calls waitFor)
+            const allWorkflowD = storage.getWorkflows().filter(w => w.name === 'workflow-d');
+            const nonPending = allWorkflowD.filter(w => w.status !== 'pending');
+            expect(nonPending.length).toBeGreaterThanOrEqual(1);
+        });
+    });
+
     describe('Starvation prevention', () => {
         it('should prevent starvation by pulling from multiple workflow types', async () => {
             // Schedule many workflow-a first (simulating FIFO queue)

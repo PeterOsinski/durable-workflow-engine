@@ -17,6 +17,7 @@ import { WorkflowHelper } from './workflow-helper';
 export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
+    private pendingResumes = new Set<string>();
     private logger: Logger;
 
     constructor(
@@ -53,28 +54,19 @@ export class WorkflowWorker {
     }
 
     private async runLoopWithRateLimiter(): Promise<void> {
-        // Find workflow types that have available capacity
-        const availableTypes = this.getWorkflowTypesWithCapacity();
-
-        if (availableTypes.length === 0) {
-            // No workflow types have capacity, wait before checking again
-            await this.sleep(this.options.loopDelayMs!);
-            return;
-        }
-
-        // Pull and start workflows one by one to ensure rate limits are respected
         let processedAny = false;
-        for (const workflowType of availableTypes) {
-            const availableSlots = this.getAvailableSlotsForType(workflowType);
-            if (availableSlots > 0) {
-                // Pull one workflow at a time and check capacity again before starting
-                const workflows = await this.storage.pullPendingWorkflows(1, workflowType);
-                if (workflows.length > 0 && this.rateLimiter!.canStartWorkflow(workflowType)) {
-                    const wf = workflows[0];
-                    this.rateLimiter!.recordWorkflowStart(wf.name);
+
+        // Process resumed workflows first - they already have rate limiter slots reserved
+        if (this.pendingResumes.size > 0) {
+            const resumeIds = Array.from(this.pendingResumes);
+            this.pendingResumes.clear();
+
+            for (const workflowId of resumeIds) {
+                const wf = await this.storage.getWorkflowInstance(workflowId);
+                if (wf && wf.status === 'running') {
                     this.activeWorkflows.add(wf.id);
                     processedAny = true;
-                    // Process workflow in background
+                    // Process resumed workflow in background - NO recordWorkflowStart since slot is already counted
                     this.processWorkflow(wf).finally(async () => {
                         this.activeWorkflows.delete(wf.id);
                         // Only decrement counter if workflow reached a final state
@@ -83,6 +75,40 @@ export class WorkflowWorker {
                             this.rateLimiter!.recordWorkflowEnd(wf.name);
                         }
                     });
+                } else {
+                    // Workflow no longer in running state (e.g., already completed/failed) - release the slot
+                    if (wf) {
+                        this.rateLimiter!.recordWorkflowEnd(wf.name);
+                    }
+                }
+            }
+        }
+
+        // Find workflow types that have available capacity for new workflows
+        const availableTypes = this.getWorkflowTypesWithCapacity();
+
+        if (availableTypes.length > 0) {
+            // Pull and start workflows one by one to ensure rate limits are respected
+            for (const workflowType of availableTypes) {
+                const availableSlots = this.getAvailableSlotsForType(workflowType);
+                if (availableSlots > 0) {
+                    // Pull one workflow at a time and check capacity again before starting
+                    const workflows = await this.storage.pullPendingWorkflows(1, workflowType);
+                    if (workflows.length > 0 && this.rateLimiter!.canStartWorkflow(workflowType)) {
+                        const wf = workflows[0];
+                        this.rateLimiter!.recordWorkflowStart(wf.name);
+                        this.activeWorkflows.add(wf.id);
+                        processedAny = true;
+                        // Process workflow in background
+                        this.processWorkflow(wf).finally(async () => {
+                            this.activeWorkflows.delete(wf.id);
+                            // Only decrement counter if workflow reached a final state
+                            const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+                            if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                                this.rateLimiter!.recordWorkflowEnd(wf.name);
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -337,6 +363,10 @@ export class WorkflowWorker {
         // Mark as running so it gets picked up by the normal processing loop (lease is expired so it will be picked up)
         await this.updateWorkflowStatusWithValidation(workflowId, 'running');
         await this.storage.extendWorkflowLease(workflowId, new Date(Date.now() - 1000)); // Expire the lease
+
+        // Add to pending resumes queue so the run loop picks it up without requiring a new rate limiter slot
+        // (the slot is already reserved from when the workflow first started)
+        this.pendingResumes.add(workflowId);
 
         this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
     }
