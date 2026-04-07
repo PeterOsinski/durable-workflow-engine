@@ -96,6 +96,10 @@ export class WorkflowWorker {
                     const workflows = await this.storage.pullPendingWorkflows(1, workflowType);
                     if (workflows.length > 0 && this.rateLimiter!.canStartWorkflow(workflowType)) {
                         const wf = workflows[0];
+                        // Skip if already being processed (e.g., picked up via pendingResumes)
+                        if (this.activeWorkflows.has(wf.id)) {
+                            continue;
+                        }
                         this.rateLimiter!.recordWorkflowStart(wf.name);
                         this.activeWorkflows.add(wf.id);
                         processedAny = true;

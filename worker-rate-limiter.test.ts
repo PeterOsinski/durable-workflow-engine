@@ -14,7 +14,8 @@ type TestRegistry = {
     'workflow-a': Workflow<{ dep: () => string }, { counter: number }>,
     'workflow-b': Workflow<{ dep: () => string }, { counter: number }>,
     'workflow-c': Workflow<{ dep: () => string }, { counter: number }>,
-    'workflow-d': Workflow<{ dep: () => string }, { counter: number }>
+    'workflow-d': Workflow<{ dep: () => string }, { counter: number }>,
+    'workflow-sequential': Workflow<{ dep: () => string }, { counter: number }>
 };
 
 describe('WorkflowWorker with Rate Limiter', () => {
@@ -106,6 +107,44 @@ describe('WorkflowWorker with Rate Limiter', () => {
             }
         }]);
         manager.registerWorkflow('workflow-d', workflowD);
+
+        // Workflow Sequential - for testing step ordering after resume
+        // Has a wait step followed by two steps that must run in order
+        const workflowSequential = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+
+        // Track concurrent execution externally (set per-test via closure)
+        workflowSequential.setSteps([
+            {
+                name: 'wait-step',
+                execute: async (ctx) => {
+                    await ctx.waitFor('time-delay', 'seq-wait', { customData: { delaySeconds: 1 } });
+                }
+            },
+            {
+                name: 'step-a',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + 1 });
+                    // Small delay to make the race condition window observable
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    await ctx.setData({ counter: ctx.getData().counter + 10 });
+                }
+            },
+            {
+                name: 'step-b',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    // This step reads the result of step-a
+                    // If running concurrently with step-a, counter will be 0 (step-a hasn't finished)
+                    // If running sequentially after step-a, counter will be 11
+                    await ctx.setData({ counter: data.counter + 100 });
+                }
+            }
+        ]);
+        manager.registerWorkflow('workflow-sequential', workflowSequential);
     };
 
     describe('Manual workflow execution', () => {
@@ -503,6 +542,68 @@ describe('WorkflowWorker with Rate Limiter', () => {
             const allWorkflowD = storage.getWorkflows().filter(w => w.name === 'workflow-d');
             const nonPending = allWorkflowD.filter(w => w.status !== 'pending');
             expect(nonPending.length).toBeGreaterThanOrEqual(1);
+        });
+    });
+
+    describe('Resumed workflow step ordering (race condition regression)', () => {
+        it('should not run steps concurrently after resuming a workflow - pendingResumes and pullPendingWorkflows must not both process the same workflow', async () => {
+            // This test reproduces a race condition where:
+            // 1. resumeWorkflow() adds workflowId to pendingResumes AND expires the lease
+            // 2. runLoopWithRateLimiter picks it up from pendingResumes (processWorkflow #1)
+            // 3. pullPendingWorkflows ALSO picks it up (status=running, lease expired) -> processWorkflow #2
+            // 4. Both processWorkflow instances pull different steps -> concurrent execution
+            //
+            // The fix: skip workflows from pullPendingWorkflows that are already in activeWorkflows
+
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-sequential': { maxConcurrent: 2 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const testWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule the workflow
+            const result = await manager.scheduleWorkflow('workflow-sequential', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Start the workflow - it should suspend at wait-step
+            testWorker.runWorkflow(workflowId);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            // Verify suspended
+            const wfSuspended = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfSuspended?.status).toBe('waiting');
+
+            // Resume the workflow
+            await testWorker.resumeWorkflow(workflowId, 'time-delay', 'seq-wait', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'seq-wait', completedAt: new Date() }
+            });
+
+            // Run the loop - this is where the race condition would occur
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    testWorker.stop();
+                    resolve();
+                }, 500);
+            });
+
+            await Promise.all([
+                testWorker.runLoop(),
+                stopPromise
+            ]);
+
+            // Check workflow completed
+            const wfFinal = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfFinal?.status).toBe('completed');
+
+            // THE KEY ASSERTION: If steps ran sequentially:
+            //   step-a: setData(0+1=1), then setData(0+10=10) [getData() returns snapshot from step start]
+            //   step-b: reads counter=10 from DB, setData(10+100=110)
+            // If step-b ran concurrently with step-a (race condition), step-b would read counter=0
+            // and set counter=100, then step-a would overwrite with counter=10
+            // So final counter would be 10 (step-a's last write wins) instead of 110
+            expect(wfFinal?.data).toEqual({ counter: 110 });
         });
     });
 
