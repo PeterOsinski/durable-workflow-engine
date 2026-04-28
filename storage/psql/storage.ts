@@ -941,7 +941,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         // Validate limit parameter
-        if (!Number.isInteger(limit) || limit <= 0 || limit > 10000) {
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 100000) {
             throw new Error('Invalid limit parameter');
         }
 
