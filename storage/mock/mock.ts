@@ -298,6 +298,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
     // Group management methods
     async createWorkflowGroup(name?: string, waitingWorkflowId?: string): Promise<string> {
         const id = `group-${this.groupIdCounter++}`;
+        const now = new Date();
         this.groups.push({
             id,
             name,
@@ -305,7 +306,9 @@ export class MockWorkflowStorage implements WorkflowStorage {
             completedTasks: 0,
             failedTasks: 0,
             waitingWorkflowId,
-            status: 'active'
+            status: 'active',
+            createdAt: now,
+            updatedAt: now
         });
         return id;
     }
@@ -493,6 +496,41 @@ export class MockWorkflowStorage implements WorkflowStorage {
             }
         }
         return pending;
+    }
+
+    // Data cleanup methods
+    async deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        const toDelete = this.workflows
+            .filter(w => w.status === 'completed' && w.finishedAt && w.finishedAt < olderThan)
+            .slice(0, limit);
+
+        const idsToDelete = new Set(toDelete.map(w => w.id));
+        this.workflows = this.workflows.filter(w => !idsToDelete.has(w.id));
+
+        return { deletedCount: toDelete.length };
+    }
+
+    async deleteOrphanedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        const groupIdsWithMembers = new Set(this.groupMembers.map(m => m.groupId));
+        const toDelete = this.groups
+            .filter(g => !groupIdsWithMembers.has(g.id) && g.updatedAt < olderThan)
+            .slice(0, limit);
+
+        const idsToDelete = new Set(toDelete.map(g => g.id));
+        this.groups = this.groups.filter(g => !idsToDelete.has(g.id));
+
+        return { deletedCount: toDelete.length };
+    }
+
+    async deleteCompletedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        const toDelete = this.groups
+            .filter(g => g.status === 'completed' && g.updatedAt < olderThan)
+            .slice(0, limit);
+
+        const idsToDelete = new Set(toDelete.map(g => g.id));
+        this.groups = this.groups.filter(g => !idsToDelete.has(g.id));
+
+        return { deletedCount: toDelete.length };
     }
 
 }

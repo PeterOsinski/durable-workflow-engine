@@ -26,7 +26,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         this.initialized = true;
     }
 
-    private async executeQuery(queryText: string, params?: any[]) {
+    protected async executeQuery(queryText: string, params?: any[]) {
         const startTime = Date.now();
         try {
             const result = await this.pool.query(queryText, params);
@@ -671,7 +671,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.executeQuery(
-            'SELECT id, name, total_tasks, completed_tasks, failed_tasks, waiting_workflow_id, status FROM workflow_groups WHERE id = $1',
+            'SELECT id, name, total_tasks, completed_tasks, failed_tasks, waiting_workflow_id, status, created_at, updated_at FROM workflow_groups WHERE id = $1',
             [groupId]
         );
 
@@ -687,7 +687,9 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             completedTasks: row.completed_tasks,
             failedTasks: row.failed_tasks,
             waitingWorkflowId: row.waiting_workflow_id,
-            status: row.status
+            status: row.status,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at
         };
     }
 
@@ -932,5 +934,76 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 nextCheckAt: row.options?.nextCheckAt ? new Date(row.options.nextCheckAt) : undefined
             },
         }));
+    }
+
+    // Data cleanup methods
+    async deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        await this.initialize();
+
+        // Validate limit parameter
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 10000) {
+            throw new Error('Invalid limit parameter');
+        }
+
+        // Use CTE to limit the rows to delete
+        const result = await this.executeQuery(
+            `WITH rows_to_delete AS (
+                SELECT id FROM workflow_instances
+                WHERE status = $1 AND finished_at < $2
+                LIMIT ${limit}
+            )
+            DELETE FROM workflow_instances
+            WHERE id IN (SELECT id FROM rows_to_delete)`,
+            ['completed', olderThan]
+        );
+
+        return { deletedCount: result.rowCount || 0 };
+    }
+
+    async deleteOrphanedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        await this.initialize();
+
+        // Validate limit parameter
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 10000) {
+            throw new Error('Invalid limit parameter');
+        }
+
+        // Delete workflow groups that have no members (orphaned groups) and are older than the cutoff
+        const result = await this.executeQuery(
+            `WITH rows_to_delete AS (
+                SELECT id FROM workflow_groups
+                WHERE id NOT IN (
+                    SELECT DISTINCT group_id FROM workflow_group_members
+                ) AND updated_at < $1
+                LIMIT ${limit}
+            )
+            DELETE FROM workflow_groups
+            WHERE id IN (SELECT id FROM rows_to_delete)`,
+            [olderThan]
+        );
+
+        return { deletedCount: result.rowCount || 0 };
+    }
+
+    async deleteCompletedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }> {
+        await this.initialize();
+
+        // Validate limit parameter
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 10000) {
+            throw new Error('Invalid limit parameter');
+        }
+
+        const result = await this.executeQuery(
+            `WITH rows_to_delete AS (
+                SELECT id FROM workflow_groups
+                WHERE status = $1 AND updated_at < $2
+                LIMIT ${limit}
+            )
+            DELETE FROM workflow_groups
+            WHERE id IN (SELECT id FROM rows_to_delete)`,
+            ['completed', olderThan]
+        );
+
+        return { deletedCount: result.rowCount || 0 };
     }
 }

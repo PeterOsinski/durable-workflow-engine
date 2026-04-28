@@ -1529,6 +1529,240 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(result.total).toBe(1);
             });
         });
+
+        describe('Data Cleanup Methods', () => {
+            describe('deleteCompletedWorkflowsOlderThan', () => {
+                it('should delete completed workflows older than specified date', async () => {
+                    const oldDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 60); // 60 days ago
+                    const recentDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 10); // 10 days ago
+
+                    // Create old completed workflow
+                    const { workflowId: oldWorkflowId } = await storage.scheduleWorkflowWithSteps('old-workflow', { data: 'old' }, [], undefined);
+                    await storage.updateWorkflowStatus(oldWorkflowId, 'completed');
+                    // For PostgreSQL, we need to update the finished_at in the database
+                    // For mock, we can set it on the returned object
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        // Update finished_at directly in database for PostgreSQL
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_instances SET finished_at = $1 WHERE id = $2',
+                            [oldDate, oldWorkflowId]
+                        );
+                    } else {
+                        // For mock, set it on the returned object
+                        const oldWorkflow = await storage.getWorkflowInstance(oldWorkflowId);
+                        if (oldWorkflow) {
+                            oldWorkflow.finishedAt = oldDate;
+                        }
+                    }
+
+                    // Create recent completed workflow
+                    const { workflowId: recentWorkflowId } = await storage.scheduleWorkflowWithSteps('recent-workflow', { data: 'recent' }, [], undefined);
+                    await storage.updateWorkflowStatus(recentWorkflowId, 'completed');
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        // Update finished_at directly in database for PostgreSQL
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_instances SET finished_at = $1 WHERE id = $2',
+                            [recentDate, recentWorkflowId]
+                        );
+                    } else {
+                        // For mock, set it on the returned object
+                        const recentWorkflow = await storage.getWorkflowInstance(recentWorkflowId);
+                        if (recentWorkflow) {
+                            recentWorkflow.finishedAt = recentDate;
+                        }
+                    }
+
+                    // Create pending workflow (should not be deleted)
+                    const { workflowId: pendingWorkflowId } = await storage.scheduleWorkflowWithSteps('pending-workflow', { data: 'pending' }, [], undefined);
+
+                    const cutoff = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30); // 30 days ago
+                    const result = await storage.deleteCompletedWorkflowsOlderThan(cutoff, 1000);
+
+                    expect(result.deletedCount).toBe(1);
+
+                    // Verify old workflow is deleted
+                    const deletedWorkflow = await storage.getWorkflowInstance(oldWorkflowId);
+                    expect(deletedWorkflow).toBeNull();
+
+                    // Verify recent and pending workflows still exist
+                    const remainingRecent = await storage.getWorkflowInstance(recentWorkflowId);
+                    expect(remainingRecent).not.toBeNull();
+
+                    const remainingPending = await storage.getWorkflowInstance(pendingWorkflowId);
+                    expect(remainingPending).not.toBeNull();
+                });
+
+                it('should respect the limit parameter', async () => {
+                    const oldDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 60); // 60 days ago
+
+                    // Create multiple old completed workflows
+                    for (let i = 0; i < 5; i++) {
+                        const { workflowId } = await storage.scheduleWorkflowWithSteps(`old-workflow-${i}`, { data: `old-${i}` }, [], undefined);
+                        await storage.updateWorkflowStatus(workflowId, 'completed');
+                        // For PostgreSQL, we need to update the finished_at in the database
+                        // For mock, we can set it on the returned object
+                        if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                            // Update finished_at directly in database for PostgreSQL
+                            await (storage as any).executeQuery(
+                                'UPDATE workflow_instances SET finished_at = $1 WHERE id = $2',
+                                [oldDate, workflowId]
+                            );
+                        } else {
+                            // For mock, set it on the returned object
+                            const workflow = await storage.getWorkflowInstance(workflowId);
+                            if (workflow) {
+                                workflow.finishedAt = oldDate;
+                            }
+                        }
+                    }
+
+                    const cutoff = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30); // 30 days ago
+                    const result = await storage.deleteCompletedWorkflowsOlderThan(cutoff, 2);
+
+                    expect(result.deletedCount).toBe(2);
+                });
+            });
+
+            describe('deleteOrphanedWorkflowGroupsOlderThan', () => {
+                it('should delete orphaned workflow groups older than specified date', async () => {
+                    const oldDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 60); // 60 days ago
+                    const recentDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 10); // 10 days ago
+
+                    // Create orphaned old group (no members)
+                    const oldGroupId = await storage.createWorkflowGroup('old-group');
+                    // For PostgreSQL, we need to update the updated_at in the database
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET updated_at = $1 WHERE id = $2',
+                            [oldDate, oldGroupId]
+                        );
+                    } else {
+                        // For mock, set it on the returned object
+                        const oldGroup = await storage.getWorkflowGroup(oldGroupId);
+                        if (oldGroup) {
+                            oldGroup.updatedAt = oldDate;
+                        }
+                    }
+
+                    // Create orphaned recent group
+                    const recentGroupId = await storage.createWorkflowGroup('recent-group');
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET updated_at = $1 WHERE id = $2',
+                            [recentDate, recentGroupId]
+                        );
+                    } else {
+                        const recentGroup = await storage.getWorkflowGroup(recentGroupId);
+                        if (recentGroup) {
+                            recentGroup.updatedAt = recentDate;
+                        }
+                    }
+
+                    // Create group with members (should not be deleted)
+                    const memberGroupId = await storage.createWorkflowGroup('member-group');
+                    const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);
+                    await storage.addWorkflowToGroup(memberGroupId, workflowId);
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET updated_at = $1 WHERE id = $2',
+                            [oldDate, memberGroupId]
+                        );
+                    } else {
+                        const memberGroup = await storage.getWorkflowGroup(memberGroupId);
+                        if (memberGroup) {
+                            memberGroup.updatedAt = oldDate;
+                        }
+                    }
+
+                    const cutoff = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30); // 30 days ago
+                    const result = await storage.deleteOrphanedWorkflowGroupsOlderThan(cutoff, 100);
+
+                    expect(result.deletedCount).toBe(1);
+
+                    // Verify old orphaned group is deleted
+                    const deletedGroup = await storage.getWorkflowGroup(oldGroupId);
+                    expect(deletedGroup).toBeNull();
+
+                    // Verify recent orphaned group still exists
+                    const remainingRecent = await storage.getWorkflowGroup(recentGroupId);
+                    expect(remainingRecent).not.toBeNull();
+
+                    // Verify group with members still exists
+                    const remainingMember = await storage.getWorkflowGroup(memberGroupId);
+                    expect(remainingMember).not.toBeNull();
+                });
+            });
+
+            describe('deleteCompletedWorkflowGroupsOlderThan', () => {
+                it('should delete completed workflow groups older than specified date', async () => {
+                    const oldDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 60); // 60 days ago
+                    const recentDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 10); // 10 days ago
+
+                    // Create old completed group
+                    const oldGroupId = await storage.createWorkflowGroup('old-completed-group');
+                    // For PostgreSQL, we need to update the status and updated_at in the database
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET status = $1, updated_at = $2 WHERE id = $3',
+                            ['completed', oldDate, oldGroupId]
+                        );
+                    } else {
+                        // For mock, set it on the returned object
+                        const oldGroup = await storage.getWorkflowGroup(oldGroupId);
+                        if (oldGroup) {
+                            oldGroup.status = 'completed';
+                            oldGroup.updatedAt = oldDate;
+                        }
+                    }
+
+                    // Create recent completed group
+                    const recentGroupId = await storage.createWorkflowGroup('recent-completed-group');
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET status = $1, updated_at = $2 WHERE id = $3',
+                            ['completed', recentDate, recentGroupId]
+                        );
+                    } else {
+                        const recentGroup = await storage.getWorkflowGroup(recentGroupId);
+                        if (recentGroup) {
+                            recentGroup.status = 'completed';
+                            recentGroup.updatedAt = recentDate;
+                        }
+                    }
+
+                    // Create active group (should not be deleted)
+                    const activeGroupId = await storage.createWorkflowGroup('active-group');
+                    if (storage.constructor.name === 'PsqlWorkflowStorage') {
+                        await (storage as any).executeQuery(
+                            'UPDATE workflow_groups SET updated_at = $1 WHERE id = $2',
+                            [oldDate, activeGroupId]
+                        );
+                    } else {
+                        const activeGroup = await storage.getWorkflowGroup(activeGroupId);
+                        if (activeGroup) {
+                            activeGroup.updatedAt = oldDate;
+                        }
+                    }
+
+                    const cutoff = new Date(Date.now() - 1000 * 60 * 60 * 24 * 30); // 30 days ago
+                    const result = await storage.deleteCompletedWorkflowGroupsOlderThan(cutoff, 100);
+
+                    expect(result.deletedCount).toBe(1);
+
+                    // Verify old completed group is deleted
+                    const deletedGroup = await storage.getWorkflowGroup(oldGroupId);
+                    expect(deletedGroup).toBeNull();
+
+                    // Verify recent completed group still exists
+                    const remainingRecent = await storage.getWorkflowGroup(recentGroupId);
+                    expect(remainingRecent).not.toBeNull();
+
+                    // Verify active group still exists
+                    const remainingActive = await storage.getWorkflowGroup(activeGroupId);
+                    expect(remainingActive).not.toBeNull();
+                });
+            });
+        });
     });
 }
 

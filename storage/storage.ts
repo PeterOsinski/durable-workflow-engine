@@ -9,6 +9,8 @@ export interface WorkflowGroup {
     failedTasks: number;
     waitingWorkflowId?: string;
     status: 'active' | 'completed' | 'failed';
+    createdAt: Date;
+    updatedAt: Date;
 }
 
 export interface WorkflowStorage {
@@ -57,5 +59,10 @@ export interface WorkflowStorage {
     deleteWaitState(workflowId: string): Promise<void>;
     deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void>;
     getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>>;
+
+    // Data cleanup methods
+    deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
+    deleteOrphanedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
+    deleteCompletedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
 
 }
