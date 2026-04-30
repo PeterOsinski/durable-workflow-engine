@@ -720,6 +720,45 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
         });
 
+        describe('getWorkflowInstancesByTraceId', () => {
+            it('should return workflows with matching traceId', async () => {
+                const traceId = randomUUID();
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { traceId });
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], { traceId });
+                const { workflowId: workflowId3 } = await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined); // No traceId
+
+                const result = await storage.getWorkflowInstancesByTraceId(traceId);
+
+                expect(result).toHaveLength(2);
+                const resultIds = result.map(w => w.id).sort();
+                expect(resultIds).toEqual([workflowId1, workflowId2].sort());
+                expect(result.every(w => w.traceId === traceId)).toBe(true);
+            });
+
+            it('should return empty array when no workflows match traceId', async () => {
+                const traceId = randomUUID();
+                const result = await storage.getWorkflowInstancesByTraceId(traceId);
+                expect(result).toEqual([]);
+            });
+
+            it('should return all workflows with the same traceId', async () => {
+                const traceId1 = randomUUID();
+                const traceId2 = randomUUID();
+
+                const { workflowId: workflowId1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { traceId: traceId1 });
+                const { workflowId: workflowId2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], { traceId: traceId1 });
+                const { workflowId: workflowId3 } = await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], { traceId: traceId2 });
+
+                const result1 = await storage.getWorkflowInstancesByTraceId(traceId1);
+                expect(result1).toHaveLength(2);
+                expect(result1.map(w => w.id).sort()).toEqual([workflowId1, workflowId2].sort());
+
+                const result2 = await storage.getWorkflowInstancesByTraceId(traceId2);
+                expect(result2).toHaveLength(1);
+                expect(result2[0].id).toBe(workflowId3);
+            });
+        });
+
         describe('lease extension methods', () => {
             it('should extend workflow lease', async () => {
                 const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);

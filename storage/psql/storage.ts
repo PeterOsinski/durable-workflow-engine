@@ -142,24 +142,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 );
             }
 
-            return result.rows.map(row => ({
-                id: row.id,
-                name: row.name,
-                status: 'running' as WorkflowStatus,
-                data: row.data,
-                statusMessages: row.status_messages || undefined,
-                statusData: row.status_data || undefined,
-                retryCount: row.retry_count,
-                retryDelayMs: row.retry_delay_ms,
-                customId: row.custom_id || undefined,
-                executeAfter: row.execute_after || undefined,
-                traceId: row.trace_id || undefined,
-                leasedUntil: row.leased_until || undefined,
-                createdAt: row.created_at,
-                updatedAt: row.updated_at,
-                startedAt: row.started_at || undefined,
-                finishedAt: row.finished_at || undefined
-            }));
+            return result.rows.map(row => (this.mapRowToWorkflow(row, 'running')));
         });
     }
 
@@ -314,25 +297,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
-
-
-    async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
-        await this.initialize();
-
-        const result = await this.executeQuery(
-            'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at FROM workflow_instances WHERE id = $1',
-            [workflowId]
-        );
-
-        if (result.rows.length === 0) {
-            return null;
-        }
-
-        const row = result.rows[0];
+    private mapRowToWorkflow(row: any, status?: WorkflowStatus): WorkflowInstance {
         return {
             id: row.id,
             name: row.name,
-            status: row.status as WorkflowStatus,
+            status: status || row.status as WorkflowStatus,
             data: row.data,
             statusMessages: row.status_messages || undefined,
             statusData: row.status_data || undefined,
@@ -346,7 +315,38 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             updatedAt: row.updated_at,
             startedAt: row.started_at || undefined,
             finishedAt: row.finished_at || undefined
-        };
+        }
+    }
+
+    private workflowInstanceSelect(): string {
+        return 'id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at'
+    }
+
+    async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
+        await this.initialize();
+
+        const result = await this.executeQuery(
+            'SELECT ' + this.workflowInstanceSelect() + ' FROM workflow_instances WHERE id = $1',
+            [workflowId]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const row = result.rows[0];
+        return this.mapRowToWorkflow(row);
+    }
+
+    async getWorkflowInstancesByTraceId(traceId: string): Promise<WorkflowInstance[]> {
+        await this.initialize();
+
+        const result = await this.executeQuery(
+            'SELECT ' + this.workflowInstanceSelect() + ' FROM workflow_instances WHERE trace_id = $1',
+            [traceId]
+        );
+
+        return result.rows.map(row => (this.mapRowToWorkflow(row)));
     }
 
     async findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null> {
@@ -356,7 +356,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             return null;
         }
 
-        let query = 'SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at FROM workflow_instances WHERE ';
+        let query = 'SELECT ' + this.workflowInstanceSelect() + ' FROM workflow_instances WHERE ';
         const params: any[] = [];
         const conditions: string[] = [];
 
@@ -379,24 +379,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
 
         const row = result.rows[0];
-        return {
-            id: row.id,
-            name: row.name,
-            status: row.status as WorkflowStatus,
-            data: row.data,
-            statusMessages: row.status_messages || undefined,
-            statusData: row.status_data || undefined,
-            retryCount: row.retry_count,
-            retryDelayMs: row.retry_delay_ms,
-            customId: row.custom_id || undefined,
-            executeAfter: row.execute_after || undefined,
-            traceId: row.trace_id || undefined,
-            leasedUntil: row.leased_until || undefined,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-            startedAt: row.started_at || undefined,
-            finishedAt: row.finished_at || undefined
-        };
+        return this.mapRowToWorkflow(row);
     }
 
     async listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }> {
@@ -438,7 +421,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
         // Get workflows with pagination
         const selectQuery = `
-            SELECT id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at
+            SELECT ${this.workflowInstanceSelect()}
             FROM workflow_instances
             ${whereClause}
             ORDER BY created_at DESC
@@ -448,24 +431,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         params.push(limit, offset);
         const result = await this.executeQuery(selectQuery, params);
 
-        const workflows = result.rows.map(row => ({
-            id: row.id,
-            name: row.name,
-            status: row.status as WorkflowStatus,
-            data: row.data,
-            statusMessages: row.status_messages || undefined,
-            statusData: row.status_data || undefined,
-            retryCount: row.retry_count,
-            retryDelayMs: row.retry_delay_ms,
-            customId: row.custom_id || undefined,
-            executeAfter: row.execute_after || undefined,
-            traceId: row.trace_id || undefined,
-            leasedUntil: row.leased_until || undefined,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-            startedAt: row.started_at || undefined,
-            finishedAt: row.finished_at || undefined
-        }));
+        const workflows = result.rows.map(row => (this.mapRowToWorkflow(row)));
 
         return { workflows, total };
     }
@@ -521,7 +487,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.initialize();
 
         const result = await this.executeQuery(
-            'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, created_at, updated_at, started_at, finished_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
+            'SELECT id, workflow_id, step_name, status, data, status_messages, status_data, retry_count, retry_delay_ms, retry_after, order_index, created_at, updated_at, started_at, finished_at FROM step_instances WHERE workflow_id = $1 AND step_name = $2',
             [workflowId, stepName]
         );
 
@@ -702,24 +668,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             WHERE wgm.group_id = $1
         `, [groupId]);
 
-        return result.rows.map(row => ({
-            id: row.id,
-            name: row.name,
-            status: row.status as WorkflowStatus,
-            data: row.data,
-            statusMessages: row.status_messages || undefined,
-            statusData: row.status_data || undefined,
-            retryCount: row.retry_count,
-            retryDelayMs: row.retry_delay_ms,
-            customId: row.custom_id || undefined,
-            executeAfter: row.execute_after || undefined,
-            traceId: row.trace_id || undefined,
-            leasedUntil: row.leased_until || undefined,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-            startedAt: row.started_at || undefined,
-            finishedAt: row.finished_at || undefined
-        }));
+        return result.rows.map(row => (this.mapRowToWorkflow(row)));
     }
 
     async setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void> {
