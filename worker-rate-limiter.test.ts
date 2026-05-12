@@ -553,7 +553,9 @@ describe('WorkflowWorker with Rate Limiter', () => {
             // 3. pullPendingWorkflows ALSO picks it up (status=running, lease expired) -> processWorkflow #2
             // 4. Both processWorkflow instances pull different steps -> concurrent execution
             //
-            // The fix: skip workflows from pullPendingWorkflows that are already in activeWorkflows
+            // The fix: resumeWorkflow() adds workflowId to activeWorkflows BEFORE DB state changes,
+            // so pullPendingWorkflows skips it. Additionally, processWorkflow() has a processingWorkflows
+            // guard as a safety net to detect and prevent duplicate concurrent processing.
 
             const strictLimits: WorkflowRateLimits<TestRegistry> = {
                 'workflow-sequential': { maxConcurrent: 2 }
@@ -580,7 +582,10 @@ describe('WorkflowWorker with Rate Limiter', () => {
                 result: { type: 'time-delay', delayId: 'seq-wait', completedAt: new Date() }
             });
 
-            // Run the loop - this is where the race condition would occur
+            // Verify: resumeWorkflow immediately marks workflow as active to prevent race condition
+            expect((testWorker as any).activeWorkflows.has(workflowId)).toBe(true);
+
+            // Run the loop - this is where the race condition would occur without the fix
             const stopPromise = new Promise<void>((resolve) => {
                 setTimeout(() => {
                     testWorker.stop();
@@ -604,6 +609,87 @@ describe('WorkflowWorker with Rate Limiter', () => {
             // and set counter=100, then step-a would overwrite with counter=10
             // So final counter would be 10 (step-a's last write wins) instead of 110
             expect(wfFinal?.data).toEqual({ counter: 110 });
+        });
+
+        it('should add workflowId to activeWorkflows in resumeWorkflow before DB state changes', async () => {
+            // This test verifies the fix for the race condition:
+            // resumeWorkflow() must add the workflowId to activeWorkflows BEFORE
+            // changing the DB state (status=running, expired lease) which would make
+            // the workflow eligible for pickup by pullPendingWorkflows.
+
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-sequential': { maxConcurrent: 2 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const testWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule the workflow
+            const result = await manager.scheduleWorkflow('workflow-sequential', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Start the workflow - it should suspend at wait-step
+            testWorker.runWorkflow(workflowId);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            // Verify suspended and NOT in activeWorkflows (runWorkflow removes it after suspension)
+            const wfSuspended = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfSuspended?.status).toBe('waiting');
+            expect((testWorker as any).activeWorkflows.has(workflowId)).toBe(false);
+
+            // Resume the workflow
+            await testWorker.resumeWorkflow(workflowId, 'time-delay', 'seq-wait', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'seq-wait', completedAt: new Date() }
+            });
+
+            // CRITICAL: After resumeWorkflow, the workflow should be in activeWorkflows
+            // This prevents pullPendingWorkflows from also picking it up
+            expect((testWorker as any).activeWorkflows.has(workflowId)).toBe(true);
+
+            // Also verify it's in pendingResumes
+            expect((testWorker as any).pendingResumes.has(workflowId)).toBe(true);
+
+            // The workflow status should be running with expired lease in DB
+            const wfAfterResume = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfAfterResume?.status).toBe('running');
+        });
+
+        it('should detect and prevent duplicate processWorkflow calls via processingWorkflows guard', async () => {
+            // This test verifies the safety net: if somehow two processWorkflow() calls
+            // are made for the same workflow, the second one should bail out with an error log.
+
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-sequential': { maxConcurrent: 2 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const testWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule the workflow
+            const result = await manager.scheduleWorkflow('workflow-sequential', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Get the workflow instance
+            const wf = await storage.getWorkflowInstance(workflowId);
+            wf!.status = 'running';
+
+            // Spy on logger to detect the duplicate processing log
+            const loggerSpy = vi.spyOn((testWorker as any).logger, 'error');
+
+            // Call processWorkflow twice concurrently
+            const promise1 = (testWorker as any).processWorkflow(wf);
+            const promise2 = (testWorker as any).processWorkflow(wf);
+
+            await Promise.all([promise1, promise2]);
+
+            // The second call should have logged the duplicate detection error
+            const duplicateLogCall = loggerSpy.mock.calls.find(
+                (call: any[]) => typeof call[0] === 'string' && call[0].includes('DUPLICATE WORKFLOW PROCESSING DETECTED')
+            );
+            expect(duplicateLogCall).toBeDefined();
+
+            loggerSpy.mockRestore();
         });
     });
 

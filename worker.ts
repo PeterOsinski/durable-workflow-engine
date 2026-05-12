@@ -17,6 +17,7 @@ import { WorkflowHelper } from './workflow-helper';
 export class WorkflowWorker {
     private running = true;
     private activeWorkflows = new Set<string>();
+    private processingWorkflows = new Set<string>();
     private pendingResumes = new Set<string>();
     private logger: Logger;
 
@@ -65,6 +66,9 @@ export class WorkflowWorker {
                 const wf = await this.storage.getWorkflowInstance(workflowId);
                 if (wf && wf.status === 'running') {
                     this.activeWorkflows.add(wf.id);
+                    // Extend lease immediately to prevent other workers from picking up this workflow
+                    const leasedUntil = new Date(Date.now() + this.options.leaseDurationMs!);
+                    await this.storage.extendWorkflowLease(wf.id, leasedUntil);
                     processedAny = true;
                     // Process resumed workflow in background - NO recordWorkflowStart since slot is already counted
                     this.processWorkflow(wf).finally(async () => {
@@ -166,15 +170,41 @@ export class WorkflowWorker {
     }
 
     private async runLoopWithGlobalConcurrency(): Promise<void> {
+        // Process resumed workflows first (same as rate limiter path)
+        if (this.pendingResumes.size > 0) {
+            const resumeIds = Array.from(this.pendingResumes);
+            this.pendingResumes.clear();
+
+            for (const workflowId of resumeIds) {
+                const wf = await this.storage.getWorkflowInstance(workflowId);
+                if (wf && wf.status === 'running') {
+                    this.activeWorkflows.add(wf.id);
+                    // Extend lease immediately to prevent other workers from picking up this workflow
+                    const leasedUntil = new Date(Date.now() + this.options.leaseDurationMs!);
+                    await this.storage.extendWorkflowLease(wf.id, leasedUntil);
+                    // Process resumed workflow in background
+                    this.processWorkflow(wf).finally(() => {
+                        this.activeWorkflows.delete(wf.id);
+                    });
+                }
+            }
+        }
+
         // Calculate how many workflows we can start based on concurrency limit
         const availableSlots = this.options.concurrency - this.activeWorkflows.size;
         if (availableSlots > 0) {
             const workflows = await this.storage.pullPendingWorkflows(availableSlots);
 
             for (const wf of workflows) {
+                // Skip if already being processed (e.g., picked up via pendingResumes)
+                if (this.activeWorkflows.has(wf.id)) {
+                    continue;
+                }
                 this.activeWorkflows.add(wf.id);
                 // Process workflow in background
-                this.processWorkflow(wf).finally(() => this.activeWorkflows.delete(wf.id));
+                this.processWorkflow(wf).finally(() => {
+                    this.activeWorkflows.delete(wf.id);
+                });
             }
 
             // If we couldn't fill all available slots, wait before checking again
@@ -347,6 +377,13 @@ export class WorkflowWorker {
             return; // Not waiting for this trigger
         }
 
+        // IMPORTANT: Mark as active BEFORE any DB state changes that make the workflow eligible for pickup.
+        // This prevents a race condition where runLoopWithRateLimiter's pullPendingWorkflows could also
+        // pick up this workflow (status=running, expired lease) while we're about to process it via pendingResumes.
+        // Without this guard, two concurrent processWorkflow() calls could run for the same workflow,
+        // each pulling different steps and breaking sequential step execution.
+        this.activeWorkflows.add(workflowId);
+
         // Store result in wait state instead of workflow data
         await this.storage.updateWaitState(workflowId, {
             status: 'completed',
@@ -376,6 +413,18 @@ export class WorkflowWorker {
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
+        // Safety net: detect duplicate concurrent processing of the same workflow.
+        // This should never happen if the activeWorkflows guard works correctly, but if it does,
+        // log an error and bail out to prevent concurrent step execution within the same workflow.
+        if (this.processingWorkflows.has(wf.id)) {
+            this.logger.error("DUPLICATE WORKFLOW PROCESSING DETECTED - workflow is already being processed, skipping to prevent concurrent step execution", {
+                workflowId: wf.id,
+                workflowName: wf.name
+            });
+            return;
+        }
+        this.processingWorkflows.add(wf.id);
+
         // Ensure workflow is in running state and started_at is set
         if (wf.status !== 'running') {
             await this.storage.updateWorkflowStatus(wf.id, 'running');
@@ -451,6 +500,8 @@ export class WorkflowWorker {
             await this.storage.updateWorkflowStatusMessage(wf.id, errorMessage, { stack: (error as Error).stack });
             await this.storage.updateWorkflowStatus(wf.id, 'failed');
         } finally {
+            // Remove from processing tracking
+            this.processingWorkflows.delete(wf.id);
             // Clear heartbeat timer
             clearInterval(heartbeatTimer);
 
