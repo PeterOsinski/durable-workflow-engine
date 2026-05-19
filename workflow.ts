@@ -88,6 +88,7 @@ export interface StepInstance {
     leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;
+    orderIndex: number;
     startedAt?: Date;
     finishedAt?: Date;
 }

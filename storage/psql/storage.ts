@@ -253,6 +253,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 retryAfter: row.retry_after,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at,
+                orderIndex: row.order_index,
                 startedAt: row.started_at || undefined,
                 finishedAt: row.finished_at || undefined
             }));
@@ -509,6 +510,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryAfter: row.retry_after,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
+            orderIndex: row.order_index,
             startedAt: row.started_at || undefined,
             finishedAt: row.finished_at || undefined
         };
@@ -542,6 +544,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             retryAfter: row.retry_after,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
+            orderIndex: row.order_index,
             startedAt: row.started_at || undefined,
             finishedAt: row.finished_at || undefined
         }));
