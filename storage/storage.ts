@@ -46,6 +46,10 @@ export interface WorkflowStorage {
     setGroupWaitingWorkflow(groupId: string, workflowId: string | null): Promise<void>;
     getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]>;
 
+    getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>>;
+
+    getStepStatusCounts(workflowName: string, dateFrom: Date, dateTo: Date): Promise<Array<{ stepName: string; status: string; count: number }>>;
+
     // Time delay management
     createTimeDelay(delay: { id: string; workflowId: string; completionTime: Date; createdAt: Date }): Promise<void>;
     getTimeDelay(delayId: string): Promise<{ id: string; workflowId: string; completionTime: Date; createdAt: Date } | null>;

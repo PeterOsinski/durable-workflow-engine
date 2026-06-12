@@ -437,6 +437,37 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return { workflows, total };
     }
 
+    async getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>> {
+        await this.initialize();
+
+        const query = `
+            SELECT name, status, COUNT(*)::int as count
+            FROM workflow_instances
+            WHERE created_at >= $1 AND created_at <= $2
+            GROUP BY name, status
+            ORDER BY name, status
+        `;
+
+        const result = await this.executeQuery(query, [dateFrom, dateTo]);
+        return result.rows;
+    }
+
+    async getStepStatusCounts(workflowName: string, dateFrom: Date, dateTo: Date): Promise<Array<{ stepName: string; status: string; count: number }>> {
+        await this.initialize();
+
+        const query = `
+            SELECT si.step_name as "stepName", si.status, COUNT(*)::int as count
+            FROM step_instances si
+            JOIN workflow_instances wi ON si.workflow_id = wi.id
+            WHERE wi.name = $1 AND wi.created_at >= $2 AND wi.created_at <= $3
+            GROUP BY si.step_name, si.status
+            ORDER BY si.step_name, si.status
+        `;
+
+        const result = await this.executeQuery(query, [workflowName, dateFrom, dateTo]);
+        return result.rows;
+    }
+
     async updateWorkflowError(workflowId: string, errorMessage?: string, errorDetails?: string): Promise<void> {
         await this.initialize();
 

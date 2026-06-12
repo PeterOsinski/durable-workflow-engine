@@ -270,6 +270,61 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return { workflows, total };
     }
 
+    async getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>> {
+        const filtered = this.workflows.filter(w =>
+            w.createdAt >= dateFrom && w.createdAt <= dateTo
+        );
+
+        const groupMap = new Map<string, Map<string, number>>();
+        for (const wf of filtered) {
+            let statusMap = groupMap.get(wf.name);
+            if (!statusMap) {
+                statusMap = new Map<string, number>();
+                groupMap.set(wf.name, statusMap);
+            }
+            statusMap.set(wf.status, (statusMap.get(wf.status) || 0) + 1);
+        }
+
+        const result: Array<{ name: string; status: string; count: number }> = [];
+        for (const [name, statusMap] of groupMap) {
+            for (const [status, count] of statusMap) {
+                result.push({ name, status, count });
+            }
+        }
+
+        result.sort((a, b) => a.name.localeCompare(b.name) || a.status.localeCompare(b.status));
+        return result;
+    }
+
+    async getStepStatusCounts(workflowName: string, dateFrom: Date, dateTo: Date): Promise<Array<{ stepName: string; status: string; count: number }>> {
+        const workflowIds = this.workflows
+            .filter(w => w.name === workflowName && w.createdAt >= dateFrom && w.createdAt <= dateTo)
+            .map(w => w.id);
+
+        const workflowIdSet = new Set(workflowIds);
+        const filteredSteps = this.steps.filter(s => workflowIdSet.has(s.workflowId));
+
+        const groupMap = new Map<string, Map<string, number>>();
+        for (const step of filteredSteps) {
+            let statusMap = groupMap.get(step.stepName);
+            if (!statusMap) {
+                statusMap = new Map<string, number>();
+                groupMap.set(step.stepName, statusMap);
+            }
+            statusMap.set(step.status, (statusMap.get(step.status) || 0) + 1);
+        }
+
+        const result: Array<{ stepName: string; status: string; count: number }> = [];
+        for (const [stepName, statusMap] of groupMap) {
+            for (const [status, count] of statusMap) {
+                result.push({ stepName, status, count });
+            }
+        }
+
+        result.sort((a, b) => a.stepName.localeCompare(b.stepName) || a.status.localeCompare(b.status));
+        return result;
+    }
+
     async getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null> {
         return this.steps.find(s => s.workflowId === workflowId && s.stepName === stepName) || null;
     }
