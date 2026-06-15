@@ -126,6 +126,18 @@ export function createWaitStatesTable(): string {
 }
 
 /**
+ * Generate schema creation SQL for paused_workflow_names table
+ */
+export function createPausedWorkflowNamesTable(): string {
+    return `
+        CREATE TABLE IF NOT EXISTS paused_workflow_names (
+            name VARCHAR(255) PRIMARY KEY,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+    `;
+}
+
+/**
  * Generate schema creation SQL for indexes
  */
 export function createIndexes(): string {
@@ -155,6 +167,7 @@ export function generateSchemaSQL(): string[] {
         createWorkflowGroupMembersTable(),
         createTimeDelaysTable(),
         createWaitStatesTable(),
+        createPausedWorkflowNamesTable(),
         createIndexes()
     ];
 }

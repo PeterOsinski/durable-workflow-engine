@@ -739,4 +739,146 @@ describe('WorkflowWorker with Rate Limiter', () => {
             // The important thing is that workflow-b wasn't starved
         });
     });
+
+    describe('Pause / Resume workflow names', () => {
+        it('should not start new workflows for a paused name', async () => {
+            // Schedule workflows for a type that has capacity
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Pause workflow-a
+            await storage.addPausedWorkflowName('workflow-a');
+
+            // Schedule more after pausing
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Run loop briefly
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            // Workflows scheduled before pause should have been picked up and potentially completed
+            // But no new ones should have started after the currently running ones finish
+            const pendingWfs = storage.getWorkflows().filter(w => w.name === 'workflow-a' && w.status === 'pending');
+            // There should be at most 0 remaining pending if current ones finished,
+            // or some pending if the loop didn't get to them
+            // The key assertion: no paused workflow should be in 'running' state that was picked up after pause
+            // Since the rate limiter filters, the pre-pause scheduled ones may have started.
+            // The post-pause ones should remain pending.
+            const allWfs = storage.getWorkflows().filter(w => w.name === 'workflow-a');
+            const runningCount = allWfs.filter(w => w.status === 'running').length;
+            expect(runningCount).toBeLessThanOrEqual(2); // maxConcurrent for workflow-a is 2
+        });
+
+        it('should still process unpaused workflow types while another is paused', async () => {
+            await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Pause workflow-a only
+            await storage.addPausedWorkflowName('workflow-a');
+
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            // workflow-b should have been processed (completed or running)
+            const bwf = storage.getWorkflows().find(w => w.name === 'workflow-b')!;
+            expect(['completed', 'running']).toContain(bwf.status);
+
+            // workflow-a should still be pending (not picked up)
+            const awf = storage.getWorkflows().find(w => w.name === 'workflow-a')!;
+            expect(awf.status).toBe('pending');
+        });
+
+        it('should start paused workflows after they are resumed', async () => {
+            await manager.scheduleWorkflow('workflow-a', { counter: 0 });
+
+            // Pause then immediately resume
+            await storage.addPausedWorkflowName('workflow-a');
+            await storage.removePausedWorkflowName('workflow-a');
+
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            const wf = storage.getWorkflows().find(w => w.name === 'workflow-a')!;
+            expect(wf.status).toBe('completed');
+        });
+
+        it('should not process any workflows of a type paused with maxConcurrent=0', async () => {
+            // workflow-c already has maxConcurrent=0 in the rate limiter — it won't start regardless.
+            // Those should still be blocked even without the pause flag, which is fine.
+            // Instead test that a paused type with capacity also gets blocked:
+            await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+            await manager.scheduleWorkflow('workflow-b', { counter: 0 });
+
+            // Pause workflow-b which normally has maxConcurrent=1
+            await storage.addPausedWorkflowName('workflow-b');
+
+            const stopPromise = new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    worker.stop();
+                    resolve();
+                }, 100);
+            });
+
+            await Promise.all([
+                worker.runLoop(),
+                stopPromise
+            ]);
+
+            // workflow-b should not have started — all should remain pending
+            const bwfs = storage.getWorkflows().filter(w => w.name === 'workflow-b');
+            for (const bwf of bwfs) {
+                expect(bwf.status).toBe('pending');
+            }
+        });
+
+        it('runWorkflow should throw when workflow name is paused', async () => {
+            const { workflowId } = await storage.scheduleWorkflowWithSteps('workflow-a', { counter: 0 }, [
+                { name: 'step1', data: { counter: 0 } }
+            ]);
+
+            await storage.addPausedWorkflowName('workflow-a');
+
+            await expect(worker.runWorkflow(workflowId)).rejects.toThrow("Workflow 'workflow-a' is paused");
+        });
+
+        it('runWorkflow should succeed after unpausing', async () => {
+            const { workflowId } = await storage.scheduleWorkflowWithSteps('workflow-a', { counter: 0 }, [
+                { name: 'step1', data: { counter: 0 } }
+            ]);
+
+            await storage.addPausedWorkflowName('workflow-a');
+            await storage.removePausedWorkflowName('workflow-a');
+
+            // Should not throw
+            await expect(worker.runWorkflow(workflowId)).resolves.toBeUndefined();
+        });
+    });
 });

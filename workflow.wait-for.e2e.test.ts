@@ -1608,3 +1608,266 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
         }, 15000);
     });
 });
+
+// Dedicated e2e test file for workflow pause/resume
+
+import { InMemoryRateLimiter } from './rate-limiter';
+
+describe('Workflow Pause/Resume - E2E', () => {
+    type TestRegistry = {
+        'fast-workflow': Workflow<{}, { counter: number }>,
+        'slow-workflow': Workflow<{}, { counter: number }>,
+    };
+
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager<TestRegistry>;
+    let worker: WorkflowWorker;
+    let rateLimiter: InMemoryRateLimiter;
+
+    beforeEach(async () => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager<TestRegistry>(storage, { logger: noopLogger });
+
+        rateLimiter = new InMemoryRateLimiter({
+            'fast-workflow': { maxConcurrent: 5 },
+            'slow-workflow': { maxConcurrent: 5 },
+        }, 20);
+
+        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, {
+            logger: noopLogger,
+            httpClient: { request: vi.fn() }
+        }, rateLimiter);
+
+        const dataSchema = z.object({ counter: z.number() });
+
+        // Fast workflow - completes almost instantly
+        const fastWf = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        fastWf.setSteps([{
+            name: 'fast-step',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1 });
+            }
+        }]);
+        manager.registerWorkflow('fast-workflow', fastWf);
+
+        // Slow workflow - takes time to complete
+        const slowWf = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        slowWf.setSteps([{
+            name: 'slow-step-1',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1 });
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        }, {
+            name: 'slow-step-2',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 10 });
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        }]);
+        manager.registerWorkflow('slow-workflow', slowWf);
+    });
+
+    afterEach(async () => {
+        await worker.stop();
+    });
+
+    it('should pause a workflow type: running workflows finish, no new ones start', async () => {
+        // Schedule 5 fast workflows before pausing
+        for (let i = 0; i < 5; i++) {
+            await manager.scheduleWorkflow('fast-workflow', { counter: i });
+        }
+
+        // Pause fast-workflow BEFORE starting the worker — this is deterministic
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        // Schedule more after pausing (these should never start)
+        for (let i = 0; i < 5; i++) {
+            await manager.scheduleWorkflow('fast-workflow', { counter: 100 + i });
+        }
+
+        // Now start worker — paused workflows should stay pending
+        const runPromise = worker.runLoop();
+
+        // Wait for the run loop to be fully idle
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        await worker.stop();
+        await runPromise;
+
+        const allWfs = storage.getWorkflows().filter(w => w.name === 'fast-workflow');
+
+        // Post-pause workflows should NOT have started (remain pending)
+        const pendingAfterPause = allWfs.filter(w => (w.data as any).counter >= 100);
+        expect(pendingAfterPause.length).toBe(5);
+        for (const wf of pendingAfterPause) {
+            expect(wf.status).toBe('pending');
+        }
+
+        // Pre-pause workflows should also remain pending (all were paused before worker started)
+        const prePauseWfs = allWfs.filter(w => (w.data as any).counter <= 4);
+        for (const wf of prePauseWfs) {
+            expect(wf.status).toBe('pending');
+        }
+    });
+
+    it('should allow running workflows to finish while paused', async () => {
+        // Set a short cache refresh interval so re-pause takes effect quickly
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        // Schedule a slow workflow (~100ms across 2 steps), start worker, let it begin
+        await manager.scheduleWorkflow('slow-workflow', { counter: 0 });
+        const runPromise = worker.runLoop();
+
+        // Wait for worker to pick it up and begin processing (step 1 has 50ms delay)
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        // Pause — currently running instance should NOT be affected (already leased)
+        await storage.addPausedWorkflowName('slow-workflow');
+
+        // Schedule a new workflow while paused — should NOT be picked up
+        const scheduleResult = await manager.scheduleWorkflow('slow-workflow', { counter: 999 });
+        const newWorkflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Wait for the cache to refresh (10ms debounce) and the running one to finish
+        await new Promise(resolve => setTimeout(resolve, 250));
+
+        await worker.stop();
+        await runPromise;
+
+        // The running workflow should have completed despite the pause
+        const completed = storage.getWorkflows().filter(w => w.name === 'slow-workflow' && w.status === 'completed');
+        expect(completed.length).toBe(1);
+
+        // The newly scheduled one should still be pending
+        const newWf = storage.getWorkflows().find(w => w.id === newWorkflowId)!;
+        expect(newWf).toBeDefined();
+        expect(newWf.status).toBe('pending');
+    });
+
+    it('should not affect unpaused workflow types', async () => {
+        await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+        await manager.scheduleWorkflow('slow-workflow', { counter: 0 });
+
+        // Pause only fast-workflow
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        // Start worker
+        const runPromise = worker.runLoop();
+
+        // Wait for processing
+        await new Promise(resolve => setTimeout(resolve, 150));
+
+        await worker.stop();
+        await runPromise;
+
+        // fast-workflow should be pending (paused)
+        const fastWf = storage.getWorkflows().find(w => w.name === 'fast-workflow')!;
+        expect(fastWf.status).toBe('pending');
+
+        // slow-workflow should be completed (not paused)
+        const slowWf = storage.getWorkflows().find(w => w.name === 'slow-workflow')!;
+        expect(slowWf.status).toBe('completed');
+    });
+
+    it('resume should unblock workflows and let them run', async () => {
+        // Schedule workflows
+        await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+        await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+        await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+
+        // Pause before starting worker — nothing should run
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        // Start worker — should not process anything (paused)
+        const runPromise = worker.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        // All should still be pending
+        const pendingBefore = storage.getWorkflows().filter(w => w.name === 'fast-workflow' && w.status === 'pending');
+        expect(pendingBefore.length).toBe(3);
+
+        // Resume — storage side
+        await storage.removePausedWorkflowName('fast-workflow');
+
+        // Wait for the cache to expire (>1s cache TTL) so the worker picks up the change
+        await new Promise(resolve => setTimeout(resolve, 1200));
+
+        await worker.stop();
+        await runPromise;
+
+        // All should be completed
+        const allWfs = storage.getWorkflows().filter(w => w.name === 'fast-workflow');
+        for (const wf of allWfs) {
+            expect(wf.status).toBe('completed');
+        }
+    }, 10000);
+
+    it('pause is durable across worker restarts (persisted in storage)', async () => {
+        await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+
+        // Pause via storage (simulates surviving restart)
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        // Create a new worker and manager (simulating restart with same storage)
+        const manager2 = new WorkflowManager<TestRegistry>(storage, { logger: noopLogger });
+        const dataSchema = z.object({ counter: z.number() });
+        const fastWf = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        fastWf.setSteps([{
+            name: 'fast-step',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1 });
+            }
+        }]);
+        manager2.registerWorkflow('fast-workflow', fastWf);
+
+        const worker2 = new WorkflowWorker(storage, manager2, { concurrency: 10, loopDelayMs: 10 }, {
+            logger: noopLogger,
+            httpClient: { request: vi.fn() }
+        }, rateLimiter);
+
+        const runPromise = worker2.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        await worker2.stop();
+        await runPromise;
+
+        // Workflow should still be pending (pause survived restart)
+        const wf = storage.getWorkflows().find(w => w.name === 'fast-workflow')!;
+        expect(wf.status).toBe('pending');
+    });
+
+    it('isWorkflowNamePaused should be available via manager API', async () => {
+        expect(await manager.isWorkflowNamePaused('fast-workflow')).toBe(false);
+
+        await manager.pauseWorkflowName('fast-workflow');
+        expect(await manager.isWorkflowNamePaused('fast-workflow')).toBe(true);
+
+        await manager.resumeWorkflowName('fast-workflow');
+        expect(await manager.isWorkflowNamePaused('fast-workflow')).toBe(false);
+    });
+
+    it('getPausedWorkflowNames should list all paused names', async () => {
+        expect(await manager.getPausedWorkflowNames()).toEqual([]);
+
+        await manager.pauseWorkflowName('fast-workflow');
+        await manager.pauseWorkflowName('slow-workflow');
+
+        expect(await manager.getPausedWorkflowNames()).toEqual(['fast-workflow', 'slow-workflow']);
+    });
+});

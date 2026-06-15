@@ -91,7 +91,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         });
     }
 
-    async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
+    async pullPendingWorkflows(limit: number, workflowName?: string | string[]): Promise<WorkflowInstance[]> {
         await this.initialize();
 
         return this.executeTransaction(async (client) => {
@@ -120,9 +120,18 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
             const params: any[] = ['pending', 'running', 'retry'];
 
-            if (workflowName) {
-                query += ' AND name = $' + (params.length + 1);
-                params.push(workflowName);
+            if (workflowName !== undefined) {
+                if (typeof workflowName === 'string') {
+                    query += ' AND name = $' + (params.length + 1);
+                    params.push(workflowName);
+                } else if (workflowName.length > 0) {
+                    const placeholders = workflowName.map((_, i) => '$' + (params.length + i + 1));
+                    query += ` AND name IN (${placeholders.join(', ')})`;
+                    params.push(...workflowName);
+                } else {
+                    // Empty array — match nothing
+                    query += ' AND false';
+                }
             }
 
             query += ` ORDER BY created_at
@@ -988,5 +997,40 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
 
         return { deletedCount: result.rowCount || 0 };
+    }
+
+    // Paused workflow names
+
+    async addPausedWorkflowName(name: string): Promise<void> {
+        await this.initialize();
+        await this.executeQuery(
+            'INSERT INTO paused_workflow_names (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
+            [name]
+        );
+    }
+
+    async removePausedWorkflowName(name: string): Promise<void> {
+        await this.initialize();
+        await this.executeQuery(
+            'DELETE FROM paused_workflow_names WHERE name = $1',
+            [name]
+        );
+    }
+
+    async isWorkflowNamePaused(name: string): Promise<boolean> {
+        await this.initialize();
+        const result = await this.executeQuery(
+            'SELECT 1 FROM paused_workflow_names WHERE name = $1',
+            [name]
+        );
+        return (result.rowCount ?? 0) > 0;
+    }
+
+    async getPausedWorkflowNames(): Promise<string[]> {
+        await this.initialize();
+        const result = await this.executeQuery(
+            'SELECT name FROM paused_workflow_names ORDER BY name'
+        );
+        return result.rows.map((row: { name: string }) => row.name);
     }
 }

@@ -215,4 +215,109 @@ describe('resumeWaitForUserInput', () => {
             expect(step.leasedUntil!.getTime()).toBeLessThan(Date.now());
         }
     });
+
+    it('should transition waiting step to running status on resume', async () => {
+        const workflowId = await createWaitingWorkflow('step-reset-test');
+
+        const stepsBefore = await storage.getWorkflowSteps(workflowId);
+        for (const step of stepsBefore) {
+            await storage.updateStepStatus(step.id, 'waiting');
+        }
+
+        await manager.resumeWaitForUserInput(workflowId, 'step-reset-test', { approved: true });
+
+        const updatedSteps = await storage.getWorkflowSteps(workflowId);
+        for (const step of updatedSteps) {
+            expect(step.status).toBe('running');
+        }
+    });
+});
+
+describe('pauseWorkflowName / resumeWorkflowName', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger() });
+    });
+
+    describe('pauseWorkflowName', () => {
+        it('should pause a workflow name', async () => {
+            await manager.pauseWorkflowName('test-workflow');
+            expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+        });
+
+        it('should be idempotent', async () => {
+            await manager.pauseWorkflowName('test-workflow');
+            await manager.pauseWorkflowName('test-workflow');
+            expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+        });
+
+        it('should pause multiple different names', async () => {
+            await manager.pauseWorkflowName('workflow-a');
+            await manager.pauseWorkflowName('workflow-b');
+            expect(await storage.isWorkflowNamePaused('workflow-a')).toBe(true);
+            expect(await storage.isWorkflowNamePaused('workflow-b')).toBe(true);
+            expect(await storage.isWorkflowNamePaused('workflow-c')).toBe(false);
+        });
+    });
+
+    describe('resumeWorkflowName', () => {
+        it('should resume a paused workflow name', async () => {
+            await manager.pauseWorkflowName('test-workflow');
+            expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+            await manager.resumeWorkflowName('test-workflow');
+            expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(false);
+        });
+
+        it('should not throw when resuming a name that is not paused', async () => {
+            await expect(manager.resumeWorkflowName('nonexistent')).resolves.toBeUndefined();
+        });
+
+        it('should resume one while keeping others paused', async () => {
+            await manager.pauseWorkflowName('workflow-a');
+            await manager.pauseWorkflowName('workflow-b');
+            await manager.resumeWorkflowName('workflow-a');
+            expect(await storage.isWorkflowNamePaused('workflow-a')).toBe(false);
+            expect(await storage.isWorkflowNamePaused('workflow-b')).toBe(true);
+        });
+    });
+
+    describe('isWorkflowNamePaused', () => {
+        it('should return false for unknown name', async () => {
+            expect(await manager.isWorkflowNamePaused('unknown')).toBe(false);
+        });
+
+        it('should return true for paused name', async () => {
+            await manager.pauseWorkflowName('test-workflow');
+            expect(await manager.isWorkflowNamePaused('test-workflow')).toBe(true);
+        });
+
+        it('should return false after resume', async () => {
+            await manager.pauseWorkflowName('test-workflow');
+            await manager.resumeWorkflowName('test-workflow');
+            expect(await manager.isWorkflowNamePaused('test-workflow')).toBe(false);
+        });
+    });
+
+    describe('getPausedWorkflowNames', () => {
+        it('should return empty array when nothing is paused', async () => {
+            expect(await manager.getPausedWorkflowNames()).toEqual([]);
+        });
+
+        it('should return all paused names', async () => {
+            await manager.pauseWorkflowName('workflow-b');
+            await manager.pauseWorkflowName('workflow-a');
+            await manager.pauseWorkflowName('workflow-c');
+            expect(await manager.getPausedWorkflowNames()).toEqual(['workflow-a', 'workflow-b', 'workflow-c']);
+        });
+
+        it('should reflect changes after resume', async () => {
+            await manager.pauseWorkflowName('workflow-a');
+            await manager.pauseWorkflowName('workflow-b');
+            await manager.resumeWorkflowName('workflow-a');
+            expect(await manager.getPausedWorkflowNames()).toEqual(['workflow-b']);
+        });
+    });
 });

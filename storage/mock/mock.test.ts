@@ -314,5 +314,50 @@ describe('MockWorkflowStorage', () => {
                 expect(steps.map(s => s.stepName)).toEqual(['step1', 'step2']);
             });
         });
+
+        describe('paused workflow names', () => {
+            it('should not be paused initially', async () => {
+                expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(false);
+                expect(await storage.getPausedWorkflowNames()).toEqual([]);
+            });
+
+            it('should add a paused workflow name', async () => {
+                await storage.addPausedWorkflowName('test-workflow');
+                expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+            });
+
+            it('should add multiple paused workflow names', async () => {
+                await storage.addPausedWorkflowName('workflow-a');
+                await storage.addPausedWorkflowName('workflow-b');
+                expect(await storage.isWorkflowNamePaused('workflow-a')).toBe(true);
+                expect(await storage.isWorkflowNamePaused('workflow-b')).toBe(true);
+                expect(await storage.isWorkflowNamePaused('workflow-c')).toBe(false);
+            });
+
+            it('should be idempotent when adding the same name twice', async () => {
+                await storage.addPausedWorkflowName('test-workflow');
+                await storage.addPausedWorkflowName('test-workflow');
+                expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+            });
+
+            it('should remove a paused workflow name', async () => {
+                await storage.addPausedWorkflowName('test-workflow');
+                expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(true);
+                await storage.removePausedWorkflowName('test-workflow');
+                expect(await storage.isWorkflowNamePaused('test-workflow')).toBe(false);
+            });
+
+            it('should not throw when removing a non-paused name', async () => {
+                await expect(storage.removePausedWorkflowName('nonexistent')).resolves.toBeUndefined();
+            });
+
+            it('should return all paused workflow names sorted', async () => {
+                await storage.addPausedWorkflowName('workflow-b');
+                await storage.addPausedWorkflowName('workflow-a');
+                await storage.addPausedWorkflowName('workflow-c');
+                const names = await storage.getPausedWorkflowNames();
+                expect(names).toEqual(['workflow-a', 'workflow-b', 'workflow-c']);
+            });
+        });
     })
 })

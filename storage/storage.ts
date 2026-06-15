@@ -17,7 +17,7 @@ export interface WorkflowStorage {
     /** Atomic workflow scheduling that creates both workflow and steps in a single transaction */
     scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
-    pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]>;
+    pullPendingWorkflows(limit: number, workflowName?: string | string[]): Promise<WorkflowInstance[]>;
     listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
     updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void>;
@@ -64,6 +64,12 @@ export interface WorkflowStorage {
     deleteWaitState(workflowId: string): Promise<void>;
     deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void>;
     getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>>;
+
+    // Paused workflow names
+    addPausedWorkflowName(name: string): Promise<void>;
+    removePausedWorkflowName(name: string): Promise<void>;
+    isWorkflowNamePaused(name: string): Promise<boolean>;
+    getPausedWorkflowNames(): Promise<string[]>;
 
     // Data cleanup methods
     deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;

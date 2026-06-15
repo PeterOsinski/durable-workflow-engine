@@ -59,8 +59,18 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return { workflowId: id };
     }
 
-    async pullPendingWorkflows(limit: number, workflowName?: string): Promise<WorkflowInstance[]> {
+    async pullPendingWorkflows(limit: number, workflowName?: string | string[]): Promise<WorkflowInstance[]> {
         const now = new Date();
+        let nameFilter: (w: WorkflowInstance) => boolean;
+        if (workflowName === undefined) {
+            nameFilter = () => true;
+        } else if (typeof workflowName === 'string') {
+            nameFilter = (w) => w.name === workflowName;
+        } else {
+            const allowed = new Set(workflowName);
+            nameFilter = (w) => allowed.has(w.name);
+        }
+
         const available = this.workflows
             .filter(w =>
                 // Normal pending workflows
@@ -71,10 +81,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
                     (w.status === 'retry'))
                 && (!w.executeAfter || w.executeAfter <= now) // execute after is used with retry and pending status (for schduling workflow for the future)
             )
-            .filter(w =>
-                // Must match workflow name filter if provided
-                (!workflowName || w.name === workflowName)
-            )
+            .filter(nameFilter)
             .slice(0, limit);
 
         // Set status to running and add lease
@@ -590,6 +597,26 @@ export class MockWorkflowStorage implements WorkflowStorage {
         this.groups = this.groups.filter(g => !idsToDelete.has(g.id));
 
         return { deletedCount: toDelete.length };
+    }
+
+    // Paused workflow names
+
+    private pausedWorkflowNames = new Set<string>();
+
+    async addPausedWorkflowName(name: string): Promise<void> {
+        this.pausedWorkflowNames.add(name);
+    }
+
+    async removePausedWorkflowName(name: string): Promise<void> {
+        this.pausedWorkflowNames.delete(name);
+    }
+
+    async isWorkflowNamePaused(name: string): Promise<boolean> {
+        return this.pausedWorkflowNames.has(name);
+    }
+
+    async getPausedWorkflowNames(): Promise<string[]> {
+        return Array.from(this.pausedWorkflowNames).sort();
     }
 
 }

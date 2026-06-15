@@ -204,4 +204,24 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
         return { resumed: true };
     }
+
+    // Pause / Resume workflow processing by name
+
+    async pauseWorkflowName(name: string): Promise<void> {
+        await this.storage.addPausedWorkflowName(name);
+        this.deps.logger.info("Workflow name paused", { name });
+    }
+
+    async resumeWorkflowName(name: string): Promise<void> {
+        await this.storage.removePausedWorkflowName(name);
+        this.deps.logger.info("Workflow name resumed", { name });
+    }
+
+    async isWorkflowNamePaused(name: string): Promise<boolean> {
+        return this.storage.isWorkflowNamePaused(name);
+    }
+
+    async getPausedWorkflowNames(): Promise<string[]> {
+        return this.storage.getPausedWorkflowNames();
+    }
 }

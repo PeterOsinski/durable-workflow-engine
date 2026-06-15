@@ -20,6 +20,9 @@ export class WorkflowWorker {
     private activeWorkflows = new Set<string>();
     private processingWorkflows = new Set<string>();
     private pendingResumes = new Set<string>();
+    private pausedWorkflowNames = new Set<string>();
+    private pausedNamesLastFetched = 0;
+    private pausedNamesRefreshMs = 1000; // refresh cached paused names every second
     private logger: Logger;
 
     constructor(
@@ -56,6 +59,24 @@ export class WorkflowWorker {
         }
     }
 
+    private async refreshPausedWorkflowNames(force = false): Promise<void> {
+        const now = Date.now();
+        if (!force && now - this.pausedNamesLastFetched < this.pausedNamesRefreshMs) {
+            return;
+        }
+        try {
+            const names = await this.storage.getPausedWorkflowNames();
+            this.pausedWorkflowNames = new Set(names);
+            this.pausedNamesLastFetched = now;
+        } catch {
+            // keep stale cache on error
+        }
+    }
+
+    private isWorkflowNamePausedCached(name: string): boolean {
+        return this.pausedWorkflowNames.has(name);
+    }
+
     private async runLoopWithRateLimiter(): Promise<void> {
         let processedAny = false;
 
@@ -90,12 +111,20 @@ export class WorkflowWorker {
             }
         }
 
+        // Refresh cached paused names (once per loop iteration, every 1 second max)
+        await this.refreshPausedWorkflowNames();
+
         // Find workflow types that have available capacity for new workflows
-        const availableTypes = this.getWorkflowTypesWithCapacity();
+        const availableTypes = this.getWorkflowTypesWithCapacity()
+            .filter(type => !this.isWorkflowNamePausedCached(type));
 
         if (availableTypes.length > 0) {
             // Pull and start workflows one by one to ensure rate limits are respected
             for (const workflowType of availableTypes) {
+                if (this.isWorkflowNamePausedCached(workflowType)) {
+                    continue;
+                }
+
                 const availableSlots = this.getAvailableSlotsForType(workflowType);
                 if (availableSlots > 0) {
                     // Pull one workflow at a time and check capacity again before starting
@@ -192,10 +221,20 @@ export class WorkflowWorker {
             }
         }
 
+        // Refresh cached paused names
+        await this.refreshPausedWorkflowNames();
+
+        // Compute allowed workflow names: all registered minus paused
+        const allNames = this.manager.getRegisteredWorkflowNames();
+        const allowedNames = allNames.filter(n => !this.isWorkflowNamePausedCached(n));
+
         // Calculate how many workflows we can start based on concurrency limit
         const availableSlots = this.options.concurrency - this.activeWorkflows.size;
         if (availableSlots > 0) {
-            const workflows = await this.storage.pullPendingWorkflows(availableSlots);
+            const workflows = await this.storage.pullPendingWorkflows(
+                availableSlots,
+                allowedNames.length > 0 ? allowedNames : []
+            );
 
             for (const wf of workflows) {
                 // Skip if already being processed (e.g., picked up via pendingResumes)
@@ -239,6 +278,12 @@ export class WorkflowWorker {
         const wf = await this.storage.getWorkflowInstance(workflowId);
         if (!wf) {
             throw new Error(`Workflow ${workflowId} not found`);
+        }
+
+        // Check if workflow name is paused (cached)
+        await this.refreshPausedWorkflowNames();
+        if (this.isWorkflowNamePausedCached(wf.name)) {
+            throw new Error(`Workflow '${wf.name}' is paused`);
         }
 
         // Check rate limit before starting
