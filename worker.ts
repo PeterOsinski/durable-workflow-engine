@@ -10,6 +10,7 @@ import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegis
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
+import { UserInputWaitHandler } from './wait-handlers/user-input-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
 import { WorkflowHelper } from './workflow-helper';
@@ -40,6 +41,7 @@ export class WorkflowWorker {
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
         waitRegistry.register(new TimeDelayWaitHandler(this.storage));
         waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient, 30 * 1000, this.logger.clone('external-api-wait-handler')));
+        waitRegistry.register(new UserInputWaitHandler(this.storage));
     }
 
     async runLoop(): Promise<void> {

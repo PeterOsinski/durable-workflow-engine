@@ -11,6 +11,7 @@ import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitMonitor } from './wait-monitor';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
+import { UserInputWaitHandler } from './wait-handlers/user-input-wait-handler';
 import { waitRegistry } from './wait-registry';
 import { HttpClient } from '../utils/httpClient';
 
@@ -70,6 +71,7 @@ class TestEnvironment {
         // Register common wait handlers with fast check intervals for testing
         waitRegistry.register(new TimeDelayWaitHandler(this.storage, 10)); // 10ms for tests
         waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.mockHttpClient, 10)); // 10ms for tests
+        waitRegistry.register(new UserInputWaitHandler(this.storage));
         await this.waitMonitor.start();
     }
 
@@ -1432,6 +1434,177 @@ describe('Workflows with Wait-For Semantics - E2E', () => {
                 result.finalWorkflow,
                 env
             );
+        }, 15000);
+    });
+
+    describe('User Input Wait Type', () => {
+        let env: TestEnvironment;
+        let runner: ScenarioRunner;
+
+        beforeEach(async () => {
+            env = new TestEnvironment();
+            runner = new ScenarioRunner(env);
+            await env.setup();
+        });
+
+        afterEach(async () => {
+            await env.cleanup();
+        });
+
+        it('should complete workflow when user input arrives via manager.resumeWaitForUserInput', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-approval',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'approval-e2e-1', { timeoutSeconds: 30 });
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Approved via webhook');
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('user-input-e2e-workflow', workflow);
+
+            const scheduleResult = await env.manager.scheduleWorkflow('user-input-e2e-workflow', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            const runLoopPromise = env.worker.runLoop();
+
+            let isWaiting = false;
+            let attempts = 0;
+            while (!isWaiting && attempts < 50) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+                attempts++;
+                const wf = env.storage.getWorkflows().find(w => w.id === workflowId);
+                if (wf?.status === 'waiting') {
+                    isWaiting = true;
+                }
+            }
+            expect(isWaiting).toBe(true);
+
+            const resumeResult = await env.manager.resumeWaitForUserInput(workflowId, 'approval-e2e-1', { score: 95, reviewer: 'bot' });
+            expect(resumeResult).toEqual({ resumed: true });
+
+            await runner.waitForWorkflowCompletion(workflowId);
+
+            await env.worker.stop();
+            await runLoopPromise;
+
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect((finalWorkflow.data as any).userResult.timeout).toBe(false);
+            expect((finalWorkflow.data as any).userResult.result.data).toEqual({ score: 95, reviewer: 'bot' });
+        }, 15000);
+
+        it('should reject user input with mismatched waitId', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-correct',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'correct-id');
+                        ctx.setData({ userResult: result } as any);
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('mismatch-user-input-workflow', workflow);
+
+            const scheduleResult = await env.manager.scheduleWorkflow('mismatch-user-input-workflow', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            const runLoopPromise = env.worker.runLoop();
+
+            let isWaiting = false;
+            let attempts = 0;
+            while (!isWaiting && attempts < 50) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+                attempts++;
+                const wf = env.storage.getWorkflows().find(w => w.id === workflowId);
+                if (wf?.status === 'waiting') {
+                    isWaiting = true;
+                }
+            }
+
+            const resumeResult = await env.manager.resumeWaitForUserInput(workflowId, 'wrong-id', { ignored: true });
+            expect('error' in resumeResult).toBe(true);
+            expect((resumeResult as { error: string }).error).toContain('not waiting for user-input');
+
+            await env.worker.stop();
+            await runLoopPromise;
+        }, 15000);
+
+        it('should handle user input with timeout — timeout wins over late arrival', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-short-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'late-event', { timeoutSeconds: 1 });
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Handled');
+                    }
+                }
+            ]);
+
+            env.manager.registerWorkflow('timeout-user-input-e2e', workflow);
+
+            const scheduleResult = await env.manager.scheduleWorkflow('timeout-user-input-e2e', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            const runLoopPromise = env.worker.runLoop();
+
+            let isWaiting = false;
+            let attempts = 0;
+            while (!isWaiting && attempts < 50) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+                attempts++;
+                const wf = env.storage.getWorkflows().find(w => w.id === workflowId);
+                if (wf?.status === 'waiting') {
+                    isWaiting = true;
+                }
+            }
+
+            const waitState = await env.storage.getWaitState(workflowId);
+            if (waitState) {
+                await env.storage.updateWaitState(workflowId, {
+                    timeoutAt: new Date(Date.now() - 1000)
+                });
+            }
+
+            const monitorInstance = env.waitMonitor as any;
+            await monitorInstance.checkExpiredTimeouts();
+
+            const lateResult = await env.manager.resumeWaitForUserInput(workflowId, 'late-event', { arrived: 'too late' });
+            expect('error' in lateResult).toBe(true);
+
+            await runner.waitForWorkflowCompletion(workflowId);
+
+            await env.worker.stop();
+            await runLoopPromise;
+
+            const finalWorkflow = env.storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(finalWorkflow.status).toBe('completed');
+            expect((finalWorkflow.data as any).userResult.timeout).toBe(true);
         }, 15000);
     });
 });

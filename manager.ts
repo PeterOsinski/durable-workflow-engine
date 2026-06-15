@@ -3,6 +3,7 @@ import { WorkflowStorage } from "./storage/storage";
 import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow } from './workflow';
 import { DI } from '../apps/di';
 import { randomUUID } from 'crypto';
+import { UserInputResult, WaitResultWrapper } from './wait-registry';
 
 const workflowStepSchema = z.object({
     name: z.string().min(1),
@@ -146,5 +147,61 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         this.deps.logger.info("Workflow resumed from step", { workflowId, stepName, stepsReset: stepsToReset });
 
         return { stepsReset: stepsToReset };
+    }
+
+    async resumeWaitForUserInput(
+        workflowId: string,
+        waitId: string,
+        data: unknown
+    ): Promise<{ resumed: true } | { error: string }> {
+        const wf = await this.storage.getWorkflowInstance(workflowId);
+        if (!wf) {
+            return { error: `Workflow ${workflowId} not found` };
+        }
+
+        if (wf.status !== 'waiting') {
+            return { error: `Workflow ${workflowId} is not in waiting status (current: ${wf.status})` };
+        }
+
+        const waitState = await this.storage.getWaitState(workflowId);
+        if (!waitState) {
+            return { error: `Workflow ${workflowId} has no active wait state` };
+        }
+
+        if (waitState.type !== 'user-input' || waitState.id !== waitId) {
+            return { error: `Workflow ${workflowId} is not waiting for user-input '${waitId}' (waiting for: ${waitState.type}/${waitState.id})` };
+        }
+
+        const userInputResult: UserInputResult = {
+            type: 'user-input',
+            inputId: waitId,
+            data
+        };
+
+        const resultWrapper: WaitResultWrapper<'user-input'> = {
+            timeout: false,
+            result: userInputResult
+        };
+
+        await this.storage.updateWaitState(workflowId, {
+            status: 'completed',
+            result: resultWrapper,
+            completedAt: new Date()
+        });
+
+        const steps = await this.storage.getWorkflowSteps(workflowId);
+        for (const step of steps) {
+            if (step.status === 'waiting') {
+                await this.storage.updateStepStatus(step.id, 'running');
+                await this.storage.extendStepLease(step.id, new Date(Date.now() - 1000));
+            }
+        }
+
+        await this.storage.updateWorkflowStatus(workflowId, 'running');
+        await this.storage.extendWorkflowLease(workflowId, new Date(Date.now() - 1000));
+
+        this.deps.logger.info("Workflow resumed via user input", { workflowId, waitId });
+
+        return { resumed: true };
     }
 }

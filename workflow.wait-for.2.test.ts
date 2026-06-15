@@ -11,6 +11,7 @@ import { WorkflowGroupResult, ExternalApiResult, UserInputResult, TimeDelayResul
 import { WaitMonitor } from './wait-monitor';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
+import { UserInputWaitHandler } from './wait-handlers/user-input-wait-handler';
 
 describe('Workflow Wait-For Missing Test Cases', () => {
     let storage: MockWorkflowStorage;
@@ -21,7 +22,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
     beforeEach(() => {
         storage = new MockWorkflowStorage();
         manager = new WorkflowManager(storage, { logger: new Logger });
-        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: vi.fn() as any });
         waitMonitor = new WaitMonitor(worker, new Logger(), storage);
 
         // Clear registry between tests
@@ -376,7 +377,7 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             expect(waitState!.options).toEqual({ timeoutSeconds: 60 });
 
             // Simulate worker restart by creating new worker instance
-            const newWorker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger() });
+            const newWorker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: vi.fn() as any });
 
             // Verify wait state is still accessible
             const persistedWaitState = await storage.getWaitState(workflowId);
@@ -605,6 +606,182 @@ describe('Workflow Wait-For Missing Test Cases', () => {
             if (mockRestore) {
                 mockRestore();
             }
+        });
+    });
+
+    describe('User-Input Wait Type', () => {
+        beforeEach(() => {
+            waitRegistry.register(new UserInputWaitHandler(storage));
+        });
+
+        it('should suspend workflow when waiting for user input', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+            type TestRegistry = {
+                'user-input-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-approval',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'approval-123', { timeoutSeconds: 300 });
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Approval received');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('user-input-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('user-input-workflow', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            await expect(worker.executeStep(workflowId, 'wait-for-approval')).rejects.toThrow(WorkflowSuspendedError);
+
+            const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState).toBeDefined();
+            expect(waitState!.type).toBe('user-input');
+            expect(waitState!.id).toBe('approval-123');
+            expect(waitState!.timeoutAt).toBeInstanceOf(Date);
+            expect(waitState!.options).toEqual({ timeoutSeconds: 300 });
+        });
+
+        it('should complete workflow after user input is provided via manager', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+            type TestRegistry = {
+                'user-input-complete-workflow': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-for-webhook',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'webhook-event-1');
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Webhook received');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('user-input-complete-workflow', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('user-input-complete-workflow', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            await expect(worker.executeStep(workflowId, 'wait-for-webhook')).rejects.toThrow(WorkflowSuspendedError);
+
+            let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            const resumeResult = await manager.resumeWaitForUserInput(workflowId, 'webhook-event-1', { approved: true, by: 'admin' });
+            expect(resumeResult).toEqual({ resumed: true });
+
+            await worker.runWorkflow(workflowId);
+
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).userResult.timeout).toBe(false);
+            expect((wf.data as any).userResult.result.type).toBe('user-input');
+            expect((wf.data as any).userResult.result.inputId).toBe('webhook-event-1');
+            expect((wf.data as any).userResult.result.data).toEqual({ approved: true, by: 'admin' });
+        });
+
+        it('should handle user input with no timeout', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+            type TestRegistry = {
+                'no-timeout-user-input': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-no-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'indefinite-wait', { timeoutSeconds: 0 });
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Received without timeout');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('no-timeout-user-input', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('no-timeout-user-input', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            await expect(worker.executeStep(workflowId, 'wait-no-timeout')).rejects.toThrow(WorkflowSuspendedError);
+
+            const waitState = await storage.getWaitState(workflowId);
+            expect(waitState!.timeoutAt).toBeUndefined();
+        });
+
+        it('should return timeout result when user input wait expires', async () => {
+            const dataSchema = z.object({ userResult: z.any() });
+            type TestRegistry = {
+                'timeout-user-input': Workflow<{}, z.infer<typeof dataSchema>>;
+            };
+
+            const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+                {},
+                new BasicWorkflowData(dataSchema)
+            );
+
+            workflow.setSteps([
+                {
+                    name: 'wait-with-short-timeout',
+                    execute: async (ctx) => {
+                        const result = await ctx.waitFor('user-input', 'expiring-wait', { timeoutSeconds: 1 });
+                        ctx.setData({ userResult: result } as any);
+                        ctx.complete('Handled timeout');
+                    }
+                }
+            ]);
+
+            manager.registerWorkflow('timeout-user-input', workflow);
+
+            const scheduleResult = await manager.scheduleWorkflow('timeout-user-input', { userResult: null });
+            const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+            await expect(worker.executeStep(workflowId, 'wait-with-short-timeout')).rejects.toThrow(WorkflowSuspendedError);
+
+            let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('waiting');
+
+            const waitState = await storage.getWaitState(workflowId);
+            await storage.updateWaitState(workflowId, {
+                timeoutAt: new Date(Date.now() - 1000)
+            });
+
+            await waitMonitor.start();
+
+            const monitorInstance = waitMonitor as any;
+            await monitorInstance.checkExpiredTimeouts();
+
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('running');
+
+            await worker.runWorkflow(workflowId);
+
+            wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+            expect(wf.status).toBe('completed');
+            expect((wf.data as any).userResult.timeout).toBe(true);
         });
     });
 });
