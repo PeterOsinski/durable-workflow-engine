@@ -5,6 +5,7 @@ import { Logger } from '../utils/logger';
 import { DI } from '../apps/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
+import { MetricsCollector, NoopMetricsCollector } from '../utils/workflow-metrics';
 import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
@@ -32,7 +33,8 @@ export class WorkflowWorker {
         private deps: DI._Logger & DI._HttpClient,
         private rateLimiter?: RateLimiter,
         private tracer?: Tracer,
-        private groupManager?: WorkflowGroupManager
+        private groupManager?: WorkflowGroupManager,
+        private metrics: MetricsCollector = new NoopMetricsCollector()
     ) {
         this.logger = deps.logger.clone('workflow-worker');
         this.options.concurrency = this.options.concurrency || 5
@@ -479,6 +481,8 @@ export class WorkflowWorker {
         }
 
         this.tracer?.startWorkflow(wf.id, wf.name, wf.traceId);
+        this.metrics.increment('workflow.started', 1, { workflow_name: wf.name, workflow_id: wf.id });
+        const workflowStartTime = Date.now();
 
         // Start heartbeat timer for workflow lease
         const heartbeatTimer = setInterval(async () => {
@@ -556,6 +560,9 @@ export class WorkflowWorker {
             const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
             if (finalWorkflow) {
                 this.tracer?.endWorkflow(wf.id, finalWorkflow.status);
+                const workflowDurationMs = Date.now() - workflowStartTime;
+                this.metrics.timing('workflow.duration', workflowDurationMs, { workflow_name: wf.name, workflow_id: wf.id, status: finalWorkflow.status });
+                this.metrics.increment('workflow.completed', 1, { workflow_name: wf.name, workflow_id: wf.id, status: finalWorkflow.status });
 
                 // Notify group manager of workflow completion
                 if (this.groupManager && (finalWorkflow.status === 'completed' || finalWorkflow.status === 'failed' || finalWorkflow.status === 'aborted')) {
@@ -602,6 +609,8 @@ export class WorkflowWorker {
         logger.setContext({ workflow: wfInstance.name, step: step.stepName, workflowId: workflowId, stepId: step.id });
         logger.info("Step starting");
         this.tracer?.startStep(step.id, step.stepName, workflowId);
+        this.metrics.increment('step.started', 1, { workflow_name: wfInstance.name, step_name: step.stepName, workflow_id: workflowId });
+        const stepStartTime = Date.now();
 
         let helperMethodCalled: 'error' | 'complete' | 'abort' | undefined;
         let helperMethodData: { message: string, data?: Record<string, unknown> }
@@ -812,6 +821,9 @@ export class WorkflowWorker {
             const finalStep = await this.storage.getStepInstance(workflowId, step.stepName);
             if (finalStep) {
                 this.tracer?.endStep(step.id, finalStep.status);
+                const stepDurationMs = Date.now() - stepStartTime;
+                this.metrics.timing('step.duration', stepDurationMs, { workflow_name: wfInstance.name, step_name: step.stepName, workflow_id: workflowId, status: finalStep.status });
+                this.metrics.increment('step.completed', 1, { workflow_name: wfInstance.name, step_name: step.stepName, workflow_id: workflowId, status: finalStep.status });
 
                 // Clean up wait state if step reached terminal state
                 if (['completed', 'failed', 'aborted'].includes(finalStep.status)) {
