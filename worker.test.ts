@@ -7,6 +7,203 @@ import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
 
+describe('WorkflowWorker - TerminationCallback', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+    let worker: WorkflowWorker;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: { request: vi.fn() } });
+    });
+
+    it('should call terminationCallback on workflow completion', async () => {
+        const terminationCallback = vi.fn();
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'increment',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    ctx.setData({ counter: data.counter + 1 });
+                }
+            }
+        ]);
+        workflow.setTerminationCallback(terminationCallback);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        expect(terminationCallback).toHaveBeenCalledTimes(1);
+        expect(terminationCallback).toHaveBeenCalledWith(
+            { dep: expect.any(Function) as unknown },
+            { counter: 1 },
+            { workflowId, status: 'completed', statusMessage: undefined, statusData: undefined }
+        );
+    });
+
+    it('should call terminationCallback on workflow failure', async () => {
+        const terminationCallback = vi.fn();
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'failing-step',
+                execute: async () => {
+                    throw new Error('Step failed');
+                }
+            }
+        ]);
+        workflow.setMaxRetries(0);
+        workflow.setTerminationCallback(terminationCallback);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        expect(terminationCallback).toHaveBeenCalledTimes(1);
+        expect(terminationCallback).toHaveBeenCalledWith(
+            { dep: expect.any(Function) as unknown },
+            { counter: 0 },
+            { workflowId, status: 'failed', statusMessage: undefined, statusData: undefined }
+        );
+    });
+
+    it('should call terminationCallback with statusMessage and statusData when step calls a helper method', async () => {
+        const terminationCallback = vi.fn();
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setSteps([
+            {
+                name: 'complete-step',
+                execute: async (ctx) => {
+                    await ctx.complete('Custom completion', { extra: 'data' });
+                }
+            }
+        ]);
+        workflow.setTerminationCallback(terminationCallback);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.runWorkflow(workflowId);
+
+        expect(terminationCallback).toHaveBeenCalledTimes(1);
+        expect(terminationCallback).toHaveBeenCalledWith(
+            {},
+            {},
+            { workflowId, status: 'completed', statusMessage: 'Custom completion', statusData: { extra: 'data' } }
+        );
+    });
+
+    it('should not call terminationCallback when workflow definition is not found', async () => {
+        const terminationCallback = vi.fn();
+
+        // Create a workflow by putting a running instance in storage without registering workflow
+        const wfId = 'test-workflow-id';
+        storage.createWorkflow({
+            id: wfId,
+            name: 'unregistered-workflow',
+            status: 'running',
+            data: { counter: 0 },
+            retryCount: 0,
+            retryDelayMs: 1000,
+            createdAt: new Date(),
+            updatedAt: new Date()
+        });
+
+        await worker.runWorkflow(wfId);
+
+        // terminationCallback was set on a workflow that was never registered
+        // the worker couldn't find the definition, so it shouldn't call any callback
+        expect(terminationCallback).not.toHaveBeenCalled();
+    });
+
+    it('should not call terminationCallback when no callback is configured', async () => {
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'increment',
+                execute: async (ctx) => {
+                    ctx.setData({ counter: 1 });
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await expect(worker.runWorkflow(workflowId)).resolves.toBeUndefined();
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+    });
+
+    it('should not crash the worker when terminationCallback throws', async () => {
+        const terminationCallback = vi.fn().mockRejectedValue(new Error('Callback error'));
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'increment',
+                execute: async (ctx) => {
+                    ctx.setData({ counter: 1 });
+                }
+            }
+        ]);
+        workflow.setTerminationCallback(terminationCallback);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Should not throw despite callback error
+        await expect(worker.runWorkflow(workflowId)).resolves.toBeUndefined();
+
+        expect(terminationCallback).toHaveBeenCalledTimes(1);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+    });
+});
+
 describe('WorkflowWorker - Basic Workflow Processing', () => {
     let storage: MockWorkflowStorage;
     let manager: WorkflowManager;

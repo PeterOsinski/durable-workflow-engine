@@ -41,11 +41,19 @@ export type WorkflowStep<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     execute(ctx: WorkflowStepContext<T, D, Registry>): Promise<void>
 }
 
+export type TerminationInfo = {
+    workflowId: string;
+    status: WorkflowStatus;
+    statusMessage?: string;
+    statusData?: Record<string, unknown>;
+};
+
 export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRegistry> {
     steps: WorkflowStep<T, D, Registry>[];
     maxRetries?: number;
     retryDelayMs?: number;
     tracingContextExtractor?: (data: D) => Record<string, unknown>;
+    terminationCallback?: (deps: T, data: D, info: TerminationInfo) => Promise<void>;
 }
 
 export const WorkflowStatuses = ['pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting'] as const
@@ -103,6 +111,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
     private maxRetries: number = 3;
     private retryDelayMs: number = 1000;
     private tracingContextExtractor?: (data: D) => Record<string, unknown>;
+    private terminationCallback?: (deps: T, data: D, info: TerminationInfo) => Promise<void>;
 
     setSteps(steps: WorkflowStep<T, D, Registry>[]): void {
         this.steps = steps;
@@ -118,6 +127,11 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
 
     setTracingContextExtractor(extractor: (data: D) => Record<string, unknown>): this {
         this.tracingContextExtractor = extractor;
+        return this;
+    }
+
+    setTerminationCallback(cb: (deps: T, data: D, info: TerminationInfo) => Promise<void>): this {
+        this.terminationCallback = cb;
         return this;
     }
 
@@ -138,7 +152,8 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
             steps: this.steps,
             maxRetries: this.maxRetries,
             retryDelayMs: this.retryDelayMs,
-            tracingContextExtractor: this.tracingContextExtractor
+            tracingContextExtractor: this.tracingContextExtractor,
+            terminationCallback: this.terminationCallback,
         };
     }
 

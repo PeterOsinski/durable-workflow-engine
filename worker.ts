@@ -494,8 +494,10 @@ export class WorkflowWorker {
             }
         }, this.options.heartbeatIntervalMs!);
 
+        let workflow: Workflow<any, any> | undefined;
+
         try {
-            const workflow = this.manager.getWorkflow(wf.name);
+            workflow = this.manager.getWorkflow(wf.name);
             if (!workflow) {
                 this.logger.error("Workflow definition not found for instance", { workflowName: wf.name, workflowId: wf.id });
                 await this.storage.updateWorkflowStatus(wf.id, 'failed');
@@ -570,6 +572,23 @@ export class WorkflowWorker {
                         await this.groupManager.notifyWorkflowCompletion(wf.id);
                     } catch (error) {
                         this.logger.error("Failed to notify group manager", { workflowId: wf.id, error: (error as Error).message });
+                    }
+                }
+
+                if (workflow) {
+                    const def = workflow.getDefinition();
+                    if (def.terminationCallback) {
+                        try {
+                            const data = await workflow.deserializeData(JSON.stringify(finalWorkflow.data));
+                            await def.terminationCallback(workflow.getDeps(), data, {
+                                workflowId: finalWorkflow.id,
+                                status: finalWorkflow.status,
+                                statusMessage: finalWorkflow.statusMessages,
+                                statusData: finalWorkflow.statusData,
+                            });
+                        } catch (error) {
+                            this.logger.error("Termination callback failed", { workflowId: wf.id, error: (error as Error).message });
+                        }
                     }
                 }
             }
