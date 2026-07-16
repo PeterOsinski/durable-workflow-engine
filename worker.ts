@@ -846,6 +846,12 @@ export class WorkflowWorker {
                 // Check if workflow was suspended due to retry
                 const currentWorkflow = await this.storage.getWorkflowInstance(workflowId);
                 if (currentWorkflow?.status === 'retry') {
+                    // Release the rate limiter slot since the workflow is now suspended.
+                    // When pullPendingWorkflows picks it up again, a fresh recordWorkflowStart
+                    // will re-acquire the slot. This prevents double-counting the same workflow.
+                    if (this.rateLimiter) {
+                        this.rateLimiter.recordWorkflowEnd(currentWorkflow.name);
+                    }
                     // Workflow has been suspended, throw suspension error
                     throw new WorkflowSuspendedError(`Workflow suspended for step retry: ${step.stepName}`);
                 }

@@ -435,6 +435,146 @@ describe('WorkflowWorker with Rate Limiter', () => {
         });
     });
 
+    
+    describe('Retry does not leak rate limiter counters', () => {
+        it('should release and re-acquire the rate limiter slot on step retry via runLoop', async () => {
+            // Register a workflow that fails once then succeeds on retry.
+            // Set maxConcurrent to 1 so we can observe the counter precisely.
+            // Use a retry delay longer than the runLoop timeout so the worker stops
+            // before the retry is eligible, letting us observe the intermediate state.
+            let attemptCount = 0;
+            const retryWorkflow = new Workflow<{ dep: () => string }, { counter: number }, TestRegistry>(
+                { dep: () => 'test' },
+                new BasicWorkflowData(z.object({ counter: z.number() }))
+            );
+            retryWorkflow.setMaxRetries(1);
+            retryWorkflow.setRetryDelayMs(500); // longer than the worker run time
+            retryWorkflow.setSteps([{
+                name: 'flaky-step',
+                execute: async (ctx) => {
+                    attemptCount++;
+                    if (attemptCount === 1) {
+                        throw new Error('Simulated transient failure');
+                    }
+                    await ctx.setData({ counter: 99 });
+                }
+            }]);
+            manager.registerWorkflow('workflow-retry', retryWorkflow);
+
+            const retryLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-retry': { maxConcurrent: 1 }
+            };
+            const retryRateLimiter = new InMemoryRateLimiter(retryLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const retryWorker = new WorkflowWorker(
+                storage, manager,
+                { concurrency: 10, loopDelayMs: 10 },
+                { logger: new Logger(), httpClient: mockHttpClient },
+                retryRateLimiter
+            );
+
+            const result = await manager.scheduleWorkflow('workflow-retry', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // First pass — worker picks up the workflow, step fails, enters retry,
+            // and the worker stops before the retry delay expires.
+            const stopAfterFirstPass = new Promise<void>((resolve) => {
+                setTimeout(() => { retryWorker.stop(); resolve(); }, 80);
+            });
+            await Promise.all([retryWorker.runLoop(), stopAfterFirstPass]);
+
+            // Verify workflow entered retry and the slot was released
+            const wfAfterFail = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfAfterFail?.status).toBe('retry');
+            expect(attemptCount).toBe(1);
+            // Counter should be 0 because we release the slot on retry
+            expect(retryRateLimiter.getActiveCount('workflow-retry')).toBe(0);
+
+            // Second pass — after retry delay, worker re-acquires the slot and succeeds
+            await new Promise(resolve => setTimeout(resolve, 500));
+
+            const retryWorker2 = new WorkflowWorker(
+                storage, manager,
+                { concurrency: 10, loopDelayMs: 10 },
+                { logger: new Logger(), httpClient: mockHttpClient },
+                retryRateLimiter
+            );
+            const stopAfterSecondPass = new Promise<void>((resolve) => {
+                setTimeout(() => { retryWorker2.stop(); resolve(); }, 80);
+            });
+            await Promise.all([retryWorker2.runLoop(), stopAfterSecondPass]);
+
+            // Verify workflow completed and counter is back to 0
+            const wfAfterRetry = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfAfterRetry?.status).toBe('completed');
+            expect(attemptCount).toBe(2);
+            expect(retryRateLimiter.getActiveCount('workflow-retry')).toBe(0);
+        });
+
+        it('should not leak the counter after multiple sequential retry cycles', async () => {
+            // A single workflow that retries twice (maxRetries=2).
+            // The counter should remain at 0 after the workflow completes.
+            let attemptCount = 0;
+            const retryWorkflow = new Workflow<{ dep: () => string }, { counter: number }, TestRegistry>(
+                { dep: () => 'test' },
+                new BasicWorkflowData(z.object({ counter: z.number() }))
+            );
+            retryWorkflow.setMaxRetries(2);
+            retryWorkflow.setRetryDelayMs(10);
+            retryWorkflow.setSteps([{
+                name: 'flaky-step',
+                execute: async (ctx) => {
+                    attemptCount++;
+                    if (attemptCount <= 2) {
+                        throw new Error('Simulated transient failure');
+                    }
+                    await ctx.setData({ counter: 99 });
+                }
+            }]);
+            manager.registerWorkflow('workflow-retry2', retryWorkflow);
+
+            const retryLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-retry2': { maxConcurrent: 1 }
+            };
+            const retryRateLimiter = new InMemoryRateLimiter(retryLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+
+            const result = await manager.scheduleWorkflow('workflow-retry2', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Three passes through the runLoop: fail, fail again, succeed
+            for (let pass = 0; pass < 3; pass++) {
+                const worker = new WorkflowWorker(
+                    storage, manager,
+                    { concurrency: 10, loopDelayMs: 10 },
+                    { logger: new Logger(), httpClient: mockHttpClient },
+                    retryRateLimiter
+                );
+                const stopPromise = new Promise<void>((resolve) => {
+                    setTimeout(() => { worker.stop(); resolve(); }, 80);
+                });
+                await Promise.all([worker.runLoop(), stopPromise]);
+
+                // After each retry suspension, counter should be 0
+                const wf = storage.getWorkflows().find(w => w.id === workflowId);
+                if (wf?.status === 'retry') {
+                    expect(retryRateLimiter.getActiveCount('workflow-retry2')).toBe(0);
+                }
+
+                if (pass < 2) {
+                    await new Promise(resolve => setTimeout(resolve, 20)); // wait for retry delay
+                }
+            }
+
+            // Final state
+            const finalWf = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(finalWf?.status).toBe('completed');
+            expect(attemptCount).toBe(3);
+            expect(retryRateLimiter.getActiveCount('workflow-retry2')).toBe(0);
+        });
+    });
+
+
     describe('Resume queue - resumed workflows bypass rate limiter check', () => {
         it('should resume a suspended workflow via pendingResumes without deadlocking on rate limiter', async () => {
             // Set a strict limit of 1 for workflow-d
