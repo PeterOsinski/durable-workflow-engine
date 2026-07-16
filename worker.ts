@@ -24,6 +24,7 @@ export class WorkflowWorker {
     private pausedWorkflowNames = new Set<string>();
     private pausedNamesLastFetched = 0;
     private pausedNamesRefreshMs = 1000; // refresh cached paused names every second
+    private lastRateLimiterLogTime = 0;
     private logger: Logger;
 
     constructor(
@@ -152,6 +153,31 @@ export class WorkflowWorker {
                     }
                 }
             }
+        }
+
+        // Periodically log rate limiter counters for debugging (every 10s)
+        const now = Date.now();
+        if (this.rateLimiter && now - this.lastRateLimiterLogTime >= 10_000) {
+            this.lastRateLimiterLogTime = now;
+            const counts = this.rateLimiter.getAllActiveCounts();
+            const totalActive = this.rateLimiter.getTotalActiveCount();
+            const globalLimit = this.rateLimiter.getGlobalLimit();
+
+            const saturated: Array<{ name: string; active: number; limit: number | undefined }> = [];
+            for (const [name, count] of Object.entries(counts)) {
+                const limit = this.rateLimiter.getWorkflowLimit(name);
+                if (limit !== undefined && limit > 0 && count >= limit) {
+                    saturated.push({ name, active: count, limit });
+                }
+            }
+
+            this.logger.info('[rate-limiter-dump] periodic snapshot', {
+                totalActive,
+                globalLimit: globalLimit ?? 'none',
+                typeCount: Object.keys(counts).length,
+                saturatedTypes: saturated,
+                allCounts: counts,
+            });
         }
 
         if (!processedAny) {

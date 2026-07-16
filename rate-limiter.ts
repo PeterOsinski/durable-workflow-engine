@@ -12,6 +12,7 @@ export interface RateLimiter {
     getTotalActiveCount(): number;
     getWorkflowLimit(workflowName: string): number | undefined;
     getGlobalLimit(): number | undefined;
+    getAllActiveCounts(): Record<string, number>;
 }
 
 export class InMemoryRateLimiter implements RateLimiter {
@@ -95,5 +96,15 @@ export class InMemoryRateLimiter implements RateLimiter {
 
     getGlobalLimit(): number | undefined {
         return this.globalLimit;
+    }
+
+    getAllActiveCounts(): Record<string, number> {
+        const result: Record<string, number> = {};
+        for (const [name, count] of this.activeWorkflows.entries()) {
+            if (count > 0) {
+                result[name] = count;
+            }
+        }
+        return result;
     }
 }
