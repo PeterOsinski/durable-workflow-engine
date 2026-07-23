@@ -634,6 +634,66 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect(strictRateLimiter.getActiveCount('workflow-d')).toBe(0);
         });
 
+        it('should resume via manager.resumeWaitForUserInput when rate limiter is at capacity', async () => {
+            // Register a user-input suspending workflow (simulates external/API resume path)
+            const dataSchema = z.object({ counter: z.number() });
+            const uiWorkflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+                { dep: () => 'test' },
+                new BasicWorkflowData(dataSchema)
+            );
+            uiWorkflow.setSteps([{
+                name: 'wait-for-input',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + 1000 });
+                    await ctx.waitFor('user-input', 'resume-test', { timeoutSeconds: 30 });
+                    ctx.complete('Resumed via user input');
+                }
+            }]);
+            manager.registerWorkflow('workflow-user-input', uiWorkflow as any);
+
+            // Strict limit of 1
+            const strictLimits = {
+                'workflow-user-input': { maxConcurrent: 1 }
+            } as WorkflowRateLimits<TestRegistry>;
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const strictWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule and start the workflow
+            const result = await manager.scheduleWorkflow('workflow-user-input', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            strictWorker.runWorkflow(workflowId);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            // Verify: workflow is waiting, slot occupied, tracked in waitingWorkflows
+            const wfWaiting = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfWaiting?.status).toBe('waiting');
+            expect(strictRateLimiter.getActiveCount('workflow-user-input')).toBe(1);
+            expect((strictWorker as any).waitingWorkflows.has(workflowId)).toBe(true);
+
+            // Simulate external/API resume via manager.resumeWaitForUserInput
+            const resumeResult = await manager.resumeWaitForUserInput(workflowId, 'resume-test', { data: 'test' });
+            expect(resumeResult).toEqual({ resumed: true });
+
+            // Verify: workflow is now running
+            const wfRunning = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfRunning?.status).toBe('running');
+
+            // Run worker loop — should pick up via waitingWorkflows → pendingResumes bridge
+            const stopPromise = new Promise<void>(resolve => {
+                setTimeout(() => { strictWorker.stop(); resolve(); }, 200);
+            });
+            await Promise.all([strictWorker.runLoop(), stopPromise]);
+
+            // Verify: workflow completed, slot released, cleaned up from waitingWorkflows
+            const wfFinal = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfFinal?.status).toBe('completed');
+            expect(strictRateLimiter.getActiveCount('workflow-user-input')).toBe(0);
+            expect((strictWorker as any).waitingWorkflows.has(workflowId)).toBe(false);
+        });
+
         it('should not block new workflows when a resumed workflow completes and frees its slot', async () => {
             // Set a strict limit of 1 for workflow-d
             const strictLimits: WorkflowRateLimits<TestRegistry> = {

@@ -21,10 +21,12 @@ export class WorkflowWorker {
     private activeWorkflows = new Set<string>();
     private processingWorkflows = new Set<string>();
     private pendingResumes = new Set<string>();
+    private waitingWorkflows = new Set<string>();
     private pausedWorkflowNames = new Set<string>();
     private pausedNamesLastFetched = 0;
     private pausedNamesRefreshMs = 1000; // refresh cached paused names every second
     private lastRateLimiterLogTime = 0;
+    private waitingWorkflowsInterval: ReturnType<typeof setInterval> | null = null;
     private logger: Logger;
 
     constructor(
@@ -51,6 +53,14 @@ export class WorkflowWorker {
     }
 
     async runLoop(): Promise<void> {
+        await this.populateWaitingWorkflowsFromDB();
+        this.waitingWorkflowsInterval = setInterval(() => {
+            this.pollWaitingWorkflows();
+        }, 5000);
+
+        // Inline poll for immediate detection of externally resumed workflows
+        await this.pollWaitingWorkflows();
+
         while (this.running) {
             if (this.rateLimiter) {
                 // Use rate limiter for per-workflow concurrency control
@@ -80,6 +90,45 @@ export class WorkflowWorker {
         return this.pausedWorkflowNames.has(name);
     }
 
+    private async populateWaitingWorkflowsFromDB(): Promise<void> {
+        if (!this.rateLimiter) return;
+
+        try {
+            const result = await this.storage.listWorkflows({ status: 'waiting' });
+            for (const wf of result.workflows) {
+                this.waitingWorkflows.add(wf.id);
+                this.rateLimiter.recordWorkflowStart(wf.name);
+            }
+            if (result.workflows.length > 0) {
+                this.logger.info('Populated waitingWorkflows from DB on startup', { count: result.workflows.length });
+            }
+        } catch (error) {
+            this.logger.error('Failed to populate waitingWorkflows from DB', { error: (error as Error).message });
+        }
+    }
+
+    private async pollWaitingWorkflows(): Promise<void> {
+        if (this.waitingWorkflows.size === 0) return;
+
+        const ids = Array.from(this.waitingWorkflows);
+        for (const wfId of ids) {
+            try {
+                const wf = await this.storage.getWorkflowInstance(wfId);
+                if (!wf || WorkflowHelper.isStatusFinal(wf.status)) {
+                    this.waitingWorkflows.delete(wfId);
+                    if (wf && this.rateLimiter) {
+                        this.rateLimiter.recordWorkflowEnd(wf.name);
+                    }
+                } else if (wf.status === 'running') {
+                    this.pendingResumes.add(wfId);
+                    this.waitingWorkflows.delete(wfId);
+                }
+            } catch (error) {
+                this.logger.error('Error polling waiting workflow', { workflowId: wfId, error: (error as Error).message });
+            }
+        }
+    }
+
     private async runLoopWithRateLimiter(): Promise<void> {
         let processedAny = false;
 
@@ -103,6 +152,8 @@ export class WorkflowWorker {
                         const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                             this.rateLimiter!.recordWorkflowEnd(wf.name);
+                        } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                            this.waitingWorkflows.add(wf.id);
                         }
                     });
                 } else {
@@ -148,6 +199,8 @@ export class WorkflowWorker {
                             const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                             if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                                 this.rateLimiter!.recordWorkflowEnd(wf.name);
+                            } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                                this.waitingWorkflows.add(wf.id);
                             }
                         });
                     }
@@ -335,10 +388,11 @@ export class WorkflowWorker {
         } finally {
             this.activeWorkflows.delete(wf.id);
             if (this.rateLimiter) {
-                // Only decrement counter if workflow reached a final state
                 const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name);
+                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                    this.waitingWorkflows.add(wf.id);
                 }
             }
         }
@@ -376,10 +430,11 @@ export class WorkflowWorker {
         } finally {
             this.activeWorkflows.delete(wf.id);
             if (this.rateLimiter) {
-                // Only decrement counter if workflow reached a final state
                 const finalWorkflow = await this.storage.getWorkflowInstance(workflowId);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name);
+                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                    this.waitingWorkflows.add(wf.id);
                 }
             }
         }
@@ -390,6 +445,10 @@ export class WorkflowWorker {
     async stop(): Promise<void> {
         this.logger.info("Stopping worker...", { size: this.activeWorkflows.size })
         this.running = false;
+        if (this.waitingWorkflowsInterval) {
+            clearInterval(this.waitingWorkflowsInterval);
+            this.waitingWorkflowsInterval = null;
+        }
         // Wait for active workflows to finish
         while (this.activeWorkflows.size > 0) {
             await new Promise(resolve => setTimeout(resolve, 100));
