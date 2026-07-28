@@ -66,20 +66,20 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
         addWorkflowToGroup: async (groupId, workflowId) => {
             // Mock implementation - do nothing
         },
-        error: async (message: string, data?: Record<string, unknown>) => {
+        error: (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow terminated by step error: ${message}`);
         },
-        complete: async (message: string, data?: Record<string, unknown>) => {
+        complete: (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow completed by step: ${message}`);
         },
-        abort: async (message: string, data?: Record<string, unknown>) => {
+        abort: (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow aborted by step: ${message}`);
         },
-        assert: async (truthy: boolean, errMsg: string) => {
+        assert: ((truthy: boolean, errMsg: string) => {
             if (!truthy) {
                 throw new Error(`Assertion failed: ${errMsg}`);
             }
-        },
+        }) as any,
         logger: mockLogger
     };
 

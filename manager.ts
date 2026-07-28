@@ -72,6 +72,9 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
                 ScheduleWorkflowOptionsSchema.parse(options, { reportInput: true })
             }
 
+            // Validate initial data against the workflow's schema
+            await workflow.serializeData(initialData as any);
+
             this.deps.logger.info("Scheduling workflow", { name, options })
 
             // Use atomic workflow scheduling to prevent race conditions
