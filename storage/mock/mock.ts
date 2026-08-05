@@ -303,6 +303,27 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return result;
     }
 
+    async getWorkflowCountsByStatus(workflowName?: string, statuses?: WorkflowStatus[]): Promise<Array<{ status: string; count: number }>> {
+        let filtered = this.workflows;
+
+        if (workflowName) {
+            filtered = filtered.filter(w => w.name === workflowName);
+        }
+
+        if (statuses && statuses.length > 0) {
+            filtered = filtered.filter(w => statuses.includes(w.status as WorkflowStatus));
+        }
+
+        const counts = new Map<string, number>();
+        for (const wf of filtered) {
+            counts.set(wf.status, (counts.get(wf.status) || 0) + 1);
+        }
+
+        const result = Array.from(counts.entries()).map(([status, count]) => ({ status, count }));
+        result.sort((a, b) => a.status.localeCompare(b.status));
+        return result;
+    }
+
     async getStepStatusCounts(workflowName: string, dateFrom: Date, dateTo: Date): Promise<Array<{ stepName: string; status: string; count: number }>> {
         const workflowIds = this.workflows
             .filter(w => w.name === workflowName && w.createdAt >= dateFrom && w.createdAt <= dateTo)

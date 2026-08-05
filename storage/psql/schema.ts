@@ -143,6 +143,7 @@ export function createPausedWorkflowNamesTable(): string {
 export function createIndexes(): string {
     return `
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_status ON workflow_instances(status);
+        CREATE INDEX IF NOT EXISTS idx_workflow_instances_name ON workflow_instances(name);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_custom_id ON workflow_instances(custom_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_trace_id ON workflow_instances(trace_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_workflow_id ON step_instances(workflow_id);

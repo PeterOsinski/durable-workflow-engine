@@ -48,6 +48,8 @@ export interface WorkflowStorage {
 
     getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>>;
 
+    getWorkflowCountsByStatus(workflowName?: string, statuses?: WorkflowStatus[]): Promise<Array<{ status: string; count: number }>>;
+
     getStepStatusCounts(workflowName: string, dateFrom: Date, dateTo: Date): Promise<Array<{ stepName: string; status: string; count: number }>>;
 
     // Time delay management

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { WorkflowStorage } from "./storage/storage";
-import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow } from './workflow';
+import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow, WorkflowStatus } from './workflow';
 import { DI } from '../apps/di';
 import { randomUUID } from 'crypto';
 import { UserInputResult, WaitResultWrapper } from './wait-registry';
@@ -99,6 +99,17 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
     getRegisteredWorkflowNames(): string[] {
         return Array.from(this.workflows.keys());
+    }
+
+    async getRunningAndWaitingCount<K extends keyof Registry>(workflowName?: K): Promise<[Partial<Record<WorkflowStatus, number>>, number]> {
+        const counts = await this.storage.getWorkflowCountsByStatus(workflowName as string, ['running', 'waiting']);
+        const result: Partial<Record<WorkflowStatus, number>> = {};
+        let total = 0;
+        for (const { status, count } of counts) {
+            result[status as WorkflowStatus] = count;
+            total += count;
+        }
+        return [result, total];
     }
 
     async resumeFromStep(workflowId: string, stepName: string): Promise<{ stepsReset: string[] }> {
@@ -210,21 +221,21 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
     // Pause / Resume workflow processing by name
 
-    async pauseWorkflowName(name: string): Promise<void> {
-        await this.storage.addPausedWorkflowName(name);
+    async pauseWorkflowName<K extends keyof Registry>(name: K): Promise<void> {
+        await this.storage.addPausedWorkflowName(name as string);
         this.deps.logger.info("Workflow name paused", { name });
     }
 
-    async resumeWorkflowName(name: string): Promise<void> {
-        await this.storage.removePausedWorkflowName(name);
+    async resumeWorkflowName<K extends keyof Registry>(name: K): Promise<void> {
+        await this.storage.removePausedWorkflowName(name as string);
         this.deps.logger.info("Workflow name resumed", { name });
     }
 
-    async isWorkflowNamePaused(name: string): Promise<boolean> {
-        return this.storage.isWorkflowNamePaused(name);
+    async isWorkflowNamePaused<K extends keyof Registry>(name: K): Promise<boolean> {
+        return this.storage.isWorkflowNamePaused(name as string);
     }
 
-    async getPausedWorkflowNames(): Promise<string[]> {
-        return this.storage.getPausedWorkflowNames();
+    async getPausedWorkflowNames<K extends keyof Registry>(): Promise<K[]> {
+        return this.storage.getPausedWorkflowNames() as Promise<K[]>;
     }
 }
