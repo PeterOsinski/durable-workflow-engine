@@ -27,6 +27,7 @@ export class WorkflowWorker {
     private pausedNamesRefreshMs = 1000; // refresh cached paused names every second
     private lastRateLimiterLogTime = 0;
     private waitingWorkflowsInterval: ReturnType<typeof setInterval> | null = null;
+    private forceStartRequestsInterval: ReturnType<typeof setInterval> | null = null;
     private logger: Logger;
 
     constructor(
@@ -56,6 +57,9 @@ export class WorkflowWorker {
         await this.populateWaitingWorkflowsFromDB();
         this.waitingWorkflowsInterval = setInterval(() => {
             this.pollWaitingWorkflows();
+        }, 5000);
+        this.forceStartRequestsInterval = setInterval(() => {
+            this.pollForceStartRequests();
         }, 5000);
 
         // Inline poll for immediate detection of externally resumed workflows
@@ -126,6 +130,39 @@ export class WorkflowWorker {
             } catch (error) {
                 this.logger.error('Error polling waiting workflow', { workflowId: wfId, error: (error as Error).message });
             }
+        }
+    }
+
+    private async pollForceStartRequests(): Promise<void> {
+        try {
+            const wfs = await this.storage.getForceStartWorkflows(100);
+            for (const wf of wfs) {
+                if (this.rateLimiter && !this.rateLimiter.canStartWorkflow(wf.name)) continue;
+
+                const claimed = await this.storage.claimForceStartWorkflow(wf.id);
+                if (!claimed) continue;
+
+                this.activeWorkflows.add(claimed.id);
+                if (this.rateLimiter) this.rateLimiter.recordWorkflowStart(claimed.name);
+
+                this.logger.info('Force-started workflow', { workflowId: claimed.id, name: claimed.name });
+
+                this.processWorkflow(claimed).finally(async () => {
+                    this.activeWorkflows.delete(claimed.id);
+                    if (this.rateLimiter) {
+                        const finalWorkflow = await this.storage.getWorkflowInstance(claimed.id);
+                        if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                            this.rateLimiter!.recordWorkflowEnd(claimed.name);
+                        } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                            this.waitingWorkflows.add(claimed.id);
+                        }
+                    }
+                });
+            }
+        } catch (error) {
+            this.logger.error('Error polling force-start requests', {
+                error: (error as Error).message
+            });
         }
     }
 
@@ -448,6 +485,10 @@ export class WorkflowWorker {
         if (this.waitingWorkflowsInterval) {
             clearInterval(this.waitingWorkflowsInterval);
             this.waitingWorkflowsInterval = null;
+        }
+        if (this.forceStartRequestsInterval) {
+            clearInterval(this.forceStartRequestsInterval);
+            this.forceStartRequestsInterval = null;
         }
         // Wait for active workflows to finish
         while (this.activeWorkflows.size > 0) {

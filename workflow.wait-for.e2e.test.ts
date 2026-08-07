@@ -1870,4 +1870,85 @@ describe('Workflow Pause/Resume - E2E', () => {
 
         expect(await manager.getPausedWorkflowNames()).toEqual(['fast-workflow', 'slow-workflow']);
     });
+
+    it('should force-start a pending workflow when its type is paused', async () => {
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        const scheduleResult = await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        const runPromise = worker.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('pending');
+
+        await storage.setForceStartFlag(workflowId);
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        await worker.stop();
+        await runPromise;
+
+        wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('completed');
+        expect(wf.data).toEqual({ counter: 1 });
+    });
+
+    it('should force-start a retry workflow when its type is paused', async () => {
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        await storage.addPausedWorkflowName('fast-workflow');
+
+        const scheduleResult = await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+        await storage.updateWorkflowStatus(workflowId, 'retry');
+
+        const runPromise = worker.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('retry');
+
+        await storage.setForceStartFlag(workflowId);
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        await worker.stop();
+        await runPromise;
+
+        wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('completed');
+        expect(wf.data).toEqual({ counter: 1 });
+    });
+
+    it('should not force-start a running workflow even when flagged', async () => {
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        const scheduleResult = await manager.scheduleWorkflow('fast-workflow', { counter: 50 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+        await storage.updateWorkflowStatus(workflowId, 'running');
+        await storage.extendWorkflowLease(workflowId, new Date(Date.now() + 5 * 60 * 1000));
+        await storage.setForceStartFlag(workflowId);
+
+        const runPromise = worker.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        await worker.stop();
+        await runPromise;
+
+        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.data).toEqual({ counter: 50 });
+    });
 });

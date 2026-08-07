@@ -640,4 +640,36 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return Array.from(this.pausedWorkflowNames).sort();
     }
 
+    // Force-start workflow
+
+    private forceStartWorkflowIds = new Set<string>();
+
+    async setForceStartFlag(workflowId: string): Promise<void> {
+        this.forceStartWorkflowIds.add(workflowId);
+    }
+
+    async getForceStartWorkflows(limit: number): Promise<WorkflowInstance[]> {
+        const results: WorkflowInstance[] = [];
+        for (const wf of this.workflows) {
+            if (this.forceStartWorkflowIds.has(wf.id) && (wf.status === 'pending' || wf.status === 'retry')) {
+                results.push(wf);
+                if (results.length >= limit) break;
+            }
+        }
+        return results;
+    }
+
+    async claimForceStartWorkflow(workflowId: string): Promise<WorkflowInstance | null> {
+        const wf = this.workflows.find(w => w.id === workflowId);
+        if (!wf || !this.forceStartWorkflowIds.has(workflowId)) return null;
+        if (wf.status !== 'pending' && wf.status !== 'retry') return null;
+
+        this.forceStartWorkflowIds.delete(workflowId);
+        wf.status = 'running';
+        wf.leasedUntil = new Date(Date.now() + 5 * 60 * 1000);
+        wf.startedAt = wf.startedAt || new Date();
+        wf.updatedAt = new Date();
+        return wf;
+    }
+
 }

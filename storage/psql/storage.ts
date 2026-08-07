@@ -1063,4 +1063,44 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
         return result.rows.map((row: { name: string }) => row.name);
     }
+
+    // Force-start workflow
+
+    async setForceStartFlag(workflowId: string): Promise<void> {
+        await this.initialize();
+        await this.executeQuery(
+            'UPDATE workflow_instances SET force_start = true WHERE id = $1',
+            [workflowId]
+        );
+    }
+
+    async getForceStartWorkflows(limit: number): Promise<WorkflowInstance[]> {
+        await this.initialize();
+        const result = await this.executeQuery(
+            `SELECT ${this.workflowInstanceSelect()}
+             FROM workflow_instances
+             WHERE force_start = true AND status IN ('pending', 'retry')
+             ORDER BY created_at
+             LIMIT $1`,
+            [limit]
+        );
+        return result.rows.map(row => this.mapRowToWorkflow(row));
+    }
+
+    async claimForceStartWorkflow(workflowId: string): Promise<WorkflowInstance | null> {
+        await this.initialize();
+        const result = await this.executeQuery(
+            `UPDATE workflow_instances
+             SET status = 'running',
+                 force_start = false,
+                 leased_until = NOW() + interval '5 minutes',
+                 started_at = COALESCE(started_at, NOW()),
+                 updated_at = NOW()
+             WHERE id = $1 AND force_start = true AND status IN ('pending', 'retry')
+             RETURNING ${this.workflowInstanceSelect()}`,
+            [workflowId]
+        );
+        if (result.rows.length === 0) return null;
+        return this.mapRowToWorkflow(result.rows[0], 'running');
+    }
 }

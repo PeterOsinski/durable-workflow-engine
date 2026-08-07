@@ -454,3 +454,103 @@ describe('WorkflowManager - Resume From Step', () => {
         expect(wf.status).toBe('running');
     });
 });
+
+describe('WorkflowWorker - Force Start', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+    let worker: WorkflowWorker;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger });
+        worker = new WorkflowWorker(storage, manager, { concurrency: 1 }, { logger: new Logger(), httpClient: { request: vi.fn() } });
+    });
+
+    async function setupWorkflow(name: string, initialData?: Record<string, unknown>) {
+        const dataSchema = z.object({ counter: z.number() });
+        type TestRegistry = {
+            [key: string]: Workflow<{ dep: () => string }, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{ dep: () => string }, z.infer<typeof dataSchema>, TestRegistry>(
+            { dep: () => 'test' },
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'increment',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    ctx.setData({ counter: data.counter + 1 });
+                }
+            }
+        ]);
+        manager.registerWorkflow(name, workflow);
+        const scheduleResult = await manager.scheduleWorkflow(name, initialData ?? { counter: 0 });
+        return (scheduleResult as { workflowId: string }).workflowId;
+    }
+
+    it('should process a flagged pending workflow via force start', async () => {
+        const workflowId = await setupWorkflow('wf1');
+
+        await storage.setForceStartFlag(workflowId);
+
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('completed');
+        expect(wf.data).toEqual({ counter: 1 });
+    });
+
+    it('should process a flagged retry workflow via force start', async () => {
+        const workflowId = await setupWorkflow('wf2');
+        await storage.updateWorkflowStatus(workflowId, 'retry');
+        await storage.setForceStartFlag(workflowId);
+
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('completed');
+        expect(wf.data).toEqual({ counter: 1 });
+    });
+
+    it('should not process a workflow without force start flag', async () => {
+        const workflowId = await setupWorkflow('wf3');
+
+        await (worker as any).pollForceStartRequests();
+
+        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('pending');
+    });
+
+    it('should not process a workflow with a non-pending/non-retry status', async () => {
+        const workflowId = await setupWorkflow('wf4');
+        await storage.setForceStartFlag(workflowId);
+        await storage.updateWorkflowStatus(workflowId, 'running');
+
+        await (worker as any).pollForceStartRequests();
+
+        const wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('running');
+    });
+
+    it('should process multiple flagged workflows', async () => {
+        const wfId1 = await setupWorkflow('wf-multi-1', { counter: 0 });
+        const wfId2 = await setupWorkflow('wf-multi-2', { counter: 10 });
+
+        await storage.setForceStartFlag(wfId1);
+        await storage.setForceStartFlag(wfId2);
+
+        await (worker as any).pollForceStartRequests();
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        const wf1 = storage.getWorkflows().find(w => w.id === wfId1)!;
+        const wf2 = storage.getWorkflows().find(w => w.id === wfId2)!;
+        expect(wf1.status).toBe('completed');
+        expect(wf2.status).toBe('completed');
+    });
+});

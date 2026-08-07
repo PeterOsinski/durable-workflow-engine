@@ -359,5 +359,98 @@ describe('MockWorkflowStorage', () => {
                 expect(names).toEqual(['workflow-a', 'workflow-b', 'workflow-c']);
             });
         });
+
+        describe('force start workflow', () => {
+            let wfId: string;
+
+            beforeEach(async () => {
+                const result = await storage.scheduleWorkflowWithSteps('test-workflow', { counter: 0 }, [
+                    { name: 'step-1', data: {}, orderIndex: 0 }
+                ]);
+                wfId = result.workflowId;
+            });
+
+            it('should set force start flag on a workflow', async () => {
+                await storage.setForceStartFlag(wfId);
+
+                const wfs = await storage.getForceStartWorkflows(10);
+                expect(wfs).toHaveLength(1);
+                expect(wfs[0].id).toBe(wfId);
+            });
+
+            it('should not return non-pending/non-retry workflows from getForceStartWorkflows', async () => {
+                await storage.updateWorkflowStatus(wfId, 'running');
+                await storage.setForceStartFlag(wfId);
+
+                const wfs = await storage.getForceStartWorkflows(10);
+                expect(wfs).toHaveLength(0);
+            });
+
+            it('should return retry workflows from getForceStartWorkflows', async () => {
+                await storage.updateWorkflowStatus(wfId, 'retry');
+                await storage.setForceStartFlag(wfId);
+
+                const wfs = await storage.getForceStartWorkflows(10);
+                expect(wfs).toHaveLength(1);
+                expect(wfs[0].id).toBe(wfId);
+            });
+
+            it('should respect the limit parameter in getForceStartWorkflows', async () => {
+                const result2 = await storage.scheduleWorkflowWithSteps('test-workflow', { counter: 1 }, [
+                    { name: 'step-1', data: {}, orderIndex: 0 }
+                ]);
+                await storage.setForceStartFlag(wfId);
+                await storage.setForceStartFlag(result2.workflowId);
+
+                const wfs = await storage.getForceStartWorkflows(1);
+                expect(wfs).toHaveLength(1);
+            });
+
+            it('should claim a force-start workflow and transition to running', async () => {
+                await storage.setForceStartFlag(wfId);
+
+                const claimed = await storage.claimForceStartWorkflow(wfId);
+                expect(claimed).not.toBeNull();
+                expect(claimed!.id).toBe(wfId);
+                expect(claimed!.status).toBe('running');
+                expect(claimed!.leasedUntil).toBeDefined();
+
+                const wfs = await storage.getForceStartWorkflows(10);
+                expect(wfs).toHaveLength(0);
+            });
+
+            it('should return null when claiming a workflow without force start flag', async () => {
+                const claimed = await storage.claimForceStartWorkflow(wfId);
+                expect(claimed).toBeNull();
+            });
+
+            it('should return null when claiming a non-existent workflow', async () => {
+                const claimed = await storage.claimForceStartWorkflow('nonexistent-id');
+                expect(claimed).toBeNull();
+            });
+
+            it('should return null when claiming a workflow not in pending or retry', async () => {
+                await storage.setForceStartFlag(wfId);
+                await storage.updateWorkflowStatus(wfId, 'running');
+
+                const claimed = await storage.claimForceStartWorkflow(wfId);
+                expect(claimed).toBeNull();
+            });
+
+            it('should be idempotent when setting force start flag multiple times', async () => {
+                await storage.setForceStartFlag(wfId);
+                await storage.setForceStartFlag(wfId);
+
+                const claimed = await storage.claimForceStartWorkflow(wfId);
+                expect(claimed).not.toBeNull();
+            });
+
+            it('should set startedAt when claiming', async () => {
+                await storage.setForceStartFlag(wfId);
+
+                const claimed = await storage.claimForceStartWorkflow(wfId);
+                expect(claimed!.startedAt).toBeDefined();
+            });
+        });
     })
 })

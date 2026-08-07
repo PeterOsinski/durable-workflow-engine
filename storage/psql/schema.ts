@@ -26,6 +26,7 @@ export function createWorkflowInstancesTable(): string {
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS execute_after TIMESTAMP WITH TIME ZONE;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS started_at TIMESTAMP WITH TIME ZONE;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS force_start BOOLEAN DEFAULT false;
     `;
 }
 

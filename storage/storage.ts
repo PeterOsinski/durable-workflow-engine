@@ -73,6 +73,11 @@ export interface WorkflowStorage {
     isWorkflowNamePaused(name: string): Promise<boolean>;
     getPausedWorkflowNames(): Promise<string[]>;
 
+    // Force-start workflow
+    setForceStartFlag(workflowId: string): Promise<void>;
+    getForceStartWorkflows(limit: number): Promise<WorkflowInstance[]>;
+    claimForceStartWorkflow(workflowId: string): Promise<WorkflowInstance | null>;
+
     // Data cleanup methods
     deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
     deleteOrphanedWorkflowGroupsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
