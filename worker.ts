@@ -5,6 +5,8 @@ import { Logger } from '../utils/logger';
 import { DI } from '../apps/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
+import { WorkflowLogWriter } from './log-writer';
+import { WorkflowStepLogger } from './log-writer/workflow-step-logger';
 import { MetricsCollector, NoopMetricsCollector } from '../utils/workflow-metrics';
 import { WorkflowSuspendedError } from './workflow-errors';
 import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
@@ -37,6 +39,7 @@ export class WorkflowWorker {
         private deps: DI._Logger & DI._HttpClient,
         private rateLimiter?: RateLimiter,
         private tracer?: Tracer,
+        private logWriter?: WorkflowLogWriter,
         private groupManager?: WorkflowGroupManager,
         private metrics: MetricsCollector = new NoopMetricsCollector()
     ) {
@@ -494,6 +497,7 @@ export class WorkflowWorker {
         while (this.activeWorkflows.size > 0) {
             await new Promise(resolve => setTimeout(resolve, 100));
         }
+        this.logWriter?.close();
         this.logger.info("No more active work")
     }
 
@@ -753,6 +757,15 @@ export class WorkflowWorker {
         const logger = this.logger.clone('process-step');
         logger.setContext({ workflow: wfInstance.name, step: step.stepName, workflowId: workflowId, stepId: step.id });
         logger.info("Step starting");
+
+        const stepLogger: Logger = this.logWriter
+            ? new WorkflowStepLogger(logger, this.logWriter, {
+                workflowId,
+                stepId: step.id,
+                workflowName: wfInstance.name,
+                stepName: step.stepName,
+              })
+            : logger;
         this.tracer?.startStep(step.id, step.stepName, workflowId);
         this.metrics.increment('step.started', 1, { workflow_name: wfInstance.name, step_name: step.stepName, workflow_id: workflowId });
         const stepStartTime = Date.now();
@@ -889,7 +902,7 @@ export class WorkflowWorker {
             addWorkflowToGroup: async (groupId: string, workflowIdToAdd: string) => {
                 await this.storage.addWorkflowToGroup(groupId, workflowIdToAdd);
             },
-            logger: { logger }
+            logger: { logger: stepLogger }
         };
 
         try {
