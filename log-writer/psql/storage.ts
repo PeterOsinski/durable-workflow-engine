@@ -26,7 +26,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
         if (entries.length === 0) return;
         await this.initialize();
 
-        const columns = ['workflow_id', 'step_id', 'workflow_name', 'step_name', 'timestamp', 'level', 'message', 'data'];
+        const columns = ['workflow_id', 'step_id', 'workflow_name', 'step_name', 'timestamp', 'level', 'message', 'data', 'seq'];
         const values: unknown[] = [];
         const placeholders: string[] = [];
         let paramIdx = 1;
@@ -42,7 +42,8 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
                 entry.timestamp,
                 entry.level,
                 entry.message,
-                JSON.stringify(entry.data ?? {})
+                JSON.stringify(entry.data ?? {}),
+                entry.seq ?? 0
             );
         }
 
@@ -60,6 +61,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
             timestamp: new Date(row.timestamp as string),
             level: row.level as WorkflowLogEntry['level'],
             message: row.message as string,
+            seq: (row.seq as number) ?? 0,
             data: (row.data as Record<string, unknown>) ?? {},
         };
     }
@@ -67,7 +69,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
     async findByWorkflowId(workflowId: string, limit = 100): Promise<WorkflowLogEntry[]> {
         await this.initialize();
         const result = await this.pool.query(
-            `SELECT * FROM workflow_logs WHERE workflow_id = $1 ORDER BY timestamp DESC LIMIT $2`,
+            `SELECT * FROM workflow_logs WHERE workflow_id = $1 ORDER BY timestamp DESC, seq DESC LIMIT $2`,
             [workflowId, limit]
         );
         return result.rows.map(r => this.mapRow(r));
@@ -76,7 +78,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
     async findByStepId(stepId: string, limit = 100): Promise<WorkflowLogEntry[]> {
         await this.initialize();
         const result = await this.pool.query(
-            `SELECT * FROM workflow_logs WHERE step_id = $1 ORDER BY timestamp DESC LIMIT $2`,
+            `SELECT * FROM workflow_logs WHERE step_id = $1 ORDER BY timestamp DESC, seq DESC LIMIT $2`,
             [stepId, limit]
         );
         return result.rows.map(r => this.mapRow(r));
@@ -85,7 +87,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
     async findByWorkflowName(workflowName: string, limit = 100): Promise<WorkflowLogEntry[]> {
         await this.initialize();
         const result = await this.pool.query(
-            `SELECT * FROM workflow_logs WHERE workflow_name = $1 ORDER BY timestamp DESC LIMIT $2`,
+            `SELECT * FROM workflow_logs WHERE workflow_name = $1 ORDER BY timestamp DESC, seq DESC LIMIT $2`,
             [workflowName, limit]
         );
         return result.rows.map(r => this.mapRow(r));
@@ -94,7 +96,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
     async findByStepName(stepName: string, limit = 100): Promise<WorkflowLogEntry[]> {
         await this.initialize();
         const result = await this.pool.query(
-            `SELECT * FROM workflow_logs WHERE step_name = $1 ORDER BY timestamp DESC LIMIT $2`,
+            `SELECT * FROM workflow_logs WHERE step_name = $1 ORDER BY timestamp DESC, seq DESC LIMIT $2`,
             [stepName, limit]
         );
         return result.rows.map(r => this.mapRow(r));

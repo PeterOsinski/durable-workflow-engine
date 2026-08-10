@@ -14,6 +14,7 @@ export function createWorkflowLogsTable(): string {
             level VARCHAR(10) NOT NULL CHECK (level IN ('info', 'error', 'warn', 'debug')),
             message TEXT NOT NULL,
             data JSONB NOT NULL DEFAULT '{}',
+            seq BIGINT NOT NULL DEFAULT 0,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
     `;
@@ -26,6 +27,13 @@ export function createWorkflowLogsIndexes(): string {
         CREATE INDEX IF NOT EXISTS idx_wf_logs_workflow_name ON workflow_logs(workflow_name);
         CREATE INDEX IF NOT EXISTS idx_wf_logs_step_name ON workflow_logs(step_name);
         CREATE INDEX IF NOT EXISTS idx_wf_logs_timestamp ON workflow_logs(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_wf_logs_timestamp_seq ON workflow_logs(timestamp, seq);
+    `;
+}
+
+export function createWorkflowLogsMigrations(): string {
+    return `
+        ALTER TABLE workflow_logs ADD COLUMN IF NOT EXISTS seq BIGINT NOT NULL DEFAULT 0;
     `;
 }
 
@@ -33,5 +41,6 @@ export function generateSchemaSQL(): string[] {
     return [
         createWorkflowLogsTable(),
         createWorkflowLogsIndexes(),
+        createWorkflowLogsMigrations(),
     ];
 }

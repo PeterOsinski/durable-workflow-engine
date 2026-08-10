@@ -10,6 +10,7 @@ export class BatchedLogWriter implements WorkflowLogWriter {
     private flushing = false;
     private cleaning = false;
     private closed = false;
+    private seq = 0;
 
     constructor(
         private persist: PersistFunction,
@@ -56,6 +57,7 @@ export class BatchedLogWriter implements WorkflowLogWriter {
 
     write(entry: WorkflowLogEntry): void {
         if (this.closed) return;
+        entry.seq = ++this.seq;
         this.buffer.push(entry);
         if (this.buffer.length >= (this.options.maxBatchSize ?? 20)) {
             setTimeout(() => this.flush(), 0);
