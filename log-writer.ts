@@ -1,4 +1,5 @@
 export interface WorkflowLogEntry {
+    id?: string;
     workflowId: string;
     stepId: string;
     workflowName: string;

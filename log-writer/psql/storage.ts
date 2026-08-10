@@ -52,6 +52,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
 
     private mapRow(row: Record<string, unknown>): WorkflowLogEntry {
         return {
+            id: row.id as string,
             workflowId: row.workflow_id as string,
             stepId: row.step_id as string,
             workflowName: row.workflow_name as string,
