@@ -15,6 +15,7 @@ export function createWorkflowLogsTable(): string {
             message TEXT NOT NULL,
             data JSONB NOT NULL DEFAULT '{}',
             seq BIGINT NOT NULL DEFAULT 0,
+            source VARCHAR(10) NOT NULL DEFAULT 'step' CHECK (source IN ('step', 'system')),
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
     `;
@@ -34,6 +35,9 @@ export function createWorkflowLogsIndexes(): string {
 export function createWorkflowLogsMigrations(): string {
     return `
         ALTER TABLE workflow_logs ADD COLUMN IF NOT EXISTS seq BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE workflow_logs ALTER COLUMN step_id DROP NOT NULL;
+        ALTER TABLE workflow_logs ALTER COLUMN step_name DROP NOT NULL;
+        ALTER TABLE workflow_logs ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'step';
     `;
 }
 

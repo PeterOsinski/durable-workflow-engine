@@ -5,7 +5,7 @@ import { Logger } from '../utils/logger';
 import { DI } from '../apps/di';
 import { RateLimiter } from './rate-limiter';
 import { Tracer, createTracedDeps } from './workflow-tracing';
-import { WorkflowLogWriter } from './log-writer';
+import { WorkflowLogWriter, WorkflowLogEntry } from './log-writer';
 import { WorkflowStepLogger } from './log-writer/workflow-step-logger';
 import { MetricsCollector, NoopMetricsCollector } from '../utils/workflow-metrics';
 import { WorkflowSuspendedError } from './workflow-errors';
@@ -549,6 +549,12 @@ export class WorkflowWorker {
                         logger: this.logger.clone('wait-handler')
                     };
                     await handler.cancelWait(waitState.id, handlerContext);
+                    this.logWorkflowEvent(workflowId, workflow.name, {
+                        level: 'warn',
+                        message: `Wait '${waitState.type}:${waitState.id}' cancelled due to non-matching trigger '${triggerType}:${triggerId}'`,
+                        event: 'wait.cancelled',
+                        data: { waitType: waitState.type, waitId: waitState.id, receivedTriggerType: triggerType, receivedTriggerId: triggerId },
+                    });
                 } catch (error) {
                     this.logger.error("Failed to cancel wait", { workflowId, error: (error as Error).message });
                 }
@@ -589,6 +595,34 @@ export class WorkflowWorker {
         this.pendingResumes.add(workflowId);
 
         this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
+        this.logWorkflowEvent(workflowId, workflow.name, {
+            level: 'info',
+            message: `Workflow resumed by trigger '${triggerType}:${triggerId}'`,
+            event: 'workflow.resumed',
+            data: { triggerType, triggerId },
+        });
+    }
+
+    private logWorkflowEvent(wfId: string, wfName: string, args: {
+        stepId?: string;
+        stepName?: string;
+        level: WorkflowLogEntry['level'];
+        message: string;
+        event: string;
+        data?: Record<string, unknown>;
+    }): void {
+        if (!this.logWriter) return;
+        this.logWriter.write({
+            source: 'system',
+            workflowId: wfId,
+            workflowName: wfName,
+            timestamp: new Date(),
+            level: args.level,
+            message: args.message,
+            data: { event: args.event, ...args.data },
+            ...(args.stepId !== undefined ? { stepId: args.stepId } : {}),
+            ...(args.stepName !== undefined ? { stepName: args.stepName } : {}),
+        });
     }
 
     private async processWorkflow(wf: WorkflowInstance): Promise<void> {
@@ -657,6 +691,11 @@ export class WorkflowWorker {
                         // If a step fails, mark workflow as failed, abort remaining steps, and stop processing
                         workflowFailed = true;
                         await this.storage.abortRemainingSteps(wf.id);
+                        this.logWorkflowEvent(wf.id, wf.name, {
+                            level: 'warn',
+                            message: `Aborted remaining steps due to error in step '${step.stepName}'`,
+                            event: 'workflow.aborted_remaining',
+                        });
                         hasMoreSteps = false;
                         break;
                     }
@@ -669,9 +708,19 @@ export class WorkflowWorker {
                 if (workflowFailed) {
                     await this.storage.updateWorkflowStatus(wf.id, 'failed');
                     this.logger.error("Workflow failed due to step error", { workflowId: wf.id });
+                    this.logWorkflowEvent(wf.id, wf.name, {
+                        level: 'error',
+                        message: 'Workflow failed due to step error',
+                        event: 'workflow.failed',
+                    });
                 } else {
                     await this.storage.updateWorkflowStatus(wf.id, 'completed');
                     this.logger.info("Workflow completed", { workflowId: wf.id });
+                    this.logWorkflowEvent(wf.id, wf.name, {
+                        level: 'info',
+                        message: 'Workflow completed successfully',
+                        event: 'workflow.completed',
+                    });
                 }
             }
         } catch (error) {
@@ -680,6 +729,11 @@ export class WorkflowWorker {
             }
             const errorMessage = (error as Error).message;
             this.logger.error("Workflow failed", { workflowId: wf.id, error: errorMessage });
+            this.logWorkflowEvent(wf.id, wf.name, {
+                level: 'error',
+                message: `Workflow failed: ${errorMessage}`,
+                event: 'workflow.failed',
+            });
             await this.storage.updateWorkflowStatusMessage(wf.id, errorMessage, { stack: (error as Error).stack });
             await this.storage.updateWorkflowStatus(wf.id, 'failed');
         } finally {
@@ -790,14 +844,25 @@ export class WorkflowWorker {
                 await this.storage.updateWorkflowData(workflowId, newData);
                 return {};
             },
-            scheduleWorkflow: (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => {
+            scheduleWorkflow: async (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => {
                 // Inherit traceId from parent workflow if not explicitly provided
                 const childOptions = options || {};
                 if (!childOptions.traceId && wfInstance.traceId) {
                     childOptions.traceId = wfInstance.traceId;
                 }
                 this.tracer?.scheduleWorkflow(name, initialData, childOptions);
-                return this.manager.scheduleWorkflow(name, initialData, childOptions);
+                const result = await this.manager.scheduleWorkflow(name, initialData, childOptions);
+                if (this.logWriter && 'workflowId' in result && !('error' in result)) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'info',
+                        message: `Scheduled child workflow '${name}'`,
+                        event: 'child.scheduled',
+                        data: { childWorkflowId: result.workflowId, childName: name },
+                    });
+                }
+                return result;
             },
             findWorkflow: (id?: string, customId?: string) => this.storage.findWorkflow(id, customId),
             error: async (message: string, data?: Record<string, unknown>) => {
@@ -893,6 +958,15 @@ export class WorkflowWorker {
                 // Mark workflow as waiting
                 await this.updateWorkflowStatusWithValidation(workflowId, 'waiting');
 
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'info',
+                    message: `Waiting for ${type}: ${id}`,
+                    event: 'step.waited',
+                    data: { waitType: type, waitId: id },
+                });
+
                 // Suspend execution
                 throw new WorkflowSuspendedError(`Waiting for ${type}: ${id}`);
             },
@@ -917,6 +991,14 @@ export class WorkflowWorker {
                 }
                 const { message, data } = helperMethodData!;
                 logger.log(helperMethodCalled === 'error' ? 'error' : 'info', "Helper method called", { stepName: step.stepName, helperMethodCalled, message, data });
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: helperMethodCalled === 'error' ? 'error' : helperMethodCalled === 'abort' ? 'warn' : 'info',
+                    message: `Step ${helperMethodCalled}: ${message}`,
+                    event: `step.${helperMethodCalled}`,
+                    data: data ? { reason: message, ...data } : { reason: message },
+                });
                 await this.updateStepStatusWithValidation(step.id, step.status, status);
                 await this.storage.updateStepStatusMessage(step.id, message, data);
                 // Use validated status update to prevent invalid transitions
@@ -926,6 +1008,13 @@ export class WorkflowWorker {
             } else {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'completed');
                 logger.info("Step completed", { stepName: step.stepName });
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'info',
+                    message: 'Step completed successfully',
+                    event: 'step.completed',
+                });
             }
 
         } catch (error) {
@@ -953,6 +1042,14 @@ export class WorkflowWorker {
                 await this.storage.incrementStepRetryCount(step.id);
                 const retryDelayMs = definition.retryDelayMs ?? 1000;
                 logger.warn("Step threw exception, retrying", { stepName: step.stepName, retryDelayMs, attempt: step.retryCount + 1, maxRetries, error: (error as Error).message });
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'warn',
+                    message: `Retrying step (attempt ${step.retryCount + 1}/${maxRetries}) after ${retryDelayMs}ms: ${(error as Error).message}`,
+                    event: 'step.retried',
+                    data: { attempt: step.retryCount + 1, maxRetries, retryDelayMs, error: (error as Error).message },
+                });
                 const retryAfter = new Date(Date.now() + retryDelayMs);
                 await this.storage.scheduleStepRetry(step.id, retryAfter, workflowId);
 
@@ -973,6 +1070,14 @@ export class WorkflowWorker {
                 await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
                 const errorMessage = (error as Error).message;
                 logger.error("Step failed permanently after retries", { stepName: step.stepName, maxRetries, error: errorMessage, stack: (error as Error).stack });
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'error',
+                    message: `Step failed permanently after ${maxRetries} retries: ${errorMessage}`,
+                    event: 'step.failed_permanently',
+                    data: { maxRetries, error: errorMessage },
+                });
                 await this.storage.updateStepStatusMessage(step.id, errorMessage, { stack: (error as Error).stack });
                 // Throw exception to fail the workflow
                 throw new Error(`Step '${step.stepName}' failed permanently after ${maxRetries} retries: ${errorMessage}`);

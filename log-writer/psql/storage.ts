@@ -26,7 +26,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
         if (entries.length === 0) return;
         await this.initialize();
 
-        const columns = ['workflow_id', 'step_id', 'workflow_name', 'step_name', 'timestamp', 'level', 'message', 'data', 'seq'];
+        const columns = ['workflow_id', 'step_id', 'workflow_name', 'step_name', 'timestamp', 'level', 'message', 'data', 'seq', 'source'];
         const values: unknown[] = [];
         const placeholders: string[] = [];
         let paramIdx = 1;
@@ -36,14 +36,15 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
             placeholders.push(`(${rowPlaceholders.join(', ')})`);
             values.push(
                 entry.workflowId,
-                entry.stepId,
+                entry.stepId ?? null,
                 entry.workflowName,
-                entry.stepName,
+                entry.stepName ?? null,
                 entry.timestamp,
                 entry.level,
                 entry.message,
                 JSON.stringify(entry.data ?? {}),
-                entry.seq ?? 0
+                entry.seq ?? 0,
+                entry.source ?? 'step'
             );
         }
 
@@ -55,13 +56,14 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
         return {
             id: row.id as string,
             workflowId: row.workflow_id as string,
-            stepId: row.step_id as string,
+            stepId: (row.step_id as string) ?? undefined,
             workflowName: row.workflow_name as string,
-            stepName: row.step_name as string,
+            stepName: (row.step_name as string) ?? undefined,
             timestamp: new Date(row.timestamp as string),
             level: row.level as WorkflowLogEntry['level'],
             message: row.message as string,
             seq: (row.seq as number) ?? 0,
+            source: (row.source as WorkflowLogEntry['source']) ?? 'step',
             data: (row.data as Record<string, unknown>) ?? {},
         };
     }

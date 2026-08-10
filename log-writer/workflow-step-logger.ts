@@ -17,6 +17,7 @@ export class WorkflowStepLogger extends Logger {
 
     private persist(level: WorkflowLogEntry['level'], message: string, context?: LogContext): void {
         this.logWriter.write({
+            source: 'step',
             workflowId: this.metadata.workflowId,
             stepId: this.metadata.stepId,
             workflowName: this.metadata.workflowName,

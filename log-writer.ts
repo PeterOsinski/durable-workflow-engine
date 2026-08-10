@@ -2,12 +2,13 @@ export interface WorkflowLogEntry {
     id?: string;
     seq?: number;
     workflowId: string;
-    stepId: string;
+    stepId?: string;
     workflowName: string;
-    stepName: string;
+    stepName?: string;
     timestamp: Date;
     level: 'info' | 'error' | 'warn' | 'debug';
     message: string;
+    source?: 'step' | 'system';
     data?: Record<string, unknown>;
 }
 
