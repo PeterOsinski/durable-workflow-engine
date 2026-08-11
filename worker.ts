@@ -35,7 +35,7 @@ export class WorkflowWorker {
     constructor(
         private storage: WorkflowStorage,
         private manager: WorkflowManager,
-        private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number },
+        private options: { concurrency: number, loopDelayMs?: number, leaseDurationMs?: number, heartbeatIntervalMs?: number, timeDelayCheckIntervalMs?: number },
         private deps: DI._Logger & DI._HttpClient,
         private rateLimiter?: RateLimiter,
         private tracer?: Tracer,
@@ -51,7 +51,7 @@ export class WorkflowWorker {
 
         // Register wait handlers with their dependencies
         waitRegistry.register(new WorkflowGroupWaitHandler(this.storage));
-        waitRegistry.register(new TimeDelayWaitHandler(this.storage));
+        waitRegistry.register(new TimeDelayWaitHandler(this.storage, this.options.timeDelayCheckIntervalMs));
         waitRegistry.register(new ExternalApiWaitHandler(this.storage, this.deps.httpClient, 30 * 1000, this.logger.clone('external-api-wait-handler')));
         waitRegistry.register(new UserInputWaitHandler(this.storage));
     }
@@ -619,7 +619,7 @@ export class WorkflowWorker {
             timestamp: new Date(),
             level: args.level,
             message: args.message,
-            data: { event: args.event, ...args.data },
+            data: { _system_event: args.event, ...args.data },
             ...(args.stepId !== undefined ? { stepId: args.stepId } : {}),
             ...(args.stepName !== undefined ? { stepName: args.stepName } : {}),
         });
@@ -818,7 +818,7 @@ export class WorkflowWorker {
                 stepId: step.id,
                 workflowName: wfInstance.name,
                 stepName: step.stepName,
-              })
+            })
             : logger;
         this.tracer?.startStep(step.id, step.stepName, workflowId);
         this.metrics.increment('step.started', 1, { workflow_name: wfInstance.name, step_name: step.stepName, workflow_id: workflowId });
@@ -841,6 +841,14 @@ export class WorkflowWorker {
             }, this.tracer),
             getData: () => data,
             setData: async (newData: WorkflowDataObject) => {
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'debug',
+                    message: 'Workflow data updated',
+                    event: 'data.set',
+                    data: newData,
+                });
                 await this.storage.updateWorkflowData(workflowId, newData);
                 return {};
             },
@@ -904,6 +912,20 @@ export class WorkflowWorker {
                 const waitState = await this.storage.getWaitState(workflowId);
                 if (waitState?.status === 'completed' && waitState.result) {
                     logger.info('wait completed, returning results', { callId: id, type: type })
+                    const wr = waitState.result as { timeout?: boolean; result?: unknown };
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'info',
+                        message: 'Wait resolved, resuming: ' + type + ':' + id,
+                        event: 'step.resumed',
+                        data: {
+                            waitType: type,
+                            waitId: id,
+                            timeout: wr.timeout ?? false,
+                            hasResult: wr.result !== undefined,
+                        },
+                    });
                     return waitState.result as WaitResultWrapper<T>;
                 }
 
@@ -921,6 +943,18 @@ export class WorkflowWorker {
                 };
                 const result = await handler.checkCompletion(id, handlerContext);
                 if (result) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'info',
+                        message: 'Wait completed via handler, resuming: ' + type + ':' + id,
+                        event: 'step.resumed',
+                        data: {
+                            waitType: type,
+                            waitId: id,
+                            viaHandler: true,
+                        },
+                    });
                     // Wrap the result
                     return {
                         timeout: false,

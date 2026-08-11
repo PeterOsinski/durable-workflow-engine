@@ -48,6 +48,13 @@ export class TimeDelayWaitHandler implements WaitHandler<'time-delay'> {
         const delay = await this.getDelay(delayId);
         if (!delay) return null;
 
+        // Only resolve if the delay belongs to THIS workflow.
+        // If it belongs to a different (stale) workflow, clean it up.
+        if (delay.workflowId !== ctx.workflowId) {
+            await this.deleteDelay(delayId);
+            return null;
+        }
+
         if (new Date() >= delay.completionTime) {
             return {
                 type: 'time-delay',
@@ -65,7 +72,7 @@ export class TimeDelayWaitHandler implements WaitHandler<'time-delay'> {
 
         const existingDelay = await this.getDelay(delayId);
         if (existingDelay) {
-            // Update existing delay by deleting and recreating
+            // Delete any existing delay with this id (may be from a previous workflow)
             await this.deleteDelay(delayId);
         }
 

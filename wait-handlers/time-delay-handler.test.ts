@@ -70,6 +70,21 @@ describe('TimeDelayWaitHandler', () => {
                 completedAt: expect.any(Date)
             });
         });
+
+        it('should clean up stale delay from a different workflow and return null', async () => {
+            const delayId = 'stale-delay';
+            const originalWorkflowId = 'original-workflow';
+            const newWorkflowId = 'new-workflow';
+
+            await handler.setupWait(delayId, { customData: { delaySeconds: -3600 } }, { workflowId: originalWorkflowId });
+
+            const result = await handler.checkCompletion(delayId, { workflowId: newWorkflowId });
+
+            expect(result).toBeNull();
+
+            const delay = await mockStorage.getTimeDelay(delayId);
+            expect(delay).toBeNull();
+        });
     });
 
     describe('cancelWait', () => {
