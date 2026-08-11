@@ -806,7 +806,7 @@ export class WorkflowWorker {
             return;
         }
 
-        const data = wfInstance.data as WorkflowDataObject;
+        let data = wfInstance.data as WorkflowDataObject;
 
         const logger = this.logger.clone('process-step');
         logger.setContext({ workflow: wfInstance.name, step: step.stepName, workflowId: workflowId, stepId: step.id });
@@ -840,16 +840,18 @@ export class WorkflowWorker {
                 metadata: tracingMetadata
             }, this.tracer),
             getData: () => data,
-            setData: async (newData: WorkflowDataObject) => {
+            setData: async (partialData: WorkflowDataObject) => {
+                data = { ...data, ...partialData };
                 this.logWorkflowEvent(workflowId, wfInstance.name, {
                     stepId: step.id,
                     stepName: step.stepName,
                     level: 'debug',
                     message: 'Workflow data updated',
                     event: 'data.set',
-                    data: newData,
+                    data: data,
                 });
-                await this.storage.updateWorkflowData(workflowId, newData);
+                await this.storage.updateWorkflowData(workflowId, data);
+                await this.storage.updateStepData(step.id, data);
                 return {};
             },
             scheduleWorkflow: async (name: string, initialData: WorkflowDataObject, options?: ScheduleWorkflowOptions) => {

@@ -194,6 +194,14 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
     }
 
+    async updateStepData(stepId: string, data: WorkflowDataObject): Promise<void> {
+        const step = this.steps.find(s => s.id === stepId);
+        if (step) {
+            step.data = data;
+            step.updatedAt = new Date();
+        }
+    }
+
     async updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         const step = this.steps.find(s => s.id === stepId);
         if (step) {

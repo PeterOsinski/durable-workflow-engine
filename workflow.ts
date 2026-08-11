@@ -22,7 +22,7 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     workflowId: string
     getDeps(): T
     getData(): Readonly<D>
-    setData(data: D): Promise<{}>
+    setData(partialData: Partial<D>): Promise<{}>
     scheduleWorkflow<K extends keyof Registry>(name: K, initialData: Registry[K] extends Workflow<any, infer DD> ? DD : never, options?: ScheduleWorkflowOptions): Promise<{ workflowId: string } | { error: string }>
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>
     error(message: string, data?: Record<string, unknown>): Promise<void>

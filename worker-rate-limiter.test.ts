@@ -803,12 +803,9 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect(wfFinal?.status).toBe('completed');
 
             // THE KEY ASSERTION: If steps ran sequentially:
-            //   step-a: setData(0+1=1), then setData(0+10=10) [getData() returns snapshot from step start]
-            //   step-b: reads counter=10 from DB, setData(10+100=110)
-            // If step-b ran concurrently with step-a (race condition), step-b would read counter=0
-            // and set counter=100, then step-a would overwrite with counter=10
-            // So final counter would be 10 (step-a's last write wins) instead of 110
-            expect(wfFinal?.data).toEqual({ counter: 110 });
+            //   step-a: setData(0+1=1), then setData(ctx.getData().counter+10=1+10=11) [getData() returns latest merged data]
+            //   step-b: reads counter=11 from DB, setData(11+100=111)
+            expect(wfFinal?.data).toEqual({ counter: 111 });
         });
 
         it('should add workflowId to activeWorkflows in resumeWorkflow before DB state changes', async () => {

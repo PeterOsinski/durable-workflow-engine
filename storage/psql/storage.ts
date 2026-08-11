@@ -298,6 +298,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         await this.executeQuery(query, params);
     }
 
+    async updateStepData(stepId: string, data: WorkflowDataObject): Promise<void> {
+        await this.initialize();
+        await this.executeQuery(
+            'UPDATE step_instances SET data = $1, updated_at = NOW() WHERE id = $2',
+            [data, stepId]
+        );
+    }
+
     async updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void> {
         await this.initialize();
 

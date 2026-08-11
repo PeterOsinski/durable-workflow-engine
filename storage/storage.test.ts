@@ -565,6 +565,43 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
         });
 
+        describe('updateStepData', () => {
+            it('should update step data independently of status', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [
+                    { name: 'step1', data: { step: 1 } }
+                ], undefined);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+
+                await storage.updateStepData(stepId, { updated: 'data', step: 2 });
+
+                const allSteps = await storage.getWorkflowSteps(workflowId);
+                const updated = allSteps.find(s => s.id === stepId);
+                expect(updated?.data).toEqual({ updated: 'data', step: 2 });
+            });
+
+            it('should handle non-existent step gracefully', async () => {
+                await expect(storage.updateStepData(randomUUID(), { data: 'test' })).resolves.toBeUndefined();
+            });
+
+            it('should not change step status', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [
+                    { name: 'step1', data: { step: 1 } }
+                ], undefined);
+
+                const steps = await storage.pullPendingSteps(workflowId, 1);
+                const stepId = steps[0].id;
+                const originalStatus = steps[0].status;
+
+                await storage.updateStepData(stepId, { new: 'data' });
+
+                const allSteps = await storage.getWorkflowSteps(workflowId);
+                const updated = allSteps.find(s => s.id === stepId);
+                expect(updated?.status).toBe(originalStatus);
+            });
+        });
+
         describe('getWorkflowInstance', () => {
             it('should return workflow instance for existing workflow', async () => {
                 const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);

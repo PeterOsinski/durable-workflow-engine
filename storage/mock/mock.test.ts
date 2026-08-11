@@ -269,6 +269,28 @@ describe('MockWorkflowStorage', () => {
             });
         });
 
+        describe('updateStepData', () => {
+            it('should update step data', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, [
+                    { name: 'step1', data: { original: 'data' } }
+                ]);
+
+                await storage.pullPendingSteps(workflowId, 1);
+                const steps = storage.getSteps();
+                const stepId = steps[0].id;
+
+                await storage.updateStepData(stepId, { updated: 'value' });
+
+                const updated = steps[0];
+                expect(updated.data).toEqual({ updated: 'value' });
+                expect(updated.updatedAt).toBeInstanceOf(Date);
+            });
+
+            it('should not throw error for non-existent step', async () => {
+                await expect(storage.updateStepData('non-existent', { data: 'test' })).resolves.toBeUndefined();
+            });
+        });
+
         describe('getWorkflowInstance', () => {
             it('should return workflow instance for existing workflow', async () => {
                 const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', {}, []);

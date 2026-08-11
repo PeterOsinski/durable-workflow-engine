@@ -4,7 +4,7 @@ import { DI } from '../apps/di';
 
 export interface MockStepContextResult<T, D, Registry extends BaseRegistry = BaseRegistry> {
     context: WorkflowStepContext<T, D, Registry>;
-    getDataChanges: () => D[];
+    getDataChanges: () => Partial<D>[];
     getScheduledWorkflows: () => Array<{ name: keyof Registry, data: any }>;
     getCurrentData: () => D;
     getLogger: () => DI._Logger;
@@ -20,7 +20,7 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
     logger?: DI._Logger;
     registry?: Registry;
 }): MockStepContextResult<T, D, Registry> {
-    const dataChanges: D[] = [];
+    const dataChanges: Partial<D>[] = [];
     const scheduledWorkflows: Array<{ name: keyof Registry, data: any }> = [];
     let currentData = options.initialData;
 
@@ -45,9 +45,10 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
         workflowId: 'mock-workflow-id',
         getDeps: () => options.deps as any,
         getData: () => currentData,
-        setData: async (data: D) => {
-            currentData = data;
-            dataChanges.push(data);
+        setData: async (partialData: Partial<D>) => {
+            const merged = { ...currentData, ...partialData } as D;
+            currentData = merged;
+            dataChanges.push(partialData);
             return {};
         },
         scheduleWorkflow: async (name, data) => {

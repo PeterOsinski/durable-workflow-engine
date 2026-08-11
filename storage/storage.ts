@@ -25,6 +25,7 @@ export interface WorkflowStorage {
     abortRemainingSteps(workflowId: string, currentStepId?: string): Promise<void>;
     pullPendingSteps(workflowId: string, limit: number, now?: Date): Promise<StepInstance[]>;
     updateStepStatus(stepId: string, status: StepStatus, data?: WorkflowDataObject): Promise<void>;
+    updateStepData(stepId: string, data: WorkflowDataObject): Promise<void>;
     updateStepStatusMessage(stepId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void>;
     incrementStepRetryCount(stepId: string): Promise<void>;
     scheduleStepRetry(stepId: string, retryAfter: Date, workflowId?: string): Promise<void>;
