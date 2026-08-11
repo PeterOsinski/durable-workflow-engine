@@ -9,7 +9,7 @@ import { WorkflowLogWriter, WorkflowLogEntry } from './log-writer';
 import { WorkflowStepLogger } from './log-writer/workflow-step-logger';
 import { MetricsCollector, NoopMetricsCollector } from '../utils/workflow-metrics';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper } from './wait-registry';
+import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper, WorkflowGroupResult } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
@@ -17,6 +17,22 @@ import { UserInputWaitHandler } from './wait-handlers/user-input-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
 import { WorkflowHelper } from './workflow-helper';
+
+
+function extractGroupLogData<T extends WaitType>(type: T, result: unknown) {
+    if (type !== 'workflow-group' || !result) return null;
+    const g = result as WorkflowGroupResult;
+    return {
+        waitGroup: {
+            completedTasks: g.completedTasks,
+            failedTasks: g.failedTasks,
+            totalTasks: g.totalTasks,
+            status: g.status,
+            timeout: g.timeout,
+            groupId: g.groupId
+        }
+    };
+}
 
 export class WorkflowWorker {
     private running = true;
@@ -915,6 +931,7 @@ export class WorkflowWorker {
                 if (waitState?.status === 'completed' && waitState.result) {
                     logger.info('wait completed, returning results', { callId: id, type: type })
                     const wr = waitState.result as { timeout?: boolean; result?: unknown };
+                    const groupLogData = extractGroupLogData(type, wr.timeout ? null : wr.result);
                     this.logWorkflowEvent(workflowId, wfInstance.name, {
                         stepId: step.id,
                         stepName: step.stepName,
@@ -926,6 +943,7 @@ export class WorkflowWorker {
                             waitId: id,
                             timeout: wr.timeout ?? false,
                             hasResult: wr.result !== undefined,
+                            ...groupLogData,
                         },
                     });
                     return waitState.result as WaitResultWrapper<T>;
@@ -945,6 +963,7 @@ export class WorkflowWorker {
                 };
                 const result = await handler.checkCompletion(id, handlerContext);
                 if (result) {
+                    const groupLogData = extractGroupLogData(type, result);
                     this.logWorkflowEvent(workflowId, wfInstance.name, {
                         stepId: step.id,
                         stepName: step.stepName,
@@ -955,6 +974,7 @@ export class WorkflowWorker {
                             waitType: type,
                             waitId: id,
                             viaHandler: true,
+                            ...groupLogData,
                         },
                     });
                     // Wrap the result
