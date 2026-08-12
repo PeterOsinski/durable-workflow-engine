@@ -815,6 +815,9 @@ export class WorkflowWorker {
             this.logger.error("Step definition not found for workflow", { stepName: step.stepName, workflowId });
             await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
             await this.storage.updateStepStatusMessage(step.id, 'Step definition not found');
+            await this.updateWorkflowStatusWithValidation(workflowId, 'failed');
+            await this.storage.updateWorkflowStatusMessage(workflowId, `Step '${step.stepName}': definition not found`);
+            await this.storage.abortRemainingSteps(workflowId, step.id);
             return;
         }
 
@@ -823,6 +826,9 @@ export class WorkflowWorker {
         if (!wfInstance) {
             await this.updateStepStatusWithValidation(step.id, step.status, 'failed');
             await this.storage.updateStepStatusMessage(step.id, 'Workflow instance not found');
+            await this.updateWorkflowStatusWithValidation(workflowId, 'failed');
+            await this.storage.updateWorkflowStatusMessage(workflowId, `Step '${step.stepName}': workflow instance not found`);
+            await this.storage.abortRemainingSteps(workflowId, step.id);
             return;
         }
 
