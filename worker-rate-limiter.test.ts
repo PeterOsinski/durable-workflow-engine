@@ -694,6 +694,92 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect((strictWorker as any).waitingWorkflows.has(workflowId)).toBe(false);
         });
 
+        it('should not leak rate limiter slots when workflow goes through multiple wait/resume cycles', async () => {
+            // This test verifies a fix for a race condition where the finally handler
+            // in runLoopWithRateLimiter checked status==='waiting' but the workflow's
+            // status had already been changed to 'running' by a concurrent resumeWorkflow.
+            // The slot was neither released nor tracked in waitingWorkflows, causing
+            // the count to permanently leak. Fix: handle ANY non-final status in the finally.
+
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-multi-wait': { maxConcurrent: 1 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const testWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Register a workflow with multiple wait steps (simulating the orchestrator)
+            const multiWaitSchema = z.object({ counter: z.number(), phase: z.number().optional() });
+            const multiWaitWorkflow = new Workflow<{ dep: () => string }, z.infer<typeof multiWaitSchema>, TestRegistry>(
+                { dep: () => 'test' },
+                new BasicWorkflowData(multiWaitSchema)
+            );
+            multiWaitWorkflow.setSteps([
+                {
+                    name: 'wait-1',
+                    execute: async (ctx) => {
+                        const data = ctx.getData();
+                        await ctx.setData({ counter: data.counter + 1 });
+                        await ctx.waitFor('time-delay', 'test-wait-1', { customData: { delaySeconds: 1 } });
+                    }
+                },
+                {
+                    name: 'wait-2',
+                    execute: async (ctx) => {
+                        const data = ctx.getData();
+                        await ctx.setData({ counter: data.counter + 1 });
+                        await ctx.waitFor('time-delay', 'test-wait-2', { customData: { delaySeconds: 1 } });
+                    }
+                },
+                {
+                    name: 'final-step',
+                    execute: async (ctx) => {
+                        const data = ctx.getData();
+                        await ctx.setData({ counter: data.counter + 1 });
+                    }
+                }
+            ]);
+            manager.registerWorkflow('workflow-multi-wait', multiWaitWorkflow as any);
+
+            // Schedule and start via runLoop for first cycle
+            const result = await manager.scheduleWorkflow('workflow-multi-wait', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            // Start the run loop
+            const runPromise = testWorker.runLoop();
+
+            // Wait for workflow to reach waiting state (phase 1)
+            await new Promise(resolve => setTimeout(resolve, 200));
+            let wf = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wf?.status).toBe('waiting');
+            expect(strictRateLimiter.getActiveCount('workflow-multi-wait')).toBe(1);
+
+            // Resume (cycle 1 → 2)
+            await testWorker.resumeWorkflow(workflowId, 'time-delay', 'test-wait-1', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'test-wait-1', completedAt: new Date() }
+            });
+            await new Promise(resolve => setTimeout(resolve, 200));
+            wf = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wf?.status).toBe('waiting');
+            expect(strictRateLimiter.getActiveCount('workflow-multi-wait')).toBe(1);
+
+            // Resume (cycle 2 → 3, final step)
+            await testWorker.resumeWorkflow(workflowId, 'time-delay', 'test-wait-2', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'test-wait-2', completedAt: new Date() }
+            });
+            await new Promise(resolve => setTimeout(resolve, 200));
+
+            // Verify workflow completed and slot released
+            wf = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wf?.status).toBe('completed');
+            expect(strictRateLimiter.getActiveCount('workflow-multi-wait')).toBe(0);
+
+            testWorker.stop();
+            await runPromise;
+        });
+
         it('should not block new workflows when a resumed workflow completes and frees its slot', async () => {
             // Set a strict limit of 1 for workflow-d
             const strictLimits: WorkflowRateLimits<TestRegistry> = {

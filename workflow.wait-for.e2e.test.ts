@@ -1952,3 +1952,269 @@ describe('Workflow Pause/Resume - E2E', () => {
         expect(wf.data).toEqual({ counter: 50 });
     });
 });
+
+describe('Rate Limiter Slot Integrity E2E — multi-cycle wait/resume without slot leaks', () => {
+    type TestRegistry = {
+        'orchestrator': Workflow<{}, { counter: number }>,
+        'child-worker': Workflow<{}, { counter: number }>,
+    };
+
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager<TestRegistry>;
+    let worker: WorkflowWorker;
+    let rateLimiter: InMemoryRateLimiter;
+
+    beforeEach(async () => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager<TestRegistry>(storage, { logger: noopLogger });
+
+        // Tight limit of 2 — orchestrators go through 3 wait/resume cycles,
+        // any slot leak will quickly cause the count to exceed the limit.
+        rateLimiter = new InMemoryRateLimiter({
+            'orchestrator': { maxConcurrent: 2 },
+            'child-worker': { maxConcurrent: 5 },
+        }, 20);
+
+        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, {
+            logger: noopLogger,
+            httpClient: { request: vi.fn() }
+        }, rateLimiter);
+
+        const dataSchema = z.object({ counter: z.number() });
+
+        // Orchestrator workflow — simulates process-file-orchestrator with 3 wait/resume cycles
+        const orchestratorWf = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        orchestratorWf.setSteps([
+            {
+                name: 'phase-1-wait',
+                execute: async (ctx) => {
+                    const result = await ctx.waitFor('time-delay', 'phase-1', { timeoutSeconds: 30 });
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + (result.timeout ? 0 : 1) });
+                }
+            },
+            {
+                name: 'phase-2-wait',
+                execute: async (ctx) => {
+                    const result = await ctx.waitFor('time-delay', 'phase-2', { timeoutSeconds: 30 });
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + (result.timeout ? 0 : 10) });
+                }
+            },
+            {
+                name: 'phase-3-wait',
+                execute: async (ctx) => {
+                    const result = await ctx.waitFor('time-delay', 'phase-3', { timeoutSeconds: 30 });
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + (result.timeout ? 0 : 100) });
+                }
+            },
+            {
+                name: 'final-step',
+                execute: async (ctx) => {
+                    const data = ctx.getData();
+                    await ctx.setData({ counter: data.counter + 1000 });
+                }
+            }
+        ]);
+        manager.registerWorkflow('orchestrator', orchestratorWf);
+
+        // Child workflow — represents 1-1-index-pages / summarize-file children
+        const childWf = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        childWf.setSteps([{
+            name: 'child-step',
+            execute: async (ctx) => {
+                const data = ctx.getData();
+                await ctx.setData({ counter: data.counter + 1 });
+            }
+        }]);
+        manager.registerWorkflow('child-worker', childWf);
+
+        // Register time-delay handler with fast interval for tests
+        waitRegistry.register(new TimeDelayWaitHandler(storage, 10));
+    });
+
+    it('should never exceed maxConcurrent across 3 wait/resume cycles on a single orchestrator', async () => {
+        // Schedule and start 4 orchestrator workflows (2 should run concurrently, 2 queued)
+        const scheduleResults = await Promise.all([
+            manager.scheduleWorkflow('orchestrator', { counter: 0 }),
+            manager.scheduleWorkflow('orchestrator', { counter: 0 }),
+            manager.scheduleWorkflow('orchestrator', { counter: 0 }),
+            manager.scheduleWorkflow('orchestrator', { counter: 0 }),
+        ]);
+        const wfIds = scheduleResults.map(r => (r as { workflowId: string }).workflowId);
+
+        const runPromise = worker.runLoop();
+
+        // Let the worker pick up the first 2 and suspend them at phase-1
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+        // First 2 should be waiting (phase-1), last 2 should be pending
+        let wf0 = storage.getWorkflows().find(w => w.id === wfIds[0])!;
+        let wf1 = storage.getWorkflows().find(w => w.id === wfIds[1])!;
+        let wf2 = storage.getWorkflows().find(w => w.id === wfIds[2])!;
+        let wf3 = storage.getWorkflows().find(w => w.id === wfIds[3])!;
+        expect(wf0.status).toBe('waiting');
+        expect(wf1.status).toBe('waiting');
+        expect(wf2.status).toBe('pending');
+        expect(wf3.status).toBe('pending');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(2);
+
+        // Resume phase-1: trigger both waiting workflows back to running
+        await worker.resumeWorkflow(wfIds[0], 'time-delay', 'phase-1', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-1', completedAt: new Date() }
+        });
+        await worker.resumeWorkflow(wfIds[1], 'time-delay', 'phase-1', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-1', completedAt: new Date() }
+        });
+
+        // Let them process through phase-2 and suspend again
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+        wf0 = storage.getWorkflows().find(w => w.id === wfIds[0])!;
+        wf1 = storage.getWorkflows().find(w => w.id === wfIds[1])!;
+        expect(wf0.status).toBe('waiting');
+        expect(wf1.status).toBe('waiting');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(2);
+
+        // Resume phase-2
+        await worker.resumeWorkflow(wfIds[0], 'time-delay', 'phase-2', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-2', completedAt: new Date() }
+        });
+        await worker.resumeWorkflow(wfIds[1], 'time-delay', 'phase-2', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-2', completedAt: new Date() }
+        });
+
+        // Let them process through phase-3 and suspend again
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+        wf0 = storage.getWorkflows().find(w => w.id === wfIds[0])!;
+        wf1 = storage.getWorkflows().find(w => w.id === wfIds[1])!;
+        expect(wf0.status).toBe('waiting');
+        expect(wf1.status).toBe('waiting');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(2);
+
+        // Resume phase-3 (final — should complete)
+        await worker.resumeWorkflow(wfIds[0], 'time-delay', 'phase-3', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-3', completedAt: new Date() }
+        });
+        await worker.resumeWorkflow(wfIds[1], 'time-delay', 'phase-3', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-3', completedAt: new Date() }
+        });
+
+        // Let them complete and the worker pick up the queued workflows
+        await new Promise(resolve => setTimeout(resolve, 300));
+
+        wf0 = storage.getWorkflows().find(w => w.id === wfIds[0])!;
+        wf1 = storage.getWorkflows().find(w => w.id === wfIds[1])!;
+        expect(wf0.status).toBe('completed');
+        expect(wf1.status).toBe('completed');
+        expect(wf0.data.counter).toBe(1111); // 1 + 10 + 100 + 1000
+        expect(wf1.data.counter).toBe(1111);
+
+        // The last 2 should now have been picked up and at least one should be waiting
+        wf2 = storage.getWorkflows().find(w => w.id === wfIds[2])!;
+        wf3 = storage.getWorkflows().find(w => w.id === wfIds[3])!;
+        expect(['waiting', 'pending']).toContain(wf2.status);
+        expect(['waiting', 'pending']).toContain(wf3.status);
+
+        // Rate limiter should never have exceeded 2
+        expect(rateLimiter.getActiveCount('orchestrator')).toBeLessThanOrEqual(2);
+
+        // Complete remaining workflows
+        const remaining = [wfIds[2], wfIds[3]];
+        for (const [i, wfId] of remaining.entries()) {
+            const wf = storage.getWorkflows().find(w => w.id === wfId)!;
+            if (wf.status === 'waiting') {
+                for (const phase of ['phase-1', 'phase-2', 'phase-3']) {
+                    await worker.resumeWorkflow(wfId, 'time-delay', phase, {
+                        timeout: false,
+                        result: { type: 'time-delay', delayId: phase, completedAt: new Date() }
+                    });
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                    expect(rateLimiter.getActiveCount('orchestrator')).toBeLessThanOrEqual(2);
+                }
+            }
+        }
+
+        await worker.stop();
+        await runPromise;
+
+        // Final check: all completed, counters at 1111, rate limiter at 0
+        for (const wfId of wfIds) {
+            const wf = storage.getWorkflows().find(w => w.id === wfId)!;
+            expect(wf.status).toBe('completed');
+            expect(wf.data.counter).toBe(1111);
+        }
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(0);
+    }, 15000);
+
+    it('should release the rate limiter slot when a workflow completes via the pendingResumes path', async () => {
+        // Schedule exactly 1 workflow with limit=1, run the loop.
+        // After completing all 3 phases, the slot must be 0.
+        rateLimiter = new InMemoryRateLimiter({ 'orchestrator': { maxConcurrent: 1 } }, 20);
+        worker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, {
+            logger: noopLogger,
+            httpClient: { request: vi.fn() }
+        }, rateLimiter);
+
+        const result = await manager.scheduleWorkflow('orchestrator', { counter: 0 });
+        const workflowId = (result as { workflowId: string }).workflowId;
+
+        const runPromise = worker.runLoop();
+
+        // Let the loop pick up and suspend at phase-1
+        await new Promise(resolve => setTimeout(resolve, 200));
+        let wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('waiting');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(1);
+
+        // Resume phase-1: runLoop picks up from pendingResumes, processes to phase-2, suspends
+        await worker.resumeWorkflow(workflowId, 'time-delay', 'phase-1', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-1', completedAt: new Date() }
+        });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('waiting');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(1);
+
+        // Resume phase-2
+        await worker.resumeWorkflow(workflowId, 'time-delay', 'phase-2', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-2', completedAt: new Date() }
+        });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('waiting');
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(1);
+
+        // Resume phase-3 (final). The workflow completes and the slot is released.
+        // Since limit=1 and only 1 workflow exists, no other workflow will occupy the slot.
+        await worker.resumeWorkflow(workflowId, 'time-delay', 'phase-3', {
+            timeout: false,
+            result: { type: 'time-delay', delayId: 'phase-3', completedAt: new Date() }
+        });
+        await new Promise(resolve => setTimeout(resolve, 300));
+
+        wf = storage.getWorkflows().find(w => w.id === workflowId)!;
+        expect(wf.status).toBe('completed');
+        expect(wf.data.counter).toBe(1111);
+        expect(rateLimiter.getActiveCount('orchestrator')).toBe(0);
+
+        await worker.stop();
+        await runPromise;
+    }, 15000);
+});

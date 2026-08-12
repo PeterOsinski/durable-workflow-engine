@@ -204,11 +204,12 @@ export class WorkflowWorker {
                     // Process resumed workflow in background - NO recordWorkflowStart since slot is already counted
                     this.processWorkflow(wf).finally(async () => {
                         this.activeWorkflows.delete(wf.id);
-                        // Only decrement counter if workflow reached a final state
+                        // Only decrement counter if workflow reached a final state.
+                        // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
                         const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                             this.rateLimiter!.recordWorkflowEnd(wf.name);
-                        } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                        } else if (finalWorkflow) {
                             this.waitingWorkflows.add(wf.id);
                         }
                     });
@@ -249,16 +250,17 @@ export class WorkflowWorker {
                         this.activeWorkflows.add(wf.id);
                         processedAny = true;
                         // Process workflow in background
-                        this.processWorkflow(wf).finally(async () => {
-                            this.activeWorkflows.delete(wf.id);
-                            // Only decrement counter if workflow reached a final state
-                            const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
-                            if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                                this.rateLimiter!.recordWorkflowEnd(wf.name);
-                            } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
-                                this.waitingWorkflows.add(wf.id);
-                            }
-                        });
+                    this.processWorkflow(wf).finally(async () => {
+                        this.activeWorkflows.delete(wf.id);
+                        // Only decrement counter if workflow reached a final state.
+                        // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
+                        const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+                        if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                            this.rateLimiter!.recordWorkflowEnd(wf.name);
+                        } else if (finalWorkflow) {
+                            this.waitingWorkflows.add(wf.id);
+                        }
+                    });
                     }
                 }
             }
@@ -447,7 +449,7 @@ export class WorkflowWorker {
                 const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name);
-                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                } else if (finalWorkflow) {
                     this.waitingWorkflows.add(wf.id);
                 }
             }
@@ -489,7 +491,7 @@ export class WorkflowWorker {
                 const finalWorkflow = await this.storage.getWorkflowInstance(workflowId);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name);
-                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
+                } else if (finalWorkflow) {
                     this.waitingWorkflows.add(wf.id);
                 }
             }
