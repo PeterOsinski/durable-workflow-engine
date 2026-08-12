@@ -167,7 +167,7 @@ describe('WorkflowWorker - Error Handling & Retries', () => {
         await worker.runWorkflow(workflowId);
 
         const wf = storage.getWorkflows()[0];
-        expect(wf.status).toBe('completed'); // Workflow completes even if steps fail
+        expect(wf.status).toBe('failed');
 
         const step = storage.getSteps()[0];
         expect(step.status).toBe('failed');
