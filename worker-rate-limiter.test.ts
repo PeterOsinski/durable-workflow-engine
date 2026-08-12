@@ -305,7 +305,7 @@ describe('WorkflowWorker with Rate Limiter', () => {
             worker['processWorkflow'] = vi.fn().mockImplementation(async (wf) => {
                 // Mark as completed immediately
                 await storage.updateWorkflowStatus(wf.id, 'completed');
-                rateLimiter.recordWorkflowEnd(wf.name);
+                rateLimiter.recordWorkflowEnd(wf.name, wf.id);
             });
 
             // Schedule workflows
@@ -351,7 +351,7 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect(availableTypes).not.toContain('workflow-c'); // No capacity
 
             // Fill workflow-b capacity
-            rateLimiter.recordWorkflowStart('workflow-b');
+            rateLimiter.recordWorkflowStart('workflow-b', 'test-b');
 
             // Now workflow-b should not have capacity
             const availableTypesAfter = (worker as any).getWorkflowTypesWithCapacity();
@@ -367,11 +367,11 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect((worker as any).getAvailableSlotsForType('workflow-c')).toBe(0);
 
             // Use some capacity
-            rateLimiter.recordWorkflowStart('workflow-a');
+            rateLimiter.recordWorkflowStart('workflow-a', 'test-a1');
             expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(1);
 
             // Fill workflow-a
-            rateLimiter.recordWorkflowStart('workflow-a');
+            rateLimiter.recordWorkflowStart('workflow-a', 'test-a2');
             expect((worker as any).getAvailableSlotsForType('workflow-a')).toBe(0);
         });
     });

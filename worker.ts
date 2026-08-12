@@ -120,10 +120,12 @@ export class WorkflowWorker {
             const result = await this.storage.listWorkflows({ status: 'waiting' });
             for (const wf of result.workflows) {
                 this.waitingWorkflows.add(wf.id);
-                this.rateLimiter.recordWorkflowStart(wf.name);
+                this.rateLimiter.recordWorkflowStart(wf.name, wf.id);
             }
             if (result.workflows.length > 0) {
-                this.logger.info('Populated waitingWorkflows from DB on startup', { count: result.workflows.length });
+                this.logger.info('Populated waitingWorkflows from DB on startup', {
+                    count: result.workflows.length,
+                });
             }
         } catch (error) {
             this.logger.error('Failed to populate waitingWorkflows from DB', { error: (error as Error).message });
@@ -140,7 +142,7 @@ export class WorkflowWorker {
                 if (!wf || WorkflowHelper.isStatusFinal(wf.status)) {
                     this.waitingWorkflows.delete(wfId);
                     if (wf && this.rateLimiter) {
-                        this.rateLimiter.recordWorkflowEnd(wf.name);
+                        this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
                     }
                 } else if (wf.status === 'running') {
                     this.pendingResumes.add(wfId);
@@ -162,7 +164,7 @@ export class WorkflowWorker {
                 if (!claimed) continue;
 
                 this.activeWorkflows.add(claimed.id);
-                if (this.rateLimiter) this.rateLimiter.recordWorkflowStart(claimed.name);
+                if (this.rateLimiter) this.rateLimiter.recordWorkflowStart(claimed.name, claimed.id);
 
                 this.logger.info('Force-started workflow', { workflowId: claimed.id, name: claimed.name });
 
@@ -171,7 +173,7 @@ export class WorkflowWorker {
                     if (this.rateLimiter) {
                         const finalWorkflow = await this.storage.getWorkflowInstance(claimed.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                            this.rateLimiter!.recordWorkflowEnd(claimed.name);
+                            this.rateLimiter!.recordWorkflowEnd(claimed.name, claimed.id);
                         } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
                             this.waitingWorkflows.add(claimed.id);
                         }
@@ -208,7 +210,7 @@ export class WorkflowWorker {
                         // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
                         const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                            this.rateLimiter!.recordWorkflowEnd(wf.name);
+                            this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
                         } else if (finalWorkflow) {
                             this.waitingWorkflows.add(wf.id);
                         }
@@ -216,7 +218,7 @@ export class WorkflowWorker {
                 } else {
                     // Workflow no longer in running state (e.g., already completed/failed) - release the slot
                     if (wf) {
-                        this.rateLimiter!.recordWorkflowEnd(wf.name);
+                        this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
                     }
                 }
             }
@@ -246,7 +248,7 @@ export class WorkflowWorker {
                         if (this.activeWorkflows.has(wf.id)) {
                             continue;
                         }
-                        this.rateLimiter!.recordWorkflowStart(wf.name);
+                        this.rateLimiter!.recordWorkflowStart(wf.name, wf.id);
                         this.activeWorkflows.add(wf.id);
                         processedAny = true;
                         // Process workflow in background
@@ -256,7 +258,7 @@ export class WorkflowWorker {
                         // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
                         const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                            this.rateLimiter!.recordWorkflowEnd(wf.name);
+                            this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
                         } else if (finalWorkflow) {
                             this.waitingWorkflows.add(wf.id);
                         }
@@ -438,7 +440,7 @@ export class WorkflowWorker {
 
         this.activeWorkflows.add(wf.id);
         if (this.rateLimiter) {
-            this.rateLimiter.recordWorkflowStart(wf.name);
+            this.rateLimiter.recordWorkflowStart(wf.name, wf.id);
         }
 
         try {
@@ -448,7 +450,7 @@ export class WorkflowWorker {
             if (this.rateLimiter) {
                 const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                    this.rateLimiter.recordWorkflowEnd(wf.name);
+                    this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
                 } else if (finalWorkflow) {
                     this.waitingWorkflows.add(wf.id);
                 }
@@ -480,7 +482,7 @@ export class WorkflowWorker {
 
         this.activeWorkflows.add(wf.id);
         if (this.rateLimiter) {
-            this.rateLimiter.recordWorkflowStart(wf.name);
+            this.rateLimiter.recordWorkflowStart(wf.name, wf.id);
         }
 
         try {
@@ -490,7 +492,7 @@ export class WorkflowWorker {
             if (this.rateLimiter) {
                 const finalWorkflow = await this.storage.getWorkflowInstance(workflowId);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                    this.rateLimiter.recordWorkflowEnd(wf.name);
+                    this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
                 } else if (finalWorkflow) {
                     this.waitingWorkflows.add(wf.id);
                 }
@@ -1118,7 +1120,7 @@ export class WorkflowWorker {
                     // When pullPendingWorkflows picks it up again, a fresh recordWorkflowStart
                     // will re-acquire the slot. This prevents double-counting the same workflow.
                     if (this.rateLimiter) {
-                        this.rateLimiter.recordWorkflowEnd(currentWorkflow.name);
+                        this.rateLimiter.recordWorkflowEnd(currentWorkflow.name, currentWorkflow.id);
                     }
                     // Workflow has been suspended, throw suspension error
                     throw new WorkflowSuspendedError(`Workflow suspended for step retry: ${step.stepName}`);

@@ -6,8 +6,8 @@ export type WorkflowRateLimits<Registry = Record<string, any>> = {
 
 export interface RateLimiter {
     canStartWorkflow(workflowName: string): boolean;
-    recordWorkflowStart(workflowName: string): void;
-    recordWorkflowEnd(workflowName: string): void;
+    recordWorkflowStart(workflowName: string, workflowId: string): void;
+    recordWorkflowEnd(workflowName: string, workflowId: string): void;
     getActiveCount(workflowName: string): number;
     getTotalActiveCount(): number;
     getWorkflowLimit(workflowName: string): number | undefined;
@@ -16,13 +16,12 @@ export interface RateLimiter {
 }
 
 export class InMemoryRateLimiter implements RateLimiter {
-    private activeWorkflows = new Map<string, number>();
+    private activeWorkflows = new Map<string, Set<string>>();
 
     constructor(
         private limits: WorkflowRateLimits,
         private globalLimit?: number
     ) {
-        // Validate that no negative limits are provided
         if (globalLimit !== undefined && globalLimit < 0) {
             throw new Error('Global limit cannot be negative');
         }
@@ -38,25 +37,19 @@ export class InMemoryRateLimiter implements RateLimiter {
     }
 
     canStartWorkflow(workflowName: string): boolean {
-        const currentActive = this.activeWorkflows.get(workflowName) || 0;
+        const currentActive = this.getActiveCount(workflowName);
         const workflowLimit = this.limits[workflowName]?.maxConcurrent;
 
-        // Check workflow-specific limit first
         if (workflowLimit !== undefined) {
-            // Negative limits are treated as unlimited
             if (workflowLimit < 0) {
-                // No workflow-specific limit, fall through to global limit check
             } else if (workflowLimit === 0) {
-                // Zero limit blocks all workflows
                 return false;
             } else {
-                // Positive limits are enforced
                 if (currentActive >= workflowLimit) {
                     return false;
                 }
             }
         } else if (this.globalLimit !== undefined) {
-            // If no workflow-specific limit, check global limit
             const totalActive = this.getTotalActiveCount();
             if (totalActive >= this.globalLimit) {
                 return false;
@@ -66,26 +59,33 @@ export class InMemoryRateLimiter implements RateLimiter {
         return true;
     }
 
-    recordWorkflowStart(workflowName: string): void {
-        const current = this.activeWorkflows.get(workflowName) || 0;
-        this.activeWorkflows.set(workflowName, current + 1);
+    recordWorkflowStart(workflowName: string, workflowId: string): void {
+        const ids = this.activeWorkflows.get(workflowName);
+        if (ids) {
+            ids.add(workflowId);
+        } else {
+            this.activeWorkflows.set(workflowName, new Set([workflowId]));
+        }
     }
 
-    recordWorkflowEnd(workflowName: string): void {
-        const current = this.activeWorkflows.get(workflowName) || 0;
-        if (current > 0) {
-            this.activeWorkflows.set(workflowName, current - 1);
+    recordWorkflowEnd(workflowName: string, workflowId: string): void {
+        const ids = this.activeWorkflows.get(workflowName);
+        if (ids) {
+            ids.delete(workflowId);
+            if (ids.size === 0) {
+                this.activeWorkflows.delete(workflowName);
+            }
         }
     }
 
     getActiveCount(workflowName: string): number {
-        return this.activeWorkflows.get(workflowName) || 0;
+        return this.activeWorkflows.get(workflowName)?.size ?? 0;
     }
 
     getTotalActiveCount(): number {
         let total = 0;
-        for (const count of this.activeWorkflows.values()) {
-            total += count;
+        for (const ids of this.activeWorkflows.values()) {
+            total += ids.size;
         }
         return total;
     }
@@ -100,9 +100,9 @@ export class InMemoryRateLimiter implements RateLimiter {
 
     getAllActiveCounts(): Record<string, number> {
         const result: Record<string, number> = {};
-        for (const [name, count] of this.activeWorkflows.entries()) {
-            if (count > 0) {
-                result[name] = count;
+        for (const [name, ids] of this.activeWorkflows.entries()) {
+            if (ids.size > 0) {
+                result[name] = ids.size;
             }
         }
         return result;
