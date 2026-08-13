@@ -623,6 +623,33 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
             });
         });
 
+        describe('getWorkflowInstancesByIds', () => {
+            it('should return empty array for empty id list', async () => {
+                const result = await storage.getWorkflowInstancesByIds([]);
+                expect(result).toEqual([]);
+            });
+
+            it('should return workflow instances for existing ids', async () => {
+                const { workflowId: id1 } = await storage.scheduleWorkflowWithSteps('wf-a', { data: 1 }, [], undefined);
+                const { workflowId: id2 } = await storage.scheduleWorkflowWithSteps('wf-b', { data: 2 }, [], undefined);
+                const { workflowId: id3 } = await storage.scheduleWorkflowWithSteps('wf-c', { data: 3 }, [], undefined);
+
+                const result = await storage.getWorkflowInstancesByIds([id1, id3]);
+
+                expect(result).toHaveLength(2);
+                expect(result.map(w => w.id).sort()).toEqual([id1, id3].sort());
+            });
+
+            it('should omit non-existent ids', async () => {
+                const { workflowId: id1 } = await storage.scheduleWorkflowWithSteps('wf-a', { data: 1 }, [], undefined);
+
+                const result = await storage.getWorkflowInstancesByIds([id1, randomUUID()]);
+
+                expect(result).toHaveLength(1);
+                expect(result[0].id).toBe(id1);
+            });
+        });
+
         describe('getWorkflowSteps', () => {
             it('should return empty array when workflow has no steps', async () => {
                 const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { data: 'test' }, [], undefined);

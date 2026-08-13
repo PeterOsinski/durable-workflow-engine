@@ -367,6 +367,21 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return result.rows.map(row => (this.mapRowToWorkflow(row)));
     }
 
+    async getWorkflowInstancesByIds(workflowIds: string[]): Promise<WorkflowInstance[]> {
+        await this.initialize();
+
+        if (workflowIds.length === 0) {
+            return [];
+        }
+
+        const result = await this.executeQuery(
+            'SELECT ' + this.workflowInstanceSelect() + ' FROM workflow_instances WHERE id = ANY($1)',
+            [workflowIds]
+        );
+
+        return result.rows.map(row => (this.mapRowToWorkflow(row)));
+    }
+
     async findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null> {
         await this.initialize();
 

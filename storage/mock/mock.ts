@@ -244,6 +244,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
         return this.workflows.filter(w => w.traceId === traceId);
     }
 
+    async getWorkflowInstancesByIds(workflowIds: string[]): Promise<WorkflowInstance[]> {
+        return this.workflows.filter(w => workflowIds.includes(w.id));
+    }
+
     async findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null> {
         if (!id && !customId) {
             return null;

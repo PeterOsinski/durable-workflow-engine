@@ -32,6 +32,7 @@ export interface WorkflowStorage {
     updateWorkflowExecuteAfter(workflowId: string, executeAfter: Date): Promise<void>;
     getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null>;
     getWorkflowInstancesByTraceId(traceId: string): Promise<WorkflowInstance[]>;
+    getWorkflowInstancesByIds(workflowIds: string[]): Promise<WorkflowInstance[]>;
     getStepInstance(workflowId: string, stepName: string): Promise<StepInstance | null>;
     getWorkflowSteps(workflowId: string, status?: StepStatus): Promise<StepInstance[]>;
     extendWorkflowLease(workflowId: string, leasedUntil: Date): Promise<void>;
