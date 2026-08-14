@@ -62,6 +62,37 @@ describe('WorkflowWorker - Step Execution', () => {
         expect(multiplyStep.status).toBe('pending'); // Second step not executed
     });
 
+    it('should read back data set within the same step via getData()', async () => {
+        const dataSchema = z.object({ counter: z.number(), doubled: z.number() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>(
+            {},
+            new BasicWorkflowData(dataSchema)
+        );
+        workflow.setSteps([
+            {
+                name: 'set-then-read',
+                execute: async (ctx) => {
+                    await ctx.setData({ counter: 21 });
+
+                    const dataAfterSet = ctx.getData();
+                    await ctx.setData({ doubled: dataAfterSet.counter * 2 });
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', { counter: 0, doubled: 0 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await worker.executeStep(workflowId, 'set-then-read');
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.data).toEqual({ counter: 21, doubled: 42 });
+    });
+
     it('should handle executeStep with non-existent workflow', async () => {
         await expect(worker.executeStep('non-existent-workflow', 'some-step')).rejects.toThrow('Workflow non-existent-workflow not found');
     });
