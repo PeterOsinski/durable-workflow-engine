@@ -112,6 +112,11 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         return [result, total];
     }
 
+    async getCountByStatuses<K extends keyof Registry>(workflowName: K, statuses: WorkflowStatus[]): Promise<number> {
+        const counts = await this.storage.getWorkflowCountsByStatus(workflowName as string, statuses);
+        return counts.reduce((sum, c) => sum + c.count, 0);
+    }
+
     async resumeFromStep(workflowId: string, stepName: string): Promise<{ stepsReset: string[] }> {
         const wf = await this.storage.getWorkflowInstance(workflowId);
         if (!wf) {
