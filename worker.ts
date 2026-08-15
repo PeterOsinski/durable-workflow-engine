@@ -252,17 +252,17 @@ export class WorkflowWorker {
                         this.activeWorkflows.add(wf.id);
                         processedAny = true;
                         // Process workflow in background
-                    this.processWorkflow(wf).finally(async () => {
-                        this.activeWorkflows.delete(wf.id);
-                        // Only decrement counter if workflow reached a final state.
-                        // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
-                        const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
-                        if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
-                            this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
-                        } else if (finalWorkflow) {
-                            this.waitingWorkflows.add(wf.id);
-                        }
-                    });
+                        this.processWorkflow(wf).finally(async () => {
+                            this.activeWorkflows.delete(wf.id);
+                            // Only decrement counter if workflow reached a final state.
+                            // Otherwise keep the slot reserved (it's tracked via waitingWorkflows or pendingResumes).
+                            const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
+                            if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
+                                this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
+                            } else if (finalWorkflow) {
+                                this.waitingWorkflows.add(wf.id);
+                            }
+                        });
                     }
                 }
             }
@@ -548,17 +548,41 @@ export class WorkflowWorker {
     async resumeWorkflow(workflowId: string, triggerType: WaitType, triggerId: string, resumeData: WaitResultWrapper<any>): Promise<void> {
         const workflow = await this.storage.getWorkflowInstance(workflowId);
         if (!workflow || workflow.status !== 'waiting') {
+            this.logWorkflowEvent(workflowId, workflow?.name ?? 'unknown', {
+                level: 'debug',
+                message: 'resumeWorkflow: skipped (workflow missing or not waiting)',
+                event: 'resume_workflow.skipped_not_waiting',
+                data: { triggerType, triggerId, workflowStatus: workflow?.status ?? 'missing' },
+            });
             return;
         }
 
         const waitState = await this.storage.getWaitState(workflowId);
         if (!waitState) {
+            this.logWorkflowEvent(workflowId, workflow.name, {
+                level: 'debug',
+                message: 'resumeWorkflow: skipped (no wait state)',
+                event: 'resume_workflow.skipped_no_wait_state',
+                data: { triggerType, triggerId },
+            });
             return; // Not waiting
         }
 
         const triggerMatches = waitState.type === triggerType && waitState.id === triggerId;
 
         if (!triggerMatches) {
+            this.logWorkflowEvent(workflowId, workflow.name, {
+                level: 'warn',
+                message: 'resumeWorkflow: trigger mismatch',
+                event: 'resume_workflow.trigger_mismatch',
+                data: {
+                    storedType: waitState.type,
+                    storedId: waitState.id,
+                    storedStatus: waitState.status,
+                    triggerType,
+                    triggerId,
+                },
+            });
             // Not waiting for this trigger - call cancelWait to clean up
             const { waitRegistry } = await import('./wait-registry');
             const handler = waitRegistry.get(waitState.type as WaitType);
@@ -573,7 +597,13 @@ export class WorkflowWorker {
                         level: 'warn',
                         message: `Wait '${waitState.type}:${waitState.id}' cancelled due to non-matching trigger '${triggerType}:${triggerId}'`,
                         event: 'wait.cancelled',
-                        data: { waitType: waitState.type, waitId: waitState.id, receivedTriggerType: triggerType, receivedTriggerId: triggerId },
+                        data: {
+                            waitType: waitState.type,
+                            waitId: waitState.id,
+                            receivedTriggerType: triggerType,
+                            receivedTriggerId: triggerId,
+                            storedWaitState: { type: waitState.type, id: waitState.id, status: waitState.status },
+                        },
                     });
                 } catch (error) {
                     this.logger.error("Failed to cancel wait", { workflowId, error: (error as Error).message });
@@ -581,6 +611,13 @@ export class WorkflowWorker {
             }
             return; // Not waiting for this trigger
         }
+
+        this.logWorkflowEvent(workflowId, workflow.name, {
+            level: 'debug',
+            message: 'resumeWorkflow: trigger matched wait state',
+            event: 'resume_workflow.matched',
+            data: { storedType: waitState.type, storedId: waitState.id, triggerType, triggerId },
+        });
 
         // IMPORTANT: Mark as active BEFORE any DB state changes that make the workflow eligible for pickup.
         // This prevents a race condition where runLoopWithRateLimiter's pullPendingWorkflows could also
@@ -938,6 +975,25 @@ export class WorkflowWorker {
             ): Promise<WaitResultWrapper<T>> => {
                 // Check if wait has already been resolved (check wait state)
                 const waitState = await this.storage.getWaitState(workflowId);
+                if (waitState) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'debug',
+                        message: 'waitFor: read existing wait state',
+                        event: 'wait_for.read_existing_wait_state',
+                        data: {
+                            requestedType: type,
+                            requestedId: id,
+                            storedType: waitState.type,
+                            storedId: waitState.id,
+                            storedStatus: waitState.status,
+                            hasResult: !!waitState.result,
+                            isStale: waitState.type !== type || waitState.id !== id,
+                            completedAt: waitState.completedAt,
+                        },
+                    });
+                }
                 if (waitState?.status === 'completed' && waitState.result) {
                     logger.info('wait completed, returning results', { callId: id, type: type })
                     const wr = waitState.result as { timeout?: boolean; result?: unknown };
@@ -996,7 +1052,23 @@ export class WorkflowWorker {
 
                 // Not complete - setup waiting
                 logger.info('setting up wait handler', { callId: id, type: type })
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'debug',
+                    message: 'waitFor: not yet complete, proceeding to setupWait',
+                    event: 'wait_for.check_completion_null',
+                    data: { waitType: type, waitId: id },
+                });
                 const setupResult = await handler.setupWait(id, options, handlerContext);
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'debug',
+                    message: 'waitFor: setupWait done',
+                    event: 'wait_for.setup_wait_done',
+                    data: { waitType: type, waitId: id, setupResult: setupResult ?? null },
+                });
 
                 // Determine final options based on handler's preference
                 let finalOptions = options;
@@ -1014,11 +1086,47 @@ export class WorkflowWorker {
                     ? new Date(Date.now() + options.timeoutSeconds * 1000)
                     : undefined;
 
-                await this.storage.createWaitState(workflowId, {
-                    type,
-                    id,
-                    timeoutAt,
-                    options: finalOptions
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'debug',
+                    message: 'waitFor: creating wait state',
+                    event: 'wait_for.create_wait_state',
+                    data: {
+                        waitType: type,
+                        waitId: id,
+                        hasTimeout: timeoutAt !== undefined,
+                        timeoutAt,
+                        finalOptions,
+                    },
+                });
+
+                try {
+                    await this.storage.createWaitState(workflowId, {
+                        type,
+                        id,
+                        timeoutAt,
+                        options: finalOptions
+                    });
+                } catch (error) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'error',
+                        message: 'waitFor: createWaitState failed',
+                        event: 'wait_for.create_wait_state_failed',
+                        data: { waitType: type, waitId: id, error: (error as Error).message },
+                    });
+                    throw error;
+                }
+
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'debug',
+                    message: 'waitFor: wait state created',
+                    event: 'wait_for.wait_state_created',
+                    data: { waitType: type, waitId: id },
                 });
 
                 // Mark workflow as waiting
@@ -1162,7 +1270,24 @@ export class WorkflowWorker {
 
                 // Clean up wait state if step reached terminal state
                 if (['completed', 'failed', 'aborted'].includes(finalStep.status)) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'debug',
+                        message: 'processStep: deleting wait state',
+                        event: 'process_step.delete_wait_state',
+                        data: { finalStepStatus: finalStep.status },
+                    });
                     await this.storage.deleteWaitState(workflowId);
+                } else {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'debug',
+                        message: 'processStep: keeping wait state (step not terminal)',
+                        event: 'process_step.skip_delete_wait_state',
+                        data: { finalStepStatus: finalStep.status },
+                    });
                 }
             }
         }
