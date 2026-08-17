@@ -923,6 +923,9 @@ export class WorkflowWorker {
                 if (!childOptions.traceId && wfInstance.traceId) {
                     childOptions.traceId = wfInstance.traceId;
                 }
+                if (childOptions.priority === undefined && wfInstance.priority !== undefined) {
+                    childOptions.priority = wfInstance.priority;
+                }
                 this.tracer?.scheduleWorkflow(name, initialData, childOptions);
                 const result = await this.manager.scheduleWorkflow(name, initialData, childOptions);
                 if (this.logWriter && 'workflowId' in result && !('error' in result)) {

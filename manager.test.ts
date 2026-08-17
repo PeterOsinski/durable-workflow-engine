@@ -91,6 +91,56 @@ describe('WorkflowManager', () => {
         const storedWorkflow = storage.getWorkflows().find(w => w.id === (result as { workflowId: string }).workflowId);
         expect(storedWorkflow?.executeAfter).toEqual(executeAfter);
     });
+
+    it('should pass numeric priority option to storage', async () => {
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const result = await manager.scheduleWorkflow('test-workflow', {}, { priority: 8 });
+
+        expect(result).toHaveProperty('workflowId');
+        const storedWorkflow = storage.getWorkflows().find(w => w.id === (result as { workflowId: string }).workflowId);
+        expect(storedWorkflow?.priority).toBe(8);
+    });
+
+    it('should pass enum priority label option to storage as numeric value', async () => {
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const result = await manager.scheduleWorkflow('test-workflow', {}, { priority: 'high' });
+
+        expect(result).toHaveProperty('workflowId');
+        const storedWorkflow = storage.getWorkflows().find(w => w.id === (result as { workflowId: string }).workflowId);
+        expect(storedWorkflow?.priority).toBe(10);
+    });
+
+    it('should reject priority out of range', async () => {
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const result = await manager.scheduleWorkflow('test-workflow', {}, { priority: 11 });
+        expect(result).toHaveProperty('error');
+    });
+
+    it('should reject invalid priority label', async () => {
+        const schema = z.object({});
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+
+        const result = await manager.scheduleWorkflow('test-workflow', {}, { priority: 'urgent' } as any);
+        expect(result).toHaveProperty('error');
+    });
 });
 
 describe('resumeWaitForUserInput', () => {

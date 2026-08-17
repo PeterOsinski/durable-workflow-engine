@@ -24,6 +24,7 @@ describe('MockWorkflowStorage', () => {
                 data: { foo: 'data' },
                 retryCount: 0,
                 retryDelayMs: 1000,
+                priority: 5,
                 createdAt: expect.any(Date),
                 updatedAt: expect.any(Date)
             });
@@ -304,6 +305,7 @@ describe('MockWorkflowStorage', () => {
                     data: {},
                     retryCount: 0,
                     retryDelayMs: 1000,
+                    priority: 5,
                     createdAt: expect.any(Date),
                     updatedAt: expect.any(Date)
                 });

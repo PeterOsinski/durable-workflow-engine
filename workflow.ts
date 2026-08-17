@@ -10,10 +10,20 @@ export type WorkflowDataObject = Record<string, unknown>;
 
 export type BaseRegistry = Record<string, Workflow<any, any>>;
 
+export const WORKFLOW_PRIORITY_LABELS = ['high', 'normal', 'low'] as const;
+export type WorkflowPriorityLabel = (typeof WORKFLOW_PRIORITY_LABELS)[number];
+export const WORKFLOW_PRIORITY_MAP: Record<WorkflowPriorityLabel, number> = { high: 10, normal: 5, low: 0 };
+export const DEFAULT_WORKFLOW_PRIORITY = 5;
+
+export function normalizeWorkflowPriority(priority: number | WorkflowPriorityLabel): number {
+    return typeof priority === 'number' ? priority : WORKFLOW_PRIORITY_MAP[priority];
+}
+
 export const ScheduleWorkflowOptionsSchema = z.object({
     customId: z.string().optional(),
     executeAfter: z.date().optional(),
-    traceId: z.string().uuid().optional()
+    traceId: z.string().uuid().optional(),
+    priority: z.union([z.number().int().min(0).max(10), z.enum(WORKFLOW_PRIORITY_LABELS)]).optional()
 })
 
 export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSchema>
@@ -75,6 +85,7 @@ export interface WorkflowInstance {
     customId?: string;
     executeAfter?: Date;
     traceId?: string;
+    priority?: number;
     leasedUntil?: Date;
     createdAt: Date;
     updatedAt: Date;

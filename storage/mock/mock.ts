@@ -1,4 +1,4 @@
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
 import { WorkflowStorage, WorkflowGroup } from '../storage';
 
 
@@ -26,6 +26,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             customId: options?.customId,
             executeAfter: options?.executeAfter,
             traceId: options?.traceId,
+            priority: options?.priority !== undefined ? normalizeWorkflowPriority(options.priority) : DEFAULT_WORKFLOW_PRIORITY,
             createdAt: new Date(),
             updatedAt: new Date(),
             startedAt: undefined,
@@ -82,6 +83,12 @@ export class MockWorkflowStorage implements WorkflowStorage {
                 && (!w.executeAfter || w.executeAfter <= now) // execute after is used with retry and pending status (for schduling workflow for the future)
             )
             .filter(nameFilter)
+            .sort((a, b) => {
+                const pa = a.priority ?? DEFAULT_WORKFLOW_PRIORITY;
+                const pb = b.priority ?? DEFAULT_WORKFLOW_PRIORITY;
+                if (pa !== pb) return pb - pa;
+                return a.createdAt.getTime() - b.createdAt.getTime();
+            })
             .slice(0, limit);
 
         // Set status to running and add lease
@@ -665,10 +672,15 @@ export class MockWorkflowStorage implements WorkflowStorage {
         for (const wf of this.workflows) {
             if (this.forceStartWorkflowIds.has(wf.id) && (wf.status === 'pending' || wf.status === 'retry')) {
                 results.push(wf);
-                if (results.length >= limit) break;
             }
         }
-        return results;
+        results.sort((a, b) => {
+            const pa = a.priority ?? DEFAULT_WORKFLOW_PRIORITY;
+            const pb = b.priority ?? DEFAULT_WORKFLOW_PRIORITY;
+            if (pa !== pb) return pb - pa;
+            return a.createdAt.getTime() - b.createdAt.getTime();
+        });
+        return results.slice(0, limit);
     }
 
     async claimForceStartWorkflow(workflowId: string): Promise<WorkflowInstance | null> {

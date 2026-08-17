@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from 'pg';
-import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions } from '../../workflow';
+import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
 import { WorkflowStorage } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
@@ -69,8 +69,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return this.executeTransaction(async (client) => {
             // Insert workflow
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId, null]
+                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id',
+                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId, null, options?.priority !== undefined ? normalizeWorkflowPriority(options.priority) : DEFAULT_WORKFLOW_PRIORITY]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -106,6 +106,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     custom_id,
                     execute_after,
                     trace_id,
+                    priority,
                     leased_until,
                     created_at,
                     updated_at,
@@ -134,7 +135,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 }
             }
 
-            query += ` ORDER BY created_at
+            query += ` ORDER BY priority DESC, created_at ASC
                 LIMIT $${params.length + 1}
                 FOR UPDATE SKIP LOCKED`;
 
@@ -328,6 +329,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             customId: row.custom_id || undefined,
             executeAfter: row.execute_after || undefined,
             traceId: row.trace_id || undefined,
+            priority: row.priority ?? DEFAULT_WORKFLOW_PRIORITY,
             leasedUntil: row.leased_until || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
@@ -337,7 +339,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     private workflowInstanceSelect(): string {
-        return 'id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, leased_until, created_at, updated_at, started_at, finished_at'
+        return 'id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, priority, leased_until, created_at, updated_at, started_at, finished_at'
     }
 
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {
@@ -1103,7 +1105,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             `SELECT ${this.workflowInstanceSelect()}
              FROM workflow_instances
              WHERE force_start = true AND status IN ('pending', 'retry')
-             ORDER BY created_at
+             ORDER BY priority DESC, created_at ASC
              LIMIT $1`,
             [limit]
         );

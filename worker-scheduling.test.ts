@@ -202,6 +202,110 @@ describe('WorkflowWorker - Scheduling & Trace IDs', () => {
         expect(parentWorkflow.traceId).toBe(childWorkflow.traceId);
     });
 
+    it('should inherit priority from parent workflow for child workflows', async () => {
+        const dataSchema1 = z.object({ value: z.number() });
+        const dataSchema2 = z.object({ result: z.string() });
+
+        const workflow1 = new Workflow<{}, z.infer<typeof dataSchema1>>(
+            {},
+            new BasicWorkflowData(dataSchema1)
+        );
+        workflow1.setSteps([
+            {
+                name: 'schedule-second',
+                execute: async (ctx) => {
+                    await ctx.scheduleWorkflow('second-workflow', { result: 'scheduled' });
+                }
+            }
+        ]);
+
+        const workflow2 = new Workflow<{}, z.infer<typeof dataSchema2>>(
+            {},
+            new BasicWorkflowData(dataSchema2)
+        );
+        workflow2.setSteps([
+            {
+                name: 'process',
+                execute: async (ctx) => { }
+            }
+        ]);
+
+        type TestRegistry = {
+            'first-workflow': Workflow<{}, z.infer<typeof dataSchema1>>;
+            'second-workflow': Workflow<{}, z.infer<typeof dataSchema2>>;
+        };
+
+        const typedManager = new WorkflowManager<TestRegistry>(storage, { logger: new Logger });
+        const typedWorker = new WorkflowWorker(storage, typedManager, { concurrency: 1 }, { logger: new Logger });
+
+        typedManager.registerWorkflow('first-workflow', workflow1);
+        typedManager.registerWorkflow('second-workflow', workflow2);
+
+        const scheduleResult = await typedManager.scheduleWorkflow('first-workflow', { value: 42 }, { priority: 9 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await typedWorker.runWorkflow(workflowId);
+
+        const workflows = storage.getWorkflows();
+        const parentWorkflow = workflows.find(w => w.name === 'first-workflow')!;
+        const childWorkflow = workflows.find(w => w.name === 'second-workflow')!;
+
+        expect(parentWorkflow.priority).toBe(9);
+        expect(childWorkflow.priority).toBe(9);
+    });
+
+    it('should let child workflow override inherited priority', async () => {
+        const dataSchema1 = z.object({ value: z.number() });
+        const dataSchema2 = z.object({ result: z.string() });
+
+        const workflow1 = new Workflow<{}, z.infer<typeof dataSchema1>>(
+            {},
+            new BasicWorkflowData(dataSchema1)
+        );
+        workflow1.setSteps([
+            {
+                name: 'schedule-second',
+                execute: async (ctx) => {
+                    await ctx.scheduleWorkflow('second-workflow', { result: 'scheduled' }, { priority: 2 });
+                }
+            }
+        ]);
+
+        const workflow2 = new Workflow<{}, z.infer<typeof dataSchema2>>(
+            {},
+            new BasicWorkflowData(dataSchema2)
+        );
+        workflow2.setSteps([
+            {
+                name: 'process',
+                execute: async (ctx) => { }
+            }
+        ]);
+
+        type TestRegistry = {
+            'first-workflow': Workflow<{}, z.infer<typeof dataSchema1>>;
+            'second-workflow': Workflow<{}, z.infer<typeof dataSchema2>>;
+        };
+
+        const typedManager = new WorkflowManager<TestRegistry>(storage, { logger: new Logger });
+        const typedWorker = new WorkflowWorker(storage, typedManager, { concurrency: 1 }, { logger: new Logger });
+
+        typedManager.registerWorkflow('first-workflow', workflow1);
+        typedManager.registerWorkflow('second-workflow', workflow2);
+
+        const scheduleResult = await typedManager.scheduleWorkflow('first-workflow', { value: 42 }, { priority: 9 });
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await typedWorker.runWorkflow(workflowId);
+
+        const workflows = storage.getWorkflows();
+        const parentWorkflow = workflows.find(w => w.name === 'first-workflow')!;
+        const childWorkflow = workflows.find(w => w.name === 'second-workflow')!;
+
+        expect(parentWorkflow.priority).toBe(9);
+        expect(childWorkflow.priority).toBe(2);
+    });
+
     it('should assign traceId when scheduling workflow through manager', async () => {
         const dataSchema = z.object({ counter: z.number() });
         type TestRegistry = {

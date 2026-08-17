@@ -27,6 +27,7 @@ export function createWorkflowInstancesTable(): string {
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS started_at TIMESTAMP WITH TIME ZONE;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS force_start BOOLEAN DEFAULT false;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 5;
     `;
 }
 
@@ -147,6 +148,7 @@ export function createIndexes(): string {
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_name ON workflow_instances(name);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_instances_custom_id ON workflow_instances(custom_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_trace_id ON workflow_instances(trace_id);
+        CREATE INDEX IF NOT EXISTS idx_workflow_instances_priority ON workflow_instances(priority DESC, created_at);
         CREATE INDEX IF NOT EXISTS idx_step_instances_workflow_id ON step_instances(workflow_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_status ON step_instances(status);
         CREATE INDEX IF NOT EXISTS idx_step_instances_order_index ON step_instances(order_index);

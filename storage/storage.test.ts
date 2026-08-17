@@ -242,6 +242,47 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(thirdPull[0].status).toBe('running');
             });
 
+            it('should pull higher priority workflows first', async () => {
+                await storage.scheduleWorkflowWithSteps('low', { data: 1 }, [], { priority: 1 });
+                await storage.scheduleWorkflowWithSteps('high', { data: 2 }, [], { priority: 9 });
+                await storage.scheduleWorkflowWithSteps('mid', { data: 3 }, [], { priority: 5 });
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending.map(w => w.name)).toEqual(['high', 'mid', 'low']);
+            });
+
+            it('should break priority ties by creation order', async () => {
+                await storage.scheduleWorkflowWithSteps('first', { data: 1 }, [], { priority: 5 });
+                await storage.scheduleWorkflowWithSteps('second', { data: 2 }, [], { priority: 5 });
+                await storage.scheduleWorkflowWithSteps('third', { data: 3 }, [], { priority: 5 });
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending.map(w => w.name)).toEqual(['first', 'second', 'third']);
+            });
+
+            it('should default priority to normal (5) when omitted', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('no-priority', { data: 1 }, [], undefined);
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.priority).toBe(5);
+            });
+
+            it('should store enum priority labels as numeric values', async () => {
+                const { workflowId } = await storage.scheduleWorkflowWithSteps('high-priority', { data: 1 }, [], { priority: 'high' });
+
+                const workflow = await storage.getWorkflowInstance(workflowId);
+                expect(workflow?.priority).toBe(10);
+            });
+
+            it('should preserve explicit priority 0 (lowest)', async () => {
+                await storage.scheduleWorkflowWithSteps('lowest', { data: 1 }, [], { priority: 0 });
+                await storage.scheduleWorkflowWithSteps('normal', { data: 2 }, [], undefined);
+
+                const pending = await storage.pullPendingWorkflows(10);
+                expect(pending.map(w => w.name)).toEqual(['normal', 'lowest']);
+                expect(pending.find(w => w.name === 'lowest')?.priority).toBe(0);
+            });
+
             it('should set started_at timestamp when pulling pending workflows', async () => {
                 // Schedule a workflow
                 await storage.scheduleWorkflowWithSteps('timestamp-test', { data: 1 }, [], undefined);
