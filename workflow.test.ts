@@ -118,7 +118,7 @@ describe('Workflow - getDefinition completeness', () => {
             statusData: { key: 'value' },
         };
 
-        def.terminationCallback!(deps, data, info);
-        expect(cb).toHaveBeenCalledWith(deps, data, info);
+        def.terminationCallback!(deps, data, info, { logger: {} as any });
+        expect(cb).toHaveBeenCalledWith(deps, data, info, { logger: {} as any });
     });
 });

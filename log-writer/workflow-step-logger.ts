@@ -7,9 +7,10 @@ export class WorkflowStepLogger extends Logger {
         private logWriter: WorkflowLogWriter,
         private metadata: {
             workflowId: string;
-            stepId: string;
             workflowName: string;
-            stepName: string;
+            stepId?: string;
+            stepName?: string;
+            source?: WorkflowLogEntry['source'];
         }
     ) {
         super(undefined, '');
@@ -17,15 +18,15 @@ export class WorkflowStepLogger extends Logger {
 
     private persist(level: WorkflowLogEntry['level'], message: string, context?: LogContext): void {
         this.logWriter.write({
-            source: 'step',
+            source: this.metadata.source ?? 'step',
             workflowId: this.metadata.workflowId,
-            stepId: this.metadata.stepId,
             workflowName: this.metadata.workflowName,
-            stepName: this.metadata.stepName,
             timestamp: new Date(),
             level,
             message,
             data: context,
+            ...(this.metadata.stepId !== undefined ? { stepId: this.metadata.stepId } : {}),
+            ...(this.metadata.stepName !== undefined ? { stepName: this.metadata.stepName } : {}),
         });
     }
 

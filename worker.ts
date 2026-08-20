@@ -826,6 +826,14 @@ export class WorkflowWorker {
                                 status: finalWorkflow.status,
                                 statusMessage: finalWorkflow.statusMessages,
                                 statusData: finalWorkflow.statusData,
+                            }, {
+                                logger: this.logWriter
+                                    ? new WorkflowStepLogger(this.logger.clone('termination-callback'), this.logWriter, {
+                                        workflowId: finalWorkflow.id,
+                                        workflowName: wf.name,
+                                        source: 'system',
+                                    })
+                                    : this.logger.clone('termination-callback')
                             });
                         } catch (error) {
                             this.logger.error("Termination callback failed", { workflowId: wf.id, error: (error as Error).message });

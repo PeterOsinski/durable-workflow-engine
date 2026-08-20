@@ -49,7 +49,8 @@ describe('WorkflowWorker - TerminationCallback', () => {
         expect(terminationCallback).toHaveBeenCalledWith(
             { dep: expect.any(Function) as unknown },
             { counter: 1 },
-            { workflowId, status: 'completed', statusMessage: undefined, statusData: undefined }
+            { workflowId, status: 'completed', statusMessage: undefined, statusData: undefined },
+            expect.any(Object)
         );
     });
 
@@ -84,7 +85,8 @@ describe('WorkflowWorker - TerminationCallback', () => {
         expect(terminationCallback).toHaveBeenCalledWith(
             { dep: expect.any(Function) as unknown },
             { counter: 0 },
-            { workflowId, status: 'failed', statusMessage: undefined, statusData: undefined }
+            { workflowId, status: 'failed', statusMessage: undefined, statusData: undefined },
+            expect.any(Object)
         );
     });
 
@@ -115,7 +117,8 @@ describe('WorkflowWorker - TerminationCallback', () => {
         expect(terminationCallback).toHaveBeenCalledWith(
             {},
             {},
-            { workflowId, status: 'completed', statusMessage: 'Custom completion', statusData: { extra: 'data' } }
+            { workflowId, status: 'completed', statusMessage: 'Custom completion', statusData: { extra: 'data' } },
+            expect.any(Object)
         );
     });
 

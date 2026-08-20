@@ -92,7 +92,8 @@ describe('Workflow TerminationCallback - E2E', () => {
             expect(terminationCallback).toHaveBeenCalledWith(
                 { dep: expect.any(Function) as unknown },
                 { step1Done: true, step2Done: true },
-                { workflowId, status: 'completed', statusMessage: undefined, statusData: undefined }
+                { workflowId, status: 'completed', statusMessage: undefined, statusData: undefined },
+                expect.any(Object)
             );
         });
 
@@ -143,7 +144,8 @@ describe('Workflow TerminationCallback - E2E', () => {
             expect(terminationCallback).toHaveBeenCalledWith(
                 { dep: expect.any(Function) as unknown },
                 { step1Done: true },
-                { workflowId, status: 'completed', statusMessage: 'E2E completion message', statusData: { customKey: 'customValue' } }
+                { workflowId, status: 'completed', statusMessage: 'E2E completion message', statusData: { customKey: 'customValue' } },
+                expect.any(Object)
             );
         });
     });
@@ -196,7 +198,8 @@ describe('Workflow TerminationCallback - E2E', () => {
             expect(terminationCallback).toHaveBeenCalledWith(
                 { dep: expect.any(Function) as unknown },
                 { step1Done: true },
-                { workflowId, status: 'failed', statusMessage: undefined, statusData: undefined }
+                { workflowId, status: 'failed', statusMessage: undefined, statusData: undefined },
+                expect.any(Object)
             );
         });
 
@@ -248,7 +251,8 @@ describe('Workflow TerminationCallback - E2E', () => {
             expect(terminationCallback).toHaveBeenCalledWith(
                 { dep: expect.any(Function) as unknown },
                 { step1Done: true },
-                { workflowId, status: 'aborted', statusMessage: 'E2E abort reason', statusData: { abortCode: 42 } }
+                { workflowId, status: 'aborted', statusMessage: 'E2E abort reason', statusData: { abortCode: 42 } },
+                expect.any(Object)
             );
         });
     });

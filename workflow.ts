@@ -63,7 +63,7 @@ export interface WorkflowDefinition<T, D, Registry extends BaseRegistry = BaseRe
     maxRetries?: number;
     retryDelayMs?: number;
     tracingContextExtractor?: (data: D) => Record<string, unknown>;
-    terminationCallback?: (deps: T, data: D, info: TerminationInfo) => Promise<void>;
+    terminationCallback?: (deps: T, data: D, info: TerminationInfo, logger: DI._Logger) => Promise<void>;
 }
 
 export const WorkflowStatuses = ['pending', 'running', 'completed', 'failed', 'retry', 'aborted', 'waiting'] as const
@@ -122,7 +122,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
     private maxRetries: number = 3;
     private retryDelayMs: number = 1000;
     private tracingContextExtractor?: (data: D) => Record<string, unknown>;
-    private terminationCallback?: (deps: T, data: D, info: TerminationInfo) => Promise<void>;
+    private terminationCallback?: (deps: T, data: D, info: TerminationInfo, logger: DI._Logger) => Promise<void>;
 
     setSteps(steps: WorkflowStep<T, D, Registry>[]): void {
         this.steps = steps;
@@ -141,7 +141,7 @@ export class Workflow<T, D, Registry extends BaseRegistry = BaseRegistry> {
         return this;
     }
 
-    setTerminationCallback(cb: (deps: T, data: D, info: TerminationInfo) => Promise<void>): this {
+    setTerminationCallback(cb: (deps: T, data: D, info: TerminationInfo, logger: DI._Logger) => Promise<void>): this {
         this.terminationCallback = cb;
         return this;
     }
