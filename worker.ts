@@ -17,6 +17,7 @@ import { UserInputWaitHandler } from './wait-handlers/user-input-wait-handler';
 import { WorkflowStateMachine, StepStateMachine } from './workflow-state-machine';
 import { WorkflowGroupManager } from './workflow-group-manager';
 import { WorkflowHelper } from './workflow-helper';
+import { llmCallContext } from '../ai-core-utils/llm/telemetry/context';
 
 
 function extractGroupLogData<T extends WaitType>(type: T, result: unknown) {
@@ -1165,7 +1166,13 @@ export class WorkflowWorker {
         };
 
         try {
-            await stepDef.execute(ctx);
+            await llmCallContext.run({
+                workflowId,
+                stepId: step.id,
+                traceId: wfInstance.traceId,
+                companyId: tracingMetadata?.companyId as string | undefined,
+                userId: tracingMetadata?.userId as string | undefined,
+            }, () => stepDef.execute(ctx));
 
             if (helperMethodCalled) {
                 let status: StepStatus
