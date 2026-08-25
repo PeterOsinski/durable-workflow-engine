@@ -1748,6 +1748,64 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 // Only workflow1's updated_at (its creation time) is <= the cutoff
                 expect(result.workflows.map(w => w.name)).toEqual(['workflow1']);
             });
+
+            it('should filter workflows by priority', async () => {
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { priority: 10 });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], { priority: 5 });
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], { priority: 10 });
+
+                const highResult = await storage.listWorkflows({ priority: 10 });
+                expect(highResult.total).toBe(2);
+                expect(highResult.workflows.every(w => w.priority === 10)).toBe(true);
+
+                const lowResult = await storage.listWorkflows({ priority: 0 });
+                expect(lowResult.total).toBe(0);
+            });
+        });
+
+        describe('getPendingWorkflowPriorityCounts', () => {
+            it('should return empty array when no pending workflows in range', async () => {
+                const now = new Date();
+                const from = new Date(now.getTime() - 60 * 60 * 1000);
+                const to = new Date(now.getTime() + 60 * 60 * 1000);
+
+                const result = await storage.getPendingWorkflowPriorityCounts(from, to);
+
+                expect(result).toEqual([]);
+            });
+
+            it('should count only pending workflows grouped by priority, sorted by name and priority desc', async () => {
+                const now = new Date();
+                const from = new Date(now.getTime() - 60 * 60 * 1000);
+                const to = new Date(now.getTime() + 60 * 60 * 1000);
+
+                await storage.scheduleWorkflowWithSteps('wf-high-1', { data: 1 }, [], { priority: 10 });
+                await storage.scheduleWorkflowWithSteps('wf-high-2', { data: 2 }, [], { priority: 10 });
+                await storage.scheduleWorkflowWithSteps('wf-normal', { data: 3 }, [], { priority: 5 });
+                await storage.scheduleWorkflowWithSteps('wf-low', { data: 4 }, [], { priority: 0 });
+                const { workflowId: runningId } = await storage.scheduleWorkflowWithSteps('wf-running', { data: 5 }, [], { priority: 10 });
+                await storage.updateWorkflowStatus(runningId, 'running');
+
+                const result = await storage.getPendingWorkflowPriorityCounts(from, to);
+
+                expect(result).toEqual([
+                    { name: 'wf-high-1', priority: 10, count: 1 },
+                    { name: 'wf-high-2', priority: 10, count: 1 },
+                    { name: 'wf-low', priority: 0, count: 1 },
+                    { name: 'wf-normal', priority: 5, count: 1 }
+                ]);
+            });
+
+            it('should return empty array when date range excludes all workflows', async () => {
+                await storage.scheduleWorkflowWithSteps('wf-pending', { data: 1 }, [], { priority: 5 });
+
+                const pastFrom = new Date(Date.now() - 2 * 60 * 60 * 1000);
+                const pastTo = new Date(Date.now() - 60 * 60 * 1000);
+
+                const result = await storage.getPendingWorkflowPriorityCounts(pastFrom, pastTo);
+
+                expect(result).toEqual([]);
+            });
         });
 
         describe('Data Cleanup Methods', () => {

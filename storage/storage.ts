@@ -21,6 +21,7 @@ export interface ListWorkflowsOptions {
     offset?: number;
     status?: WorkflowStatus;
     name?: string;
+    priority?: number;
     createdAfter?: Date;
     createdBefore?: Date;
     dateField?: WorkflowDateField;
@@ -66,6 +67,8 @@ export interface WorkflowStorage {
     getWorkflowGroupsForWorkflow(workflowId: string): Promise<string[]>;
 
     getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>>;
+
+    getPendingWorkflowPriorityCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; priority: number; count: number }>>;
 
     getWorkflowCountsByStatus(workflowName?: string, statuses?: WorkflowStatus[]): Promise<Array<{ status: string; count: number }>>;
 

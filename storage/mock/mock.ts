@@ -276,6 +276,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
             filtered = filtered.filter(w => w.name === options.name);
         }
 
+        if (options?.priority !== undefined) {
+            filtered = filtered.filter(w => (w.priority ?? DEFAULT_WORKFLOW_PRIORITY) === options.priority);
+        }
+
         if (options?.createdAfter) {
             filtered = filtered.filter(w => w.createdAt >= options.createdAfter!);
         }
@@ -369,6 +373,34 @@ export class MockWorkflowStorage implements WorkflowStorage {
         }
 
         result.sort((a, b) => a.name.localeCompare(b.name) || a.status.localeCompare(b.status));
+        return result;
+    }
+
+    async getPendingWorkflowPriorityCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; priority: number; count: number }>> {
+        const filtered = this.workflows.filter(w =>
+            w.status === 'pending' &&
+            w.createdAt >= dateFrom && w.createdAt <= dateTo
+        );
+
+        const groupMap = new Map<string, Map<number, number>>();
+        for (const wf of filtered) {
+            const priority = wf.priority ?? DEFAULT_WORKFLOW_PRIORITY;
+            let priorityMap = groupMap.get(wf.name);
+            if (!priorityMap) {
+                priorityMap = new Map<number, number>();
+                groupMap.set(wf.name, priorityMap);
+            }
+            priorityMap.set(priority, (priorityMap.get(priority) || 0) + 1);
+        }
+
+        const result: Array<{ name: string; priority: number; count: number }> = [];
+        for (const [name, priorityMap] of groupMap) {
+            for (const [priority, count] of priorityMap) {
+                result.push({ name, priority, count });
+            }
+        }
+
+        result.sort((a, b) => a.name.localeCompare(b.name) || b.priority - a.priority);
         return result;
     }
 

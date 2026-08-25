@@ -437,6 +437,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             params.push(options.name);
         }
 
+        if (options?.priority !== undefined) {
+            conditions.push(`priority = $${params.length + 1}`);
+            params.push(options.priority);
+        }
+
         if (options?.createdAfter) {
             conditions.push(`created_at >= $${params.length + 1}`);
             params.push(options.createdAfter);
@@ -509,6 +514,21 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             WHERE created_at >= $1 AND created_at <= $2
             GROUP BY name, status
             ORDER BY name, status
+        `;
+
+        const result = await this.executeQuery(query, [dateFrom, dateTo]);
+        return result.rows;
+    }
+
+    async getPendingWorkflowPriorityCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; priority: number; count: number }>> {
+        await this.initialize();
+
+        const query = `
+            SELECT name, priority, COUNT(*)::int as count
+            FROM workflow_instances
+            WHERE created_at >= $1 AND created_at <= $2 AND status = 'pending'
+            GROUP BY name, priority
+            ORDER BY name, priority DESC
         `;
 
         const result = await this.executeQuery(query, [dateFrom, dateTo]);
