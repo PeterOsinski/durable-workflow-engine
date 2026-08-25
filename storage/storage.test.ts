@@ -1672,6 +1672,82 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(result.workflows).toHaveLength(1);
                 expect(result.total).toBe(1);
             });
+
+            it('should sort by created_at ascending when sortBy and sortOrder are provided', async () => {
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                await sleep(10);
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await sleep(10);
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                const result = await storage.listWorkflows({ sortBy: 'created_at', sortOrder: 'asc' });
+
+                expect(result.workflows.map(w => w.name)).toEqual(['workflow1', 'workflow2', 'workflow3']);
+            });
+
+            it('should sort by updated_at', async () => {
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: id2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                const { workflowId: id3 } = await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                await sleep(10);
+                await storage.updateWorkflowData(id3, { data: 'updated3' });
+                await sleep(10);
+                await storage.updateWorkflowData(id2, { data: 'updated2' });
+
+                const result = await storage.listWorkflows({ sortBy: 'updated_at', sortOrder: 'asc' });
+
+                // workflow1 never updated (earliest), then workflow3, then workflow2 (most recent)
+                expect(result.workflows.map(w => w.name)).toEqual(['workflow1', 'workflow3', 'workflow2']);
+            });
+
+            it('should sort by started_at with nulls last', async () => {
+                const { workflowId: id1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: id2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                await sleep(10);
+                await storage.updateWorkflowStatus(id1, 'running');
+                await sleep(10);
+                await storage.updateWorkflowStatus(id2, 'running');
+
+                const result = await storage.listWorkflows({ sortBy: 'started_at', sortOrder: 'desc' });
+
+                // workflow2 started most recently, workflow3 has no started_at so sorts last
+                expect(result.workflows.map(w => w.name)).toEqual(['workflow2', 'workflow1', 'workflow3']);
+            });
+
+            it('should sort by finished_at with nulls last', async () => {
+                const { workflowId: id1 } = await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: id2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], undefined);
+
+                await sleep(10);
+                await storage.updateWorkflowStatus(id1, 'completed');
+                await sleep(10);
+                await storage.updateWorkflowStatus(id2, 'completed');
+
+                const result = await storage.listWorkflows({ sortBy: 'finished_at', sortOrder: 'desc' });
+
+                expect(result.workflows.map(w => w.name)).toEqual(['workflow2', 'workflow1', 'workflow3']);
+            });
+
+            it('should filter by a selectable date field', async () => {
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], undefined);
+                const { workflowId: id2 } = await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], undefined);
+
+                const all = await storage.listWorkflows();
+                const wf1 = all.workflows.find(w => w.name === 'workflow1')!;
+
+                await sleep(10);
+                await storage.updateWorkflowData(id2, { data: 'updated2' });
+
+                const cutoff = new Date(wf1.updatedAt.getTime() + 5);
+                const result = await storage.listWorkflows({ dateField: 'updated_at', dateTo: cutoff });
+
+                // Only workflow1's updated_at (its creation time) is <= the cutoff
+                expect(result.workflows.map(w => w.name)).toEqual(['workflow1']);
+            });
         });
 
         describe('Data Cleanup Methods', () => {

@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage } from "../storage";
+import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
 import { WorkflowHelper } from '../../workflow-helper';
@@ -417,7 +417,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return this.mapRowToWorkflow(row);
     }
 
-    async listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }> {
+    async listWorkflows(options?: ListWorkflowsOptions): Promise<{ workflows: WorkflowInstance[]; total: number }> {
         await this.initialize();
 
         const limit = options?.limit || 50;
@@ -447,6 +447,18 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             params.push(options.createdBefore);
         }
 
+        const dateColumn = this.dateColumn(options?.dateField);
+
+        if (options?.dateFrom) {
+            conditions.push(`${dateColumn} >= $${params.length + 1}`);
+            params.push(options.dateFrom);
+        }
+
+        if (options?.dateTo) {
+            conditions.push(`${dateColumn} <= $${params.length + 1}`);
+            params.push(options.dateTo);
+        }
+
         const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
         // Get total count
@@ -454,12 +466,15 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         const countResult = await this.executeQuery(countQuery, params);
         const total = parseInt(countResult.rows[0].total);
 
+        const sortColumn = this.dateColumn(options?.sortBy);
+        const sortOrder = options?.sortOrder === 'asc' ? 'ASC' : 'DESC';
+
         // Get workflows with pagination
         const selectQuery = `
             SELECT ${this.workflowInstanceSelect()}
             FROM workflow_instances
             ${whereClause}
-            ORDER BY created_at DESC
+            ORDER BY ${sortColumn} ${sortOrder} NULLS LAST, id ${sortOrder}
             LIMIT $${params.length + 1} OFFSET $${params.length + 2}
         `;
 
@@ -469,6 +484,20 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         const workflows = result.rows.map(row => (this.mapRowToWorkflow(row)));
 
         return { workflows, total };
+    }
+
+    private dateColumn(field?: WorkflowDateField): string {
+        switch (field) {
+            case 'updated_at':
+                return 'updated_at';
+            case 'started_at':
+                return 'started_at';
+            case 'finished_at':
+                return 'finished_at';
+            case 'created_at':
+            default:
+                return 'created_at';
+        }
     }
 
     async getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>> {

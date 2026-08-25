@@ -13,12 +13,29 @@ export interface WorkflowGroup {
     updatedAt: Date;
 }
 
+export type WorkflowDateField = 'created_at' | 'updated_at' | 'started_at' | 'finished_at';
+export type WorkflowSortOrder = 'asc' | 'desc';
+
+export interface ListWorkflowsOptions {
+    limit?: number;
+    offset?: number;
+    status?: WorkflowStatus;
+    name?: string;
+    createdAfter?: Date;
+    createdBefore?: Date;
+    dateField?: WorkflowDateField;
+    dateFrom?: Date;
+    dateTo?: Date;
+    sortBy?: WorkflowDateField;
+    sortOrder?: WorkflowSortOrder;
+}
+
 export interface WorkflowStorage {
     /** Atomic workflow scheduling that creates both workflow and steps in a single transaction */
     scheduleWorkflowWithSteps(workflowName: string, initialData: WorkflowDataObject, steps: { name: string; data: WorkflowDataObject; orderIndex?: number }[], options?: ScheduleWorkflowOptions): Promise<{ workflowId: string; }>;
     findWorkflow(id?: string, customId?: string): Promise<WorkflowInstance | null>;
     pullPendingWorkflows(limit: number, workflowName?: string | string[]): Promise<WorkflowInstance[]>;
-    listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }>;
+    listWorkflows(options?: ListWorkflowsOptions): Promise<{ workflows: WorkflowInstance[]; total: number }>;
     updateWorkflowStatus(workflowId: string, status: WorkflowStatus): Promise<void>;
     updateWorkflowData(workflowId: string, data: WorkflowDataObject): Promise<void>;
     updateWorkflowStatusMessage(workflowId: string, statusMessage?: string, statusData?: Record<string, unknown>): Promise<void>;

@@ -1,5 +1,5 @@
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage, WorkflowGroup } from '../storage';
+import { WorkflowStorage, WorkflowGroup, ListWorkflowsOptions, WorkflowDateField } from '../storage';
 
 
 // Mock WorkflowStorage
@@ -265,7 +265,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
         ) || null;
     }
 
-    async listWorkflows(options?: { limit?: number; offset?: number; status?: WorkflowStatus; name?: string; createdAfter?: Date; createdBefore?: Date }): Promise<{ workflows: WorkflowInstance[]; total: number }> {
+    async listWorkflows(options?: ListWorkflowsOptions): Promise<{ workflows: WorkflowInstance[]; total: number }> {
         let filtered = [...this.workflows];
 
         if (options?.status) {
@@ -284,8 +284,44 @@ export class MockWorkflowStorage implements WorkflowStorage {
             filtered = filtered.filter(w => w.createdAt <= options.createdBefore!);
         }
 
-        // Sort by created date descending
-        filtered.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        const dateField = this.dateField(options?.dateField);
+
+        if (options?.dateFrom) {
+            const from = options.dateFrom.getTime();
+            filtered = filtered.filter(w => {
+                const value = w[dateField]?.getTime();
+                return value !== undefined && value >= from;
+            });
+        }
+
+        if (options?.dateTo) {
+            const to = options.dateTo.getTime();
+            filtered = filtered.filter(w => {
+                const value = w[dateField]?.getTime();
+                return value !== undefined && value <= to;
+            });
+        }
+
+        const sortBy = this.dateField(options?.sortBy);
+        const sortOrder = options?.sortOrder === 'asc' ? 1 : -1;
+
+        filtered.sort((a, b) => {
+            const av = a[sortBy]?.getTime();
+            const bv = b[sortBy]?.getTime();
+
+            // undefined dates always sort last, regardless of direction
+            const avNorm = av ?? (sortOrder === 1 ? Infinity : -Infinity);
+            const bvNorm = bv ?? (sortOrder === 1 ? Infinity : -Infinity);
+
+            if (avNorm !== bvNorm) {
+                return (avNorm - bvNorm) * sortOrder;
+            }
+
+            // Stable tiebreak by createdAt (then id)
+            const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+            if (createdDiff !== 0) return createdDiff * sortOrder;
+            return a.id.localeCompare(b.id);
+        });
 
         const total = filtered.length;
         const limit = options?.limit || 50;
@@ -294,6 +330,20 @@ export class MockWorkflowStorage implements WorkflowStorage {
         const workflows = filtered.slice(offset, offset + limit);
 
         return { workflows, total };
+    }
+
+    private dateField(field?: WorkflowDateField): 'createdAt' | 'updatedAt' | 'startedAt' | 'finishedAt' {
+        switch (field) {
+            case 'updated_at':
+                return 'updatedAt';
+            case 'started_at':
+                return 'startedAt';
+            case 'finished_at':
+                return 'finishedAt';
+            case 'created_at':
+            default:
+                return 'createdAt';
+        }
     }
 
     async getWorkflowStatusCounts(dateFrom: Date, dateTo: Date): Promise<Array<{ name: string; status: string; count: number }>> {
