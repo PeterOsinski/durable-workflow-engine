@@ -652,6 +652,11 @@ export class WorkflowWorker {
         // (the slot is already reserved from when the workflow first started)
         this.pendingResumes.add(workflowId);
 
+        // Remove from waitingWorkflows so pollWaitingWorkflows does not re-queue this
+        // workflow (now 'running') back into pendingResumes and trigger a duplicate
+        // processWorkflow call.
+        this.waitingWorkflows.delete(workflowId);
+
         this.logger.info("Workflow resumed", { workflowId, triggerType, triggerId });
         this.logWorkflowEvent(workflowId, workflow.name, {
             level: 'info',

@@ -18,6 +18,16 @@ type TestRegistry = {
     'workflow-sequential': Workflow<{ dep: () => string }, { counter: number }>
 };
 
+async function waitUntil(condition: () => boolean, timeoutMs = 2000, message = 'waitUntil timed out'): Promise<void> {
+    const start = Date.now();
+    while (!condition()) {
+        if (Date.now() - start > timeoutMs) {
+            throw new Error(message);
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+}
+
 describe('WorkflowWorker with Rate Limiter', () => {
     let storage: MockWorkflowStorage;
     let manager: WorkflowManager<TestRegistry>;
@@ -973,6 +983,133 @@ describe('WorkflowWorker with Rate Limiter', () => {
             expect(duplicateLogCall).toBeDefined();
 
             loggerSpy.mockRestore();
+        });
+    });
+
+    describe('waitFor resume + waitingWorkflows/pollWaitingWorkflows race regression', () => {
+        // Regression for a race where a workflow resumed via resumeWorkflow() was never
+        // removed from the in-memory waitingWorkflows set. The pollWaitingWorkflows()
+        // interval (every 5s in production) then saw a 'running' workflow still tracked
+        // in waitingWorkflows, re-queued it into pendingResumes, and re-invoked
+        // processWorkflow(), which bailed out with "DUPLICATE WORKFLOW PROCESSING DETECTED".
+        // The bailed-out call's .finally() then re-added the workflow to waitingWorkflows,
+        // so the cycle repeated every poll interval until the step finally completed.
+
+        it('resumeWorkflow should remove the workflow from waitingWorkflows so pollWaitingWorkflows cannot re-queue it', async () => {
+            const strictLimits: WorkflowRateLimits<TestRegistry> = {
+                'workflow-d': { maxConcurrent: 1 }
+            };
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const strictWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Schedule and start the workflow — it suspends at the time-delay waitFor
+            const result = await manager.scheduleWorkflow('workflow-d', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            strictWorker.runWorkflow(workflowId);
+            await new Promise(resolve => setTimeout(resolve, 50));
+
+            const wfSuspended = storage.getWorkflows().find(w => w.id === workflowId);
+            expect(wfSuspended?.status).toBe('waiting');
+            // The workflow is tracked in waitingWorkflows after suspending
+            expect((strictWorker as any).waitingWorkflows.has(workflowId)).toBe(true);
+
+            // Resume the workflow (what WaitMonitor / group manager does)
+            await strictWorker.resumeWorkflow(workflowId, 'time-delay', 'test-wait', {
+                timeout: false,
+                result: { type: 'time-delay', delayId: 'test-wait', completedAt: new Date() }
+            });
+
+            // ROOT CAUSE ASSERTION: resumeWorkflow must remove the workflow from
+            // waitingWorkflows. Otherwise pollWaitingWorkflows sees it as 'running' and
+            // re-queues it into pendingResumes, triggering a duplicate processWorkflow.
+            expect((strictWorker as any).waitingWorkflows.has(workflowId)).toBe(false);
+        });
+
+        it('pollWaitingWorkflows must not re-process a resumed workflow that is still running', async () => {
+            // Faithful replication of the production livelock: a workflow suspends on a
+            // waitFor, is resumed, and then pollWaitingWorkflows fires while the resumed
+            // workflow's step is still in flight. processWorkflow must only be invoked
+            // once for the resume (no duplicate).
+            let releaseSlowStep: (() => void) | undefined;
+            const slowGate = new Promise<void>(resolve => { releaseSlowStep = resolve; });
+            let slowStepEntered = 0;
+
+            const gatedSchema = z.object({ counter: z.number() });
+            const gatedWorkflow = new Workflow<{ dep: () => string }, z.infer<typeof gatedSchema>, TestRegistry>(
+                { dep: () => 'test' },
+                new BasicWorkflowData(gatedSchema)
+            );
+            gatedWorkflow.setSteps([
+                {
+                    name: 'wait-step',
+                    execute: async (ctx) => {
+                        await ctx.waitFor('time-delay', 'gated-wait', { customData: { delaySeconds: 1 } });
+                    }
+                },
+                {
+                    name: 'slow-step',
+                    execute: async (ctx) => {
+                        slowStepEntered++;
+                        // Keep processWorkflow in flight while we fire pollWaitingWorkflows
+                        await slowGate;
+                        await ctx.setData({ counter: 999 });
+                    }
+                }
+            ]);
+            manager.registerWorkflow('workflow-gated', gatedWorkflow as any);
+
+            const strictLimits = {
+                'workflow-gated': { maxConcurrent: 1 }
+            } as WorkflowRateLimits<TestRegistry>;
+            const strictRateLimiter = new InMemoryRateLimiter(strictLimits, 10);
+            const mockHttpClient = { request: vi.fn() };
+            const testWorker = new WorkflowWorker(storage, manager, { concurrency: 10, loopDelayMs: 10 }, { logger: new Logger(), httpClient: mockHttpClient }, strictRateLimiter);
+
+            // Count processWorkflow invocations (including the duplicate-guard bail-outs)
+            let processWorkflowCalls = 0;
+            const originalProcessWorkflow = (testWorker as any).processWorkflow.bind(testWorker);
+            (testWorker as any).processWorkflow = async (wf: any) => {
+                processWorkflowCalls++;
+                return originalProcessWorkflow(wf);
+            };
+
+            const result = await manager.scheduleWorkflow('workflow-gated', { counter: 0 });
+            const workflowId = (result as { workflowId: string }).workflowId;
+
+            const runPromise = testWorker.runLoop();
+
+            try {
+                // Wait for the initial pickup + suspension at wait-step
+                await waitUntil(() => storage.getWorkflows().find(w => w.id === workflowId)?.status === 'waiting');
+                expect((testWorker as any).waitingWorkflows.has(workflowId)).toBe(true);
+
+                // Resume — the loop picks it up via pendingResumes and starts slow-step (in flight)
+                await testWorker.resumeWorkflow(workflowId, 'time-delay', 'gated-wait', {
+                    timeout: false,
+                    result: { type: 'time-delay', delayId: 'gated-wait', completedAt: new Date() }
+                });
+
+                await waitUntil(() => slowStepEntered === 1, 2000, 'slow-step never started after resume');
+
+                // Simulate the production 5s pollWaitingWorkflows timer firing while the
+                // resumed step is still running.
+                await (testWorker as any).pollWaitingWorkflows();
+
+                // Give the loop a chance to act on any re-queued pendingResumes entry.
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                // Before the fix, pollWaitingWorkflows re-queues the still-running workflow
+                // and a duplicate processWorkflow is invoked (3 calls: initial, resume, duplicate).
+                // After the fix, only 2 calls: initial pickup + resume.
+                expect(processWorkflowCalls).toBe(2);
+                expect((testWorker as any).pendingResumes.has(workflowId)).toBe(false);
+            } finally {
+                releaseSlowStep?.();
+                testWorker.stop();
+                await runPromise;
+            }
         });
     });
 
