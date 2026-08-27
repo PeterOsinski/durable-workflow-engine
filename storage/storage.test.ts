@@ -1520,6 +1520,33 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 expect(result.workflows.every(w => w.name === 'document-processing-workflow')).toBe(true);
             });
 
+            it('should filter workflows by traceId', async () => {
+                const traceIdA = '550e8400-e29b-41d4-a716-446655440000';
+                const traceIdB = '550e8400-e29b-41d4-a716-446655440001';
+
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], { traceId: traceIdA });
+                await storage.scheduleWorkflowWithSteps('workflow2', { data: 2 }, [], { traceId: traceIdB });
+                await storage.scheduleWorkflowWithSteps('workflow3', { data: 3 }, [], { traceId: traceIdA });
+
+                const result = await storage.listWorkflows({ traceId: traceIdA });
+
+                expect(result.workflows).toHaveLength(2);
+                expect(result.total).toBe(2);
+                expect(result.workflows.every(w => w.traceId === traceIdA)).toBe(true);
+                expect(result.workflows.map(w => w.name).sort()).toEqual(['workflow1', 'workflow3']);
+            });
+
+            it('should return empty result when filtering by unknown traceId', async () => {
+                await storage.scheduleWorkflowWithSteps('workflow1', { data: 1 }, [], {
+                    traceId: '550e8400-e29b-41d4-a716-446655440000',
+                });
+
+                const result = await storage.listWorkflows({ traceId: '550e8400-e29b-41d4-a716-446655440099' });
+
+                expect(result.workflows).toEqual([]);
+                expect(result.total).toBe(0);
+            });
+
             it('should filter workflows by date ranges', async () => {
                 const now = new Date();
                 const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);

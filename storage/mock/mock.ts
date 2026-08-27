@@ -280,6 +280,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
             filtered = filtered.filter(w => (w.priority ?? DEFAULT_WORKFLOW_PRIORITY) === options.priority);
         }
 
+        if (options?.traceId) {
+            filtered = filtered.filter(w => w.traceId === options.traceId);
+        }
+
         if (options?.createdAfter) {
             filtered = filtered.filter(w => w.createdAt >= options.createdAfter!);
         }

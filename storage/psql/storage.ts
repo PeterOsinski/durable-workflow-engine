@@ -442,6 +442,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             params.push(options.priority);
         }
 
+        if (options?.traceId) {
+            conditions.push(`trace_id = $${params.length + 1}`);
+            params.push(options.traceId);
+        }
+
         if (options?.createdAfter) {
             conditions.push(`created_at >= $${params.length + 1}`);
             params.push(options.createdAfter);

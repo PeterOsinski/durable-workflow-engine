@@ -22,6 +22,7 @@ export interface ListWorkflowsOptions {
     status?: WorkflowStatus;
     name?: string;
     priority?: number;
+    traceId?: string;
     createdAfter?: Date;
     createdBefore?: Date;
     dateField?: WorkflowDateField;
