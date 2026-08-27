@@ -1182,7 +1182,22 @@ export class WorkflowWorker {
                     return existing as T;
                 }
 
-                const result = await fn();
+                let result: T;
+                try {
+                    result = await fn();
+                } catch (error) {
+                    const errorMessage = error instanceof Error ? error.message : String(error);
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'error',
+                        message: `once: running once throw error`,
+                        event: 'once.error',
+                        data: { actionName: options.name, actionKey, errorMessage },
+                    });
+
+                    throw error;
+                }
                 if (result === undefined || JSON.stringify(result) === undefined) {
                     throw new Error(`once: result of '${options.name}' must be JSON-serializable (got ${typeof result})`);
                 }
@@ -1205,6 +1220,13 @@ export class WorkflowWorker {
         };
 
         try {
+            this.logWorkflowEvent(workflowId, wfInstance.name, {
+                stepId: step.id,
+                stepName: step.stepName,
+                level: 'debug',
+                message: '----> Step execution start <----',
+                event: 'step.started',
+            });
             await llmCallContext.run({
                 workflowId,
                 stepId: step.id,
@@ -1243,7 +1265,7 @@ export class WorkflowWorker {
                     stepId: step.id,
                     stepName: step.stepName,
                     level: 'info',
-                    message: 'Step completed successfully',
+                    message: '----> Step completed successfully <----',
                     event: 'step.completed',
                 });
             }

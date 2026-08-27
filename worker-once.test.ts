@@ -6,6 +6,19 @@ import { Workflow } from './workflow';
 import { BasicWorkflowData } from './workflow-data';
 import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
+import { WorkflowLogWriter, WorkflowLogEntry } from './log-writer';
+
+function createMockLogWriter(): { writer: WorkflowLogWriter; entries: WorkflowLogEntry[] } {
+    const entries: WorkflowLogEntry[] = [];
+    return {
+        entries,
+        writer: {
+            write: (entry) => { entries.push(entry); },
+            flush: async () => {},
+            close: () => {},
+        },
+    };
+}
 
 describe('WorkflowWorker - ctx.once', () => {
     let storage: MockWorkflowStorage;
@@ -204,5 +217,114 @@ describe('WorkflowWorker - ctx.once', () => {
         const step = storage.getSteps()[0];
         expect(step.status).toBe('failed');
         expect(step.statusMessages).toContain('JSON-serializable');
+    });
+
+    it('should log a once.error event and fail the step when the action throws', async () => {
+        const action = vi.fn().mockRejectedValue(new Error('boom'));
+        const { writer, entries } = createMockLogWriter();
+
+        const dataSchema = z.object({});
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(0);
+        workflow.setSteps([
+            {
+                name: 'once-step',
+                execute: async (ctx) => {
+                    await ctx.once(action, { name: 'fetch', key: 'k1' });
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        const workerWithLogs = new WorkflowWorker(
+            storage,
+            manager,
+            { concurrency: 1 },
+            { logger: new Logger(), httpClient: { request: vi.fn() } },
+            undefined,
+            undefined,
+            writer,
+        );
+        await workerWithLogs.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('failed');
+        expect(action).toHaveBeenCalledTimes(1);
+
+        const onceError = entries.find(e => e.data?._system_event === 'once.error');
+        expect(onceError).toBeDefined();
+        expect(onceError!.level).toBe('error');
+        expect(onceError!.message).toBe('once: running once throw error');
+        expect(onceError!.stepName).toBe('once-step');
+        expect(onceError!.data).toEqual({
+            _system_event: 'once.error',
+            actionName: 'fetch',
+            actionKey: 'k1',
+            errorMessage: 'boom',
+        });
+    });
+
+    it('should log a once.error event on the failing attempt and still recover on retry', async () => {
+        const action = vi.fn()
+            .mockRejectedValueOnce(new Error('boom'))
+            .mockResolvedValue('ok');
+        const { writer, entries } = createMockLogWriter();
+
+        const dataSchema = z.object({ value: z.string().optional() });
+        type TestRegistry = {
+            'test-workflow': Workflow<{}, z.infer<typeof dataSchema>>
+        }
+        const workflow = new Workflow<{}, z.infer<typeof dataSchema>, TestRegistry>({}, new BasicWorkflowData(dataSchema));
+        workflow.setMaxRetries(2);
+        workflow.setRetryDelayMs(10);
+        workflow.setSteps([
+            {
+                name: 'once-step',
+                execute: async (ctx) => {
+                    const value = await ctx.once(action, { name: 'fetch' });
+                    await ctx.setData({ value });
+                }
+            }
+        ]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        const scheduleResult = await manager.scheduleWorkflow('test-workflow', {});
+        const workflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        const workerWithLogs = new WorkflowWorker(
+            storage,
+            manager,
+            { concurrency: 1 },
+            { logger: new Logger(), httpClient: { request: vi.fn() } },
+            undefined,
+            undefined,
+            writer,
+        );
+
+        await workerWithLogs.runWorkflow(workflowId);
+        expect(storage.getWorkflows()[0].status).toBe('retry');
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+        await workerWithLogs.runWorkflow(workflowId);
+
+        const wf = storage.getWorkflows()[0];
+        expect(wf.status).toBe('completed');
+        expect(wf.data.value).toBe('ok');
+        expect(action).toHaveBeenCalledTimes(2);
+
+        const onceErrors = entries.filter(e => e.data?._system_event === 'once.error');
+        expect(onceErrors).toHaveLength(1);
+        expect(onceErrors[0].data).toEqual({
+            _system_event: 'once.error',
+            actionName: 'fetch',
+            actionKey: '',
+            errorMessage: 'boom',
+        });
     });
 });
