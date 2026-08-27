@@ -140,6 +140,24 @@ export function createPausedWorkflowNamesTable(): string {
 }
 
 /**
+ * Generate schema creation SQL for step_once_results table
+ */
+export function createStepOnceResultsTable(): string {
+    return `
+        CREATE TABLE IF NOT EXISTS step_once_results (
+            workflow_id UUID NOT NULL REFERENCES workflow_instances(id) ON DELETE CASCADE,
+            step_name VARCHAR(255) NOT NULL,
+            action_name VARCHAR(255) NOT NULL,
+            action_key VARCHAR(255) NOT NULL DEFAULT '',
+            result JSONB NOT NULL,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            PRIMARY KEY (workflow_id, step_name, action_name, action_key)
+        );
+    `;
+}
+
+/**
  * Generate schema creation SQL for indexes
  */
 export function createIndexes(): string {
@@ -173,6 +191,7 @@ export function generateSchemaSQL(): string[] {
         createTimeDelaysTable(),
         createWaitStatesTable(),
         createPausedWorkflowNamesTable(),
+        createStepOnceResultsTable(),
         createIndexes()
     ];
 }

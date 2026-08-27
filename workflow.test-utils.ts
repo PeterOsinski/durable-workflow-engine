@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { WorkflowStepContext, BaseRegistry } from './workflow';
+import { WorkflowStepContext, BaseRegistry, JsonValue } from './workflow';
 import { DI } from '../apps/di';
 
 export interface MockStepContextResult<T, D, Registry extends BaseRegistry = BaseRegistry> {
@@ -22,6 +22,7 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
 }): MockStepContextResult<T, D, Registry> {
     const dataChanges: Partial<D>[] = [];
     const scheduledWorkflows: Array<{ name: keyof Registry, data: any }> = [];
+    const onceResults = new Map<string, unknown>();
     let currentData = options.initialData;
 
     // Create mock logger if not provided
@@ -66,6 +67,15 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
         },
         addWorkflowToGroup: async (groupId, workflowId) => {
             // Mock implementation - do nothing
+        },
+        once: async <T extends JsonValue>(fn: () => Promise<T> | T, onceOptions: { name: string; key?: string }) => {
+            const onceKey = `${onceOptions.name}:${onceOptions.key ?? ''}`;
+            if (onceResults.has(onceKey)) {
+                return onceResults.get(onceKey) as T;
+            }
+            const result = await fn();
+            onceResults.set(onceKey, result);
+            return result;
         },
         error: (message: string, data?: Record<string, unknown>) => {
             throw new Error(`Workflow terminated by step error: ${message}`);

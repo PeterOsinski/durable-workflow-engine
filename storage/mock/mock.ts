@@ -647,6 +647,25 @@ export class MockWorkflowStorage implements WorkflowStorage {
         this.waitStates.delete(workflowId);
     }
 
+    // Idempotent once-action results (per step)
+    private onceResults: Map<string, unknown> = new Map();
+
+    private onceKey(workflowId: string, stepName: string, actionName: string, actionKey: string): string {
+        return `${workflowId}:${stepName}:${actionName}:${actionKey}`;
+    }
+
+    async getOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string): Promise<unknown> {
+        const key = this.onceKey(workflowId, stepName, actionName, actionKey);
+        return this.onceResults.get(key);
+    }
+
+    async saveOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string, result: unknown): Promise<void> {
+        const key = this.onceKey(workflowId, stepName, actionName, actionKey);
+        if (!this.onceResults.has(key)) {
+            this.onceResults.set(key, result);
+        }
+    }
+
     async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }>> {
         const expired: Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: any }> = [];
         for (const [workflowId, waitState] of this.waitStates.entries()) {

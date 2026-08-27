@@ -90,6 +90,11 @@ export interface WorkflowStorage {
     deleteCompletedWaitStatesOlderThan(cutoffDate: Date): Promise<void>;
     getPendingWaitStatesByType(waitType: string, dueBefore: Date): Promise<Array<{ workflowId: string; waitId: string; options: any }>>;
 
+    // Idempotent once-action results (per step)
+    // Returns undefined when no result is stored; a stored JSON null is returned as null.
+    getOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string): Promise<unknown>;
+    saveOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string, result: unknown): Promise<void>;
+
     // Paused workflow names
     addPausedWorkflowName(name: string): Promise<void>;
     removePausedWorkflowName(name: string): Promise<void>;

@@ -984,6 +984,31 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         );
     }
 
+    // Idempotent once-action results (per step)
+    async getOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string): Promise<unknown> {
+        await this.initialize();
+
+        const result = await this.executeQuery(
+            'SELECT result FROM step_once_results WHERE workflow_id = $1 AND step_name = $2 AND action_name = $3 AND action_key = $4',
+            [workflowId, stepName, actionName, actionKey]
+        );
+
+        if (result.rows.length === 0) {
+            return undefined;
+        }
+
+        return result.rows[0].result;
+    }
+
+    async saveOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string, result: unknown): Promise<void> {
+        await this.initialize();
+
+        await this.executeQuery(
+            'INSERT INTO step_once_results (workflow_id, step_name, action_name, action_key, result) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workflow_id, step_name, action_name, action_key) DO NOTHING',
+            [workflowId, stepName, actionName, actionKey, JSON.stringify(result)]
+        );
+    }
+
     async getExpiredWaitStates(beforeDate: Date): Promise<Array<{ workflowId: string; type: string; id: string; timeoutAt: Date; options: WaitOptions<unknown> }>> {
         await this.initialize();
 

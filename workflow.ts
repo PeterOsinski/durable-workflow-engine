@@ -28,6 +28,10 @@ export const ScheduleWorkflowOptionsSchema = z.object({
 
 export type ScheduleWorkflowOptions = z.infer<typeof ScheduleWorkflowOptionsSchema>
 
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+export type OnceOptions = { name: string; key?: string };
+
 export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegistry> = {
     workflowId: string
     getDeps(): T
@@ -42,6 +46,7 @@ export type WorkflowStepContext<T, D, Registry extends BaseRegistry = BaseRegist
     waitFor<Type extends WaitType>(type: Type, id: string, options?: WaitOptionsForType<Type>): Promise<WaitResultWrapper<Type>>
     createWorkflowGroup(name?: string): Promise<string>
     addWorkflowToGroup(groupId: string, workflowId: string): Promise<void>
+    once<T extends JsonValue>(fn: () => Promise<T> | T, options: OnceOptions): Promise<T>
     logger: DI._Logger
 }
 

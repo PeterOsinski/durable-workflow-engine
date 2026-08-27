@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { PsqlWorkflowStorage } from './storage';
 import { createWorkflowStorageTests } from '../storage.test';
 import { createWaitStateTests } from '../wait-state.test';
+import { createOnceResultTests } from '../once-result.test';
 
 describe('PsqlWorkflowStorage Implementation', () => {
     let pool: Pool;
@@ -49,6 +50,7 @@ describe('PsqlWorkflowStorage Implementation', () => {
     beforeEach(async () => {
         // Clean up test data between tests and recreate tables to ensure schema is up to date
         try {
+            await pool.query('DROP TABLE IF EXISTS step_once_results');
             await pool.query('DROP TABLE IF EXISTS wait_states');
             await pool.query('DROP TABLE IF EXISTS time_delays');
             await pool.query('DROP TABLE IF EXISTS workflow_group_members');
@@ -66,6 +68,10 @@ describe('PsqlWorkflowStorage Implementation', () => {
 
     describe('PsqlWorkflowStorage Wait State Tests', () => {
         createWaitStateTests(() => new PsqlWorkflowStorage(pool));
+    });
+
+    describe('PsqlWorkflowStorage Once Result Tests', () => {
+        createOnceResultTests(() => new PsqlWorkflowStorage(pool));
     });
 
     describe('executeQuery method', () => {

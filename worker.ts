@@ -1167,6 +1167,40 @@ export class WorkflowWorker {
             addWorkflowToGroup: async (groupId: string, workflowIdToAdd: string) => {
                 await this.storage.addWorkflowToGroup(groupId, workflowIdToAdd);
             },
+            once: async <T>(fn: () => Promise<T> | T, options: { name: string; key?: string }) => {
+                const actionKey = options.key ?? '';
+                const existing = await this.storage.getOnceResult(workflowId, step.stepName, options.name, actionKey);
+                if (existing !== undefined) {
+                    this.logWorkflowEvent(workflowId, wfInstance.name, {
+                        stepId: step.id,
+                        stepName: step.stepName,
+                        level: 'debug',
+                        message: `once: returning cached result for '${options.name}' (key: '${actionKey}')`,
+                        event: 'once.hit',
+                        data: { actionName: options.name, actionKey, existing },
+                    });
+                    return existing as T;
+                }
+
+                const result = await fn();
+                if (result === undefined || JSON.stringify(result) === undefined) {
+                    throw new Error(`once: result of '${options.name}' must be JSON-serializable (got ${typeof result})`);
+                }
+
+                await this.storage.saveOnceResult(workflowId, step.stepName, options.name, actionKey, result);
+                this.logWorkflowEvent(workflowId, wfInstance.name, {
+                    stepId: step.id,
+                    stepName: step.stepName,
+                    level: 'info',
+                    message: `once: executed and saved result for '${options.name}' (key: '${actionKey}')`,
+                    event: 'once.executed',
+                    data: { actionName: options.name, actionKey },
+                });
+
+                // Re-read so concurrent winners of a race return the same stored value
+                const stored = await this.storage.getOnceResult(workflowId, step.stepName, options.name, actionKey);
+                return (stored ?? result) as T;
+            },
             logger: { logger: stepLogger }
         };
 
