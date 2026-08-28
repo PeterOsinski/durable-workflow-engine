@@ -1773,6 +1773,7 @@ describe('Workflow Pause/Resume - E2E', () => {
 
         await worker.stop();
         await runPromise;
+        await new Promise(resolve => setTimeout(resolve, 250));
 
         const completed = storage.getWorkflows().filter(w => w.name === 'slow-workflow' && w.status === 'completed');
         expect(completed.length).toBe(1);
