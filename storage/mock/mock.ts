@@ -1,5 +1,5 @@
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage, WorkflowGroup, ListWorkflowsOptions, WorkflowDateField } from '../storage';
+import { WorkflowStorage, WorkflowGroup, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode } from '../storage';
 
 
 // Mock WorkflowStorage
@@ -746,10 +746,10 @@ export class MockWorkflowStorage implements WorkflowStorage {
 
     // Paused workflow names
 
-    private pausedWorkflowNames = new Set<string>();
+    private pausedWorkflowNames = new Map<string, WorkflowPauseMode>();
 
-    async addPausedWorkflowName(name: string): Promise<void> {
-        this.pausedWorkflowNames.add(name);
+    async addPausedWorkflowName(name: string, mode: WorkflowPauseMode = 'drain'): Promise<void> {
+        this.pausedWorkflowNames.set(name, mode);
     }
 
     async removePausedWorkflowName(name: string): Promise<void> {
@@ -761,7 +761,13 @@ export class MockWorkflowStorage implements WorkflowStorage {
     }
 
     async getPausedWorkflowNames(): Promise<string[]> {
-        return Array.from(this.pausedWorkflowNames).sort();
+        return Array.from(this.pausedWorkflowNames.keys()).sort();
+    }
+
+    async getPausedWorkflowNameModes(): Promise<Array<{ name: string; mode: WorkflowPauseMode }>> {
+        return Array.from(this.pausedWorkflowNames.entries())
+            .map(([name, mode]) => ({ name, mode }))
+            .sort((a, b) => a.name.localeCompare(b.name));
     }
 
     // Force-start workflow

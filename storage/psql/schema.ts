@@ -134,8 +134,11 @@ export function createPausedWorkflowNamesTable(): string {
     return `
         CREATE TABLE IF NOT EXISTS paused_workflow_names (
             name VARCHAR(255) PRIMARY KEY,
+            mode VARCHAR(16) NOT NULL DEFAULT 'drain',
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
+
+        ALTER TABLE paused_workflow_names ADD COLUMN IF NOT EXISTS mode VARCHAR(16) NOT NULL DEFAULT 'drain';
     `;
 }
 

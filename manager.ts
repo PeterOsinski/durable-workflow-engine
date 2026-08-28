@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WorkflowStorage } from "./storage/storage";
+import { WorkflowStorage, WorkflowPauseMode } from "./storage/storage";
 import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow, WorkflowStatus } from './workflow';
 import { DI } from '../apps/di';
 import { randomUUID } from 'crypto';
@@ -226,9 +226,9 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
     // Pause / Resume workflow processing by name
 
-    async pauseWorkflowName<K extends keyof Registry>(name: K): Promise<void> {
-        await this.storage.addPausedWorkflowName(name as string);
-        this.deps.logger.info("Workflow name paused", { name });
+    async pauseWorkflowName<K extends keyof Registry>(name: K, mode?: WorkflowPauseMode): Promise<void> {
+        await this.storage.addPausedWorkflowName(name as string, mode);
+        this.deps.logger.info("Workflow name paused", { name, mode });
     }
 
     async resumeWorkflowName<K extends keyof Registry>(name: K): Promise<void> {
@@ -242,5 +242,9 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
     async getPausedWorkflowNames<K extends keyof Registry>(): Promise<K[]> {
         return this.storage.getPausedWorkflowNames() as Promise<K[]>;
+    }
+
+    async getPausedWorkflowNameModes(): Promise<Array<{ name: string; mode: WorkflowPauseMode }>> {
+        return this.storage.getPausedWorkflowNameModes();
     }
 }

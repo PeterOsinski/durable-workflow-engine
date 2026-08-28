@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField } from "../storage";
+import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '@/workflow-engine/wait-registry';
 import { WorkflowHelper } from '../../workflow-helper';
@@ -1135,11 +1135,11 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
 
     // Paused workflow names
 
-    async addPausedWorkflowName(name: string): Promise<void> {
+    async addPausedWorkflowName(name: string, mode: WorkflowPauseMode = 'drain'): Promise<void> {
         await this.initialize();
         await this.executeQuery(
-            'INSERT INTO paused_workflow_names (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
-            [name]
+            'INSERT INTO paused_workflow_names (name, mode) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET mode = EXCLUDED.mode',
+            [name, mode]
         );
     }
 
@@ -1166,6 +1166,14 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             'SELECT name FROM paused_workflow_names ORDER BY name'
         );
         return result.rows.map((row: { name: string }) => row.name);
+    }
+
+    async getPausedWorkflowNameModes(): Promise<Array<{ name: string; mode: WorkflowPauseMode }>> {
+        await this.initialize();
+        const result = await this.executeQuery(
+            'SELECT name, mode FROM paused_workflow_names ORDER BY name'
+        );
+        return result.rows.map((row: { name: string; mode: WorkflowPauseMode }) => ({ name: row.name, mode: row.mode }));
     }
 
     // Force-start workflow

@@ -42,6 +42,7 @@ export class WorkflowWorker {
     private pendingResumes = new Set<string>();
     private waitingWorkflows = new Set<string>();
     private pausedWorkflowNames = new Set<string>();
+    private pausedStopWorkflowNames = new Set<string>();
     private pausedNamesLastFetched = 0;
     private pausedNamesRefreshMs = 1000; // refresh cached paused names every second
     private lastRateLimiterLogTime = 0;
@@ -102,8 +103,9 @@ export class WorkflowWorker {
             return;
         }
         try {
-            const names = await this.storage.getPausedWorkflowNames();
-            this.pausedWorkflowNames = new Set(names);
+            const modes = await this.storage.getPausedWorkflowNameModes();
+            this.pausedWorkflowNames = new Set(modes.map(m => m.name));
+            this.pausedStopWorkflowNames = new Set(modes.filter(m => m.mode === 'stop').map(m => m.name));
             this.pausedNamesLastFetched = now;
         } catch {
             // keep stale cache on error
@@ -112,6 +114,25 @@ export class WorkflowWorker {
 
     private isWorkflowNamePausedCached(name: string): boolean {
         return this.pausedWorkflowNames.has(name);
+    }
+
+    private isWorkflowNameStopPausedCached(name: string): boolean {
+        return this.pausedStopWorkflowNames.has(name);
+    }
+
+    private async suspendWorkflowForPause(wf: WorkflowInstance): Promise<never> {
+        // Expire the workflow lease so that pullPendingWorkflows re-picks it up
+        // (status=running, expired lease) once the type is unpaused or after a restart.
+        await this.storage.extendWorkflowLease(wf.id, new Date(Date.now() - 1000));
+
+        // Release the rate limiter slot so the paused workflow does not hold a slot.
+        // When pullPendingWorkflows picks it up again, a fresh recordWorkflowStart
+        // will re-acquire the slot. This mirrors the step-retry suspension pattern.
+        if (this.rateLimiter) {
+            this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
+        }
+
+        throw new WorkflowSuspendedError(`Workflow '${wf.name}' paused at step boundary`);
     }
 
     private async populateWaitingWorkflowsFromDB(): Promise<void> {
@@ -169,7 +190,9 @@ export class WorkflowWorker {
 
                 this.logger.info('Force-started workflow', { workflowId: claimed.id, name: claimed.name });
 
-                this.processWorkflow(claimed).finally(async () => {
+                // Force-start deliberately overrides an active pause for this workflow name,
+                // so the step-boundary pause check must not suspend it.
+                this.processWorkflow(claimed, { bypassPause: true }).finally(async () => {
                     this.activeWorkflows.delete(claimed.id);
                     if (this.rateLimiter) {
                         const finalWorkflow = await this.storage.getWorkflowInstance(claimed.id);
@@ -212,7 +235,7 @@ export class WorkflowWorker {
                         const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                         if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                             this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
-                        } else if (finalWorkflow) {
+                        } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
                             this.waitingWorkflows.add(wf.id);
                         }
                     });
@@ -260,7 +283,7 @@ export class WorkflowWorker {
                             const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                             if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                                 this.rateLimiter!.recordWorkflowEnd(wf.name, wf.id);
-                            } else if (finalWorkflow) {
+                            } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
                                 this.waitingWorkflows.add(wf.id);
                             }
                         });
@@ -452,7 +475,7 @@ export class WorkflowWorker {
                 const finalWorkflow = await this.storage.getWorkflowInstance(wf.id);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
-                } else if (finalWorkflow) {
+                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
                     this.waitingWorkflows.add(wf.id);
                 }
             }
@@ -494,7 +517,7 @@ export class WorkflowWorker {
                 const finalWorkflow = await this.storage.getWorkflowInstance(workflowId);
                 if (finalWorkflow && WorkflowHelper.isStatusFinal(finalWorkflow.status)) {
                     this.rateLimiter.recordWorkflowEnd(wf.name, wf.id);
-                } else if (finalWorkflow) {
+                } else if (finalWorkflow && finalWorkflow.status === 'waiting') {
                     this.waitingWorkflows.add(wf.id);
                 }
             }
@@ -688,7 +711,7 @@ export class WorkflowWorker {
         });
     }
 
-    private async processWorkflow(wf: WorkflowInstance): Promise<void> {
+    private async processWorkflow(wf: WorkflowInstance, options?: { bypassPause?: boolean }): Promise<void> {
         // Safety net: detect duplicate concurrent processing of the same workflow.
         // This should never happen if the activeWorkflows guard works correctly, but if it does,
         // log an error and bail out to prevent concurrent step execution within the same workflow.
@@ -737,6 +760,23 @@ export class WorkflowWorker {
             let hasMoreSteps = true;
             let workflowFailed = false;
             while (hasMoreSteps) {
+                // Respect workflow-name pauses at step boundaries: stop before pulling
+                // the next step so an in-flight workflow halts cleanly without completing.
+                // Only 'stop'-mode pauses halt at boundaries; 'drain'-mode pauses merely
+                // block new pickups and let in-flight workflows finish. The step currently
+                // in flight always runs to completion. Force-started workflows bypass this.
+                if (!options?.bypassPause) {
+                    await this.refreshPausedWorkflowNames();
+                    if (this.isWorkflowNameStopPausedCached(wf.name)) {
+                        this.logWorkflowEvent(wf.id, wf.name, {
+                            level: 'info',
+                            message: `Workflow '${wf.name}' paused at step boundary`,
+                            event: 'workflow.paused',
+                        });
+                        await this.suspendWorkflowForPause(wf);
+                    }
+                }
+
                 const pendingSteps = await this.storage.pullPendingSteps(wf.id, 1);
                 if (pendingSteps.length === 0) {
                     hasMoreSteps = false;

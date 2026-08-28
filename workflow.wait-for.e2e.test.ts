@@ -1754,6 +1754,77 @@ describe('Workflow Pause/Resume - E2E', () => {
         expect(newWf.status).toBe('pending');
     });
 
+    it('should allow running workflows to finish when paused in drain mode', async () => {
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        await manager.scheduleWorkflow('slow-workflow', { counter: 0 });
+        const runPromise = worker.runLoop();
+
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        // Explicit 'drain' mode: same as the default — running instances finish,
+        // new pickups are blocked.
+        await storage.addPausedWorkflowName('slow-workflow', 'drain');
+
+        const scheduleResult = await manager.scheduleWorkflow('slow-workflow', { counter: 999 });
+        const newWorkflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        await new Promise(resolve => setTimeout(resolve, 250));
+
+        await worker.stop();
+        await runPromise;
+
+        const completed = storage.getWorkflows().filter(w => w.name === 'slow-workflow' && w.status === 'completed');
+        expect(completed.length).toBe(1);
+
+        const newWf = storage.getWorkflows().find(w => w.id === newWorkflowId)!;
+        expect(newWf.status).toBe('pending');
+    });
+
+    it('should halt a running workflow at the next step boundary when paused in stop mode', async () => {
+        // Set a short cache refresh interval so the pause takes effect quickly
+        (worker as any).pausedNamesRefreshMs = 10;
+
+        // Schedule a slow workflow (~100ms across 2 steps), start worker, let it begin
+        const runningResult = await manager.scheduleWorkflow('slow-workflow', { counter: 0 });
+        const runningWorkflowId = (runningResult as { workflowId: string }).workflowId;
+        const runPromise = worker.runLoop();
+
+        // Wait for worker to pick it up and begin processing (step 1 has 50ms delay)
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        // 'stop' mode — slow-step-1 is in flight and always runs to completion, but the
+        // workflow must then stop at the slow-step-1/slow-step-2 boundary.
+        await storage.addPausedWorkflowName('slow-workflow', 'stop');
+
+        // Schedule a new workflow while paused — should NOT be picked up
+        const scheduleResult = await manager.scheduleWorkflow('slow-workflow', { counter: 999 });
+        const newWorkflowId = (scheduleResult as { workflowId: string }).workflowId;
+
+        // Wait for the cache to refresh (10ms debounce) and step 1 to finish
+        await new Promise(resolve => setTimeout(resolve, 250));
+
+        await worker.stop();
+        await runPromise;
+
+        // Nothing may complete while the type is paused
+        const completed = storage.getWorkflows().filter(w => w.name === 'slow-workflow' && w.status === 'completed');
+        expect(completed.length).toBe(0);
+
+        // The in-flight workflow finished step 1 only, and stopped before step 2
+        const runningWf = storage.getWorkflows().find(w => w.id === runningWorkflowId)!;
+        expect(runningWf.status).not.toBe('completed');
+        expect(runningWf.status).not.toBe('failed');
+        expect(runningWf.data).toEqual({ counter: 1 });
+        expect((await storage.getStepInstance(runningWorkflowId, 'slow-step-1'))?.status).toBe('completed');
+        expect((await storage.getStepInstance(runningWorkflowId, 'slow-step-2'))?.status).toBe('pending');
+
+        // The newly scheduled one should still be pending
+        const newWf = storage.getWorkflows().find(w => w.id === newWorkflowId)!;
+        expect(newWf).toBeDefined();
+        expect(newWf.status).toBe('pending');
+    });
+
     it('should not affect unpaused workflow types', async () => {
         await manager.scheduleWorkflow('fast-workflow', { counter: 0 });
         await manager.scheduleWorkflow('slow-workflow', { counter: 0 });

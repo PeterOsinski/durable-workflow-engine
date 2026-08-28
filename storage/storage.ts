@@ -16,6 +16,15 @@ export interface WorkflowGroup {
 export type WorkflowDateField = 'created_at' | 'updated_at' | 'started_at' | 'finished_at';
 export type WorkflowSortOrder = 'asc' | 'desc';
 
+/**
+ * How a workflow-type pause behaves:
+ * - 'drain': stop picking up NEW workflows of this type, but let already-running
+ *   instances run to completion.
+ * - 'stop': additionally halt in-flight instances at the next step boundary, so
+ *   they must be unpaused before they can finish.
+ */
+export type WorkflowPauseMode = 'drain' | 'stop';
+
 export interface ListWorkflowsOptions {
     limit?: number;
     offset?: number;
@@ -96,10 +105,11 @@ export interface WorkflowStorage {
     saveOnceResult(workflowId: string, stepName: string, actionName: string, actionKey: string, result: unknown): Promise<void>;
 
     // Paused workflow names
-    addPausedWorkflowName(name: string): Promise<void>;
+    addPausedWorkflowName(name: string, mode?: WorkflowPauseMode): Promise<void>;
     removePausedWorkflowName(name: string): Promise<void>;
     isWorkflowNamePaused(name: string): Promise<boolean>;
     getPausedWorkflowNames(): Promise<string[]>;
+    getPausedWorkflowNameModes(): Promise<Array<{ name: string; mode: WorkflowPauseMode }>>;
 
     // Force-start workflow
     setForceStartFlag(workflowId: string): Promise<void>;
