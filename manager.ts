@@ -20,6 +20,15 @@ const workflowSchema = z.object({
     ),
 });
 
+export type RetryFailedMode = 'failed-step' | 'first-step';
+
+export interface RetryFailedResult {
+    matched: number;
+    resumed: number;
+    skipped: number;
+    failures: Array<{ workflowId: string; error: string }>;
+}
+
 export class WorkflowManager<Registry extends Record<string, Workflow<any, any>> = Record<string, Workflow<any, any>>> {
     private workflows = new Map<string, Workflow<any, any>>();
 
@@ -166,6 +175,75 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         this.deps.logger.info("Workflow resumed from step", { workflowId, stepName, stepsReset: stepsToReset });
 
         return { stepsReset: stepsToReset };
+    }
+
+    async retryFailedWorkflows(opts: {
+        name: string;
+        createdAfter?: Date;
+        createdBefore?: Date;
+        mode: RetryFailedMode;
+        dryRun?: boolean;
+    }): Promise<RetryFailedResult> {
+        const workflow = this.workflows.get(opts.name);
+        if (!workflow) {
+            throw new Error(`Workflow definition '${opts.name}' not found`);
+        }
+
+        const stepOrder = workflow.getDefinition().steps.map(s => s.name);
+
+        const result: RetryFailedResult = {
+            matched: 0,
+            resumed: 0,
+            skipped: 0,
+            failures: [],
+        };
+
+        const limit = 100;
+        let offset = 0;
+        let total = 0;
+        do {
+            const page = await this.storage.listWorkflows({
+                name: opts.name,
+                status: 'failed',
+                createdAfter: opts.createdAfter,
+                createdBefore: opts.createdBefore,
+                limit,
+                offset,
+            });
+            total = page.total;
+            offset += page.workflows.length;
+
+            for (const wf of page.workflows) {
+                result.matched++;
+
+                const instances = await this.storage.getWorkflowSteps(wf.id);
+                const statusByName = new Map(instances.map(s => [s.stepName, s.status]));
+
+                const targetStep = opts.mode === 'first-step'
+                    ? stepOrder[0]
+                    : stepOrder.find(n => statusByName.get(n) === 'failed');
+
+                if (!targetStep) {
+                    result.skipped++;
+                    continue;
+                }
+
+                if (opts.dryRun) {
+                    result.resumed++;
+                    continue;
+                }
+
+                try {
+                    await this.resumeFromStep(wf.id, targetStep);
+                    result.resumed++;
+                } catch (e) {
+                    result.skipped++;
+                    result.failures.push({ workflowId: wf.id, error: (e as Error).message });
+                }
+            }
+        } while (offset < total);
+
+        return result;
     }
 
     async resumeWaitForUserInput(

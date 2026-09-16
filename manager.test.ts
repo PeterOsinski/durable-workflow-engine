@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { z } from 'zod';
 import { WorkflowManager } from './manager';
-import { Workflow } from './workflow';
+import { Workflow, StepStatus } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
 import { Logger } from '../utils/logger';
@@ -369,5 +369,185 @@ describe('pauseWorkflowName / resumeWorkflowName', () => {
             await manager.resumeWorkflowName('workflow-a');
             expect(await manager.getPausedWorkflowNames()).toEqual(['workflow-b']);
         });
+    });
+});
+
+describe('retryFailedWorkflows', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger() });
+
+        const workflow = new Workflow({}, new BasicWorkflowData(z.object({})));
+        workflow.setSteps([
+            { name: 'step1', execute: async () => { } },
+            { name: 'step2', execute: async () => { } },
+            { name: 'step3', execute: async () => { } }
+        ]);
+        manager.registerWorkflow('test-workflow', workflow);
+    });
+
+    async function createFailedWorkflow(name = 'test-workflow', stepStatuses: Record<string, StepStatus> = {}) {
+        const { workflowId } = await storage.scheduleWorkflowWithSteps(
+            name,
+            {},
+            [
+                { name: 'step1', data: {} },
+                { name: 'step2', data: {} },
+                { name: 'step3', data: {} }
+            ]
+        );
+        await storage.updateWorkflowStatus(workflowId, 'failed');
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        for (const step of steps) {
+            await storage.updateStepStatus(step.id, stepStatuses[step.stepName] ?? 'completed');
+        }
+
+        return workflowId;
+    }
+
+    it('should throw when the workflow definition is not registered', async () => {
+        await expect(manager.retryFailedWorkflows({ name: 'unknown', mode: 'failed-step' }))
+            .rejects.toThrow("Workflow definition 'unknown' not found");
+    });
+
+    it('should return matched 0 when no failed workflows match', async () => {
+        const result = await manager.retryFailedWorkflows({ name: 'test-workflow', mode: 'failed-step' });
+        expect(result).toEqual({ matched: 0, resumed: 0, skipped: 0, failures: [] });
+    });
+
+    it('should resume from the first failed step in failed-step mode', async () => {
+        const workflowId = await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({ name: 'test-workflow', mode: 'failed-step' });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        expect(steps.find(s => s.stepName === 'step1')!.status).toBe('completed');
+        expect(steps.find(s => s.stepName === 'step2')!.status).toBe('pending');
+        expect(steps.find(s => s.stepName === 'step3')!.status).toBe('pending');
+
+        const wf = await storage.getWorkflowInstance(workflowId);
+        expect(wf!.status).toBe('running');
+    });
+
+    it('should resume from the first step in first-step mode', async () => {
+        const workflowId = await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({ name: 'test-workflow', mode: 'first-step' });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        expect(steps.find(s => s.stepName === 'step1')!.status).toBe('pending');
+        expect(steps.find(s => s.stepName === 'step2')!.status).toBe('pending');
+        expect(steps.find(s => s.stepName === 'step3')!.status).toBe('pending');
+    });
+
+    it('should skip workflows with no failed step in failed-step mode', async () => {
+        await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'completed',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({ name: 'test-workflow', mode: 'failed-step' });
+
+        expect(result).toEqual({ matched: 1, resumed: 0, skipped: 1, failures: [] });
+    });
+
+    it('should not mutate workflows during a dry run', async () => {
+        const workflowId = await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            dryRun: true
+        });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+
+        const wf = await storage.getWorkflowInstance(workflowId);
+        expect(wf!.status).toBe('failed');
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        expect(steps.find(s => s.stepName === 'step2')!.status).toBe('failed');
+    });
+
+    it('should record failures and continue when resumeFromStep throws', async () => {
+        await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+
+        const spy = vi.spyOn(manager, 'resumeFromStep').mockRejectedValue(new Error('boom'));
+        const result = await manager.retryFailedWorkflows({ name: 'test-workflow', mode: 'failed-step' });
+        spy.mockRestore();
+
+        expect(result.matched).toBe(1);
+        expect(result.resumed).toBe(0);
+        expect(result.skipped).toBe(1);
+        expect(result.failures).toHaveLength(1);
+        expect(result.failures[0].error).toBe('boom');
+    });
+
+    it('should filter by creation date range', async () => {
+        await createFailedWorkflow('test-workflow', { step2: 'failed' });
+
+        const past = new Date(Date.now() - 60_000);
+        const future = new Date(Date.now() + 60_000);
+
+        const excluded = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            createdAfter: future
+        });
+        expect(excluded.matched).toBe(0);
+
+        const included = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            createdAfter: past,
+            createdBefore: future
+        });
+        expect(included).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+    });
+
+    it('should paginate through more than one page of failed workflows', async () => {
+        for (let i = 0; i < 101; i++) {
+            await createFailedWorkflow('test-workflow', {
+                step1: 'completed',
+                step2: 'failed',
+                step3: 'completed'
+            });
+        }
+
+        const result = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            dryRun: true
+        });
+
+        expect(result.matched).toBe(101);
+        expect(result.resumed).toBe(101);
+        expect(result.skipped).toBe(0);
+        expect(result.failures).toHaveLength(0);
     });
 });
