@@ -83,6 +83,7 @@ export interface WorkflowInstance {
     name: string;
     status: WorkflowStatus;
     data: WorkflowDataObject;
+    initialData?: WorkflowDataObject;
     statusMessages?: string;
     statusData?: Record<string, unknown>;
     retryCount: number;

@@ -28,6 +28,7 @@ export function createWorkflowInstancesTable(): string {
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS force_start BOOLEAN DEFAULT false;
             ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 5;
+            ALTER TABLE workflow_instances ADD COLUMN IF NOT EXISTS initial_data JSONB;
     `;
 }
 

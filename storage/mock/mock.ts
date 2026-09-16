@@ -21,6 +21,7 @@ export class MockWorkflowStorage implements WorkflowStorage {
             name: workflowName,
             status: 'pending',
             data: initialData,
+            initialData,
             retryCount: 0,
             retryDelayMs: 1000,
             customId: options?.customId,

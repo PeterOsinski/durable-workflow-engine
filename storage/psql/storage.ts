@@ -69,8 +69,8 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         return this.executeTransaction(async (client) => {
             // Insert workflow
             const workflowResult = await client.query(
-                'INSERT INTO workflow_instances (name, status, data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id',
-                [workflowName, 'pending', initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId, null, options?.priority !== undefined ? normalizeWorkflowPriority(options.priority) : DEFAULT_WORKFLOW_PRIORITY]
+                'INSERT INTO workflow_instances (name, status, data, initial_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, started_at, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id',
+                [workflowName, 'pending', initialData, initialData, 0, 1000, options?.customId, options?.executeAfter, options?.traceId, null, options?.priority !== undefined ? normalizeWorkflowPriority(options.priority) : DEFAULT_WORKFLOW_PRIORITY]
             );
             const workflowId = workflowResult.rows[0].id;
 
@@ -99,6 +99,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                     name,
                     status,
                     data,
+                    initial_data,
                     status_messages,
                     status_data,
                     retry_count,
@@ -322,6 +323,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
             name: row.name,
             status: status || row.status as WorkflowStatus,
             data: row.data,
+            initialData: row.initial_data ?? row.data,
             statusMessages: row.status_messages || undefined,
             statusData: row.status_data || undefined,
             retryCount: row.retry_count,
@@ -339,7 +341,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
     }
 
     private workflowInstanceSelect(): string {
-        return 'id, name, status, data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, priority, leased_until, created_at, updated_at, started_at, finished_at'
+        return 'id, name, status, data, initial_data, status_messages, status_data, retry_count, retry_delay_ms, custom_id, execute_after, trace_id, priority, leased_until, created_at, updated_at, started_at, finished_at'
     }
 
     async getWorkflowInstance(workflowId: string): Promise<WorkflowInstance | null> {

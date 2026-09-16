@@ -22,6 +22,7 @@ describe('MockWorkflowStorage', () => {
                 name: 'test-workflow',
                 status: 'pending',
                 data: { foo: 'data' },
+                initialData: { foo: 'data' },
                 retryCount: 0,
                 retryDelayMs: 1000,
                 priority: 5,
@@ -119,6 +120,16 @@ describe('MockWorkflowStorage', () => {
             expect(updatedWorkflow.data).toEqual({ foo: 'new' });
             expect(updatedWorkflow.updatedAt).toBeInstanceOf(Date);
             expect(updatedWorkflow.updatedAt.getTime()).toBeGreaterThanOrEqual(originalUpdatedAt.getTime());
+        });
+
+        it('should keep initialData immutable when workflow data is updated', async () => {
+            const { workflowId } = await storage.scheduleWorkflowWithSteps('test-workflow', { foo: 'data', nested: { a: 1 } }, []);
+
+            await storage.updateWorkflowData(workflowId, { foo: 'merged', other: true });
+
+            const updatedWorkflow = storage.getWorkflows()[0];
+            expect(updatedWorkflow.data).toEqual({ foo: 'merged', other: true });
+            expect(updatedWorkflow.initialData).toEqual({ foo: 'data', nested: { a: 1 } });
         });
 
         it('should not throw error for non-existent workflow', async () => {
@@ -303,6 +314,7 @@ describe('MockWorkflowStorage', () => {
                     name: 'test-workflow',
                     status: 'pending',
                     data: {},
+                    initialData: {},
                     retryCount: 0,
                     retryDelayMs: 1000,
                     priority: 5,

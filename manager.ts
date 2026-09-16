@@ -302,6 +302,24 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         return { resumed: true };
     }
 
+    async abortWorkflow(workflowId: string): Promise<void> {
+        const wf = await this.storage.getWorkflowInstance(workflowId);
+        if (!wf) {
+            throw new Error(`Workflow ${workflowId} not found`);
+        }
+
+        if (wf.status !== 'waiting') {
+            throw new Error(`Workflow ${workflowId} is not in waiting status (current: ${wf.status})`);
+        }
+
+        await this.storage.deleteWaitState(workflowId);
+        await this.storage.abortRemainingSteps(workflowId);
+        await this.storage.updateWorkflowStatus(workflowId, 'aborted');
+        await this.storage.updateWorkflowStatusMessage(workflowId, 'Aborted by user');
+
+        this.deps.logger.info("Workflow aborted", { workflowId });
+    }
+
     // Pause / Resume workflow processing by name
 
     async pauseWorkflowName<K extends keyof Registry>(name: K, mode?: WorkflowPauseMode): Promise<void> {

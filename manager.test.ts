@@ -283,6 +283,70 @@ describe('resumeWaitForUserInput', () => {
     });
 });
 
+describe('abortWorkflow', () => {
+    let storage: MockWorkflowStorage;
+    let manager: WorkflowManager;
+
+    beforeEach(() => {
+        storage = new MockWorkflowStorage();
+        manager = new WorkflowManager(storage, { logger: new Logger() });
+    });
+
+    async function createWaitingWorkflow(waitId = 'test-wait', waitType = 'user-input' as string) {
+        const result = await storage.scheduleWorkflowWithSteps(
+            'test-workflow',
+            { result: null },
+            [
+                { name: 'wait-step', data: { result: null } },
+                { name: 'after-step', data: { result: null } }
+            ]
+        );
+        const workflowId = result.workflowId;
+        await storage.updateWorkflowStatus(workflowId, 'waiting');
+        await storage.createWaitState(workflowId, {
+            type: waitType,
+            id: waitId,
+            options: {}
+        });
+        const steps = await storage.getWorkflowSteps(workflowId);
+        for (const step of steps) {
+            if (step.stepName === 'wait-step') {
+                await storage.updateStepStatus(step.id, 'waiting');
+            }
+        }
+        return workflowId;
+    }
+
+    it('should throw when workflow not found', async () => {
+        await expect(manager.abortWorkflow('nonexistent')).rejects.toThrow('Workflow nonexistent not found');
+    });
+
+    it('should throw when workflow is not in waiting status', async () => {
+        const { workflowId } = await storage.scheduleWorkflowWithSteps(
+            'test-workflow',
+            {},
+            [{ name: 'step1', data: {} }]
+        );
+        await expect(manager.abortWorkflow(workflowId)).rejects.toThrow(`Workflow ${workflowId} is not in waiting status (current: pending)`);
+    });
+
+    it('should mark workflow aborted, clear wait state and abort remaining steps', async () => {
+        const workflowId = await createWaitingWorkflow();
+
+        await manager.abortWorkflow(workflowId);
+
+        const wf = await storage.getWorkflowInstance(workflowId);
+        expect(wf!.status).toBe('aborted');
+        expect(wf!.statusMessages).toBe('Aborted by user');
+
+        expect(await storage.getWaitState(workflowId)).toBeNull();
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        expect(steps.find(s => s.stepName === 'wait-step')!.status).toBe('aborted');
+        expect(steps.find(s => s.stepName === 'after-step')!.status).toBe('aborted');
+    });
+});
+
 describe('pauseWorkflowName / resumeWorkflowName', () => {
     let storage: MockWorkflowStorage;
     let manager: WorkflowManager;
