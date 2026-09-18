@@ -21,6 +21,7 @@ const workflowSchema = z.object({
 });
 
 export type RetryFailedMode = 'failed-step' | 'first-step';
+export type RetryFailedStatus = 'failed' | 'aborted';
 
 export interface RetryFailedResult {
     matched: number;
@@ -180,8 +181,10 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         createdAfter?: Date;
         createdBefore?: Date;
         mode: RetryFailedMode;
+        status?: RetryFailedStatus;
         dryRun?: boolean;
     }): Promise<RetryFailedResult> {
+        const status = opts.status ?? 'failed';
         const workflow = this.workflows.get(opts.name);
         if (!workflow) {
             throw new Error(`Workflow definition '${opts.name}' not found`);
@@ -202,7 +205,7 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         do {
             const page = await this.storage.listWorkflows({
                 name: opts.name,
-                status: 'failed',
+                status,
                 createdAfter: opts.createdAfter,
                 createdBefore: opts.createdBefore,
                 limit,
@@ -219,7 +222,7 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
 
                 const targetStep = opts.mode === 'first-step'
                     ? stepOrder[0]
-                    : stepOrder.find(n => statusByName.get(n) === 'failed');
+                    : stepOrder.find(n => statusByName.get(n) === status);
 
                 if (!targetStep) {
                     result.skipped++;

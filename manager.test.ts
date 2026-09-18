@@ -473,6 +473,26 @@ describe('retryFailedWorkflows', () => {
         return workflowId;
     }
 
+    async function createAbortedWorkflow(name = 'test-workflow', stepStatuses: Record<string, StepStatus> = {}) {
+        const { workflowId } = await storage.scheduleWorkflowWithSteps(
+            name,
+            {},
+            [
+                { name: 'step1', data: {} },
+                { name: 'step2', data: {} },
+                { name: 'step3', data: {} }
+            ]
+        );
+        await storage.updateWorkflowStatus(workflowId, 'aborted');
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        for (const step of steps) {
+            await storage.updateStepStatus(step.id, stepStatuses[step.stepName] ?? 'completed');
+        }
+
+        return workflowId;
+    }
+
     it('should throw when the workflow definition is not registered', async () => {
         await expect(manager.retryFailedWorkflows({ name: 'unknown', mode: 'failed-step' }))
             .rejects.toThrow("Workflow definition 'unknown' not found");
@@ -613,5 +633,70 @@ describe('retryFailedWorkflows', () => {
         expect(result.resumed).toBe(101);
         expect(result.skipped).toBe(0);
         expect(result.failures).toHaveLength(0);
+    });
+
+    it('should retry only aborted workflows when status is aborted', async () => {
+        await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+        await createAbortedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'aborted',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            status: 'aborted'
+        });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+    });
+
+    it('should resume aborted workflows from the aborted step in failed-step mode', async () => {
+        const workflowId = await createAbortedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'aborted',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step',
+            status: 'aborted'
+        });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
+
+        const steps = await storage.getWorkflowSteps(workflowId);
+        expect(steps.find(s => s.stepName === 'step1')!.status).toBe('completed');
+        expect(steps.find(s => s.stepName === 'step2')!.status).toBe('pending');
+        expect(steps.find(s => s.stepName === 'step3')!.status).toBe('pending');
+
+        const wf = await storage.getWorkflowInstance(workflowId);
+        expect(wf!.status).toBe('pending');
+    });
+
+    it('should default to failed status when status is not provided', async () => {
+        await createFailedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'failed',
+            step3: 'completed'
+        });
+        await createAbortedWorkflow('test-workflow', {
+            step1: 'completed',
+            step2: 'aborted',
+            step3: 'completed'
+        });
+
+        const result = await manager.retryFailedWorkflows({
+            name: 'test-workflow',
+            mode: 'failed-step'
+        });
+
+        expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
     });
 });
