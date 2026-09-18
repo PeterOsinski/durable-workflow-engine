@@ -165,12 +165,10 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         // Clear any wait state
         await this.storage.deleteWaitState(workflowId);
 
-        // Reset workflow status to running (use direct storage update for administrative reset)
-        await this.storage.updateWorkflowStatus(workflowId, 'running');
+        // Reset workflow status to pending (use direct storage update for administrative reset)
+        // so the worker picks it up through the normal rate-limited pullPendingWorkflows path.
+        await this.storage.updateWorkflowStatus(workflowId, 'pending');
         await this.storage.updateWorkflowStatusMessage(workflowId, undefined); // Clear any error messages
-
-        // Expire the workflow lease so it gets picked up by the normal processing loop
-        await this.storage.extendWorkflowLease(workflowId, new Date(Date.now() - 1000));
 
         this.deps.logger.info("Workflow resumed from step", { workflowId, stepName, stepsReset: stepsToReset });
 

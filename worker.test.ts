@@ -452,9 +452,9 @@ describe('WorkflowManager - Resume From Step', () => {
         expect(resetStep2?.status).toBe('pending');
         expect(resetStep3?.status).toBe('pending');
 
-        // Workflow should be running again
+        // Workflow should be queued (pending) again so the worker picks it up rate-limited
         wf = storage.getWorkflows()[0];
-        expect(wf.status).toBe('running');
+        expect(wf.status).toBe('pending');
     });
 });
 

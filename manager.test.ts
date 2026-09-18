@@ -500,7 +500,7 @@ describe('retryFailedWorkflows', () => {
         expect(steps.find(s => s.stepName === 'step3')!.status).toBe('pending');
 
         const wf = await storage.getWorkflowInstance(workflowId);
-        expect(wf!.status).toBe('running');
+        expect(wf!.status).toBe('pending');
     });
 
     it('should resume from the first step in first-step mode', async () => {
