@@ -172,9 +172,11 @@ export function createIndexes(): string {
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_trace_id ON workflow_instances(trace_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_instances_priority ON workflow_instances(priority DESC, created_at);
         CREATE INDEX IF NOT EXISTS idx_workflow_queue_fetch ON workflow_instances(name, priority DESC, created_at ASC) WHERE status IN ('pending', 'running', 'retry');
+        CREATE INDEX IF NOT EXISTS idx_workflow_instances_created_name_status ON workflow_instances(created_at, name, status);
         CREATE INDEX IF NOT EXISTS idx_step_instances_workflow_id ON step_instances(workflow_id);
         CREATE INDEX IF NOT EXISTS idx_step_instances_status ON step_instances(status);
         CREATE INDEX IF NOT EXISTS idx_step_instances_order_index ON step_instances(order_index);
+        CREATE INDEX IF NOT EXISTS idx_step_instances_pending ON step_instances(workflow_id, order_index) WHERE status IN ('pending', 'retry');
         CREATE INDEX IF NOT EXISTS idx_workflow_groups_waiting_workflow ON workflow_groups(waiting_workflow_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_group ON workflow_group_members(group_id);
         CREATE INDEX IF NOT EXISTS idx_workflow_group_members_workflow ON workflow_group_members(workflow_id);
