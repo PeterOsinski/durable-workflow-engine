@@ -790,7 +790,11 @@ export class WorkflowWorker {
                         if (error instanceof WorkflowSuspendedError) {
                             throw error; // Re-throw suspension to properly suspend the workflow
                         }
-                        this.logger.error("Error while processing step", { error })
+                        this.logger.error("Error while processing step", {
+                            stepName: step.stepName,
+                            error: (error as Error).message,
+                            stack: (error as Error).stack,
+                        })
                         // If a step fails, mark workflow as failed, abort remaining steps, and stop processing
                         workflowFailed = true;
                         await this.storage.abortRemainingSteps(wf.id);
