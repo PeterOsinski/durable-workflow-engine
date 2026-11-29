@@ -83,10 +83,13 @@ export class ExternalApiWaitHandler implements WaitHandler<'external-api'> {
                     waitId: wait.waitId,
                     result
                 });
-                // Mark wait state as completed
+                // Mark wait state as completed. Persist the wrapper, not the bare
+                // `ExternalApiResult`: `WorkflowWorker.waitFor` reads this column back and treats
+                // it as a `WaitResultWrapper`, so a raw payload here made `waited.result`
+                // undefined and any workflow touching it crash (scraper-run, 2026-11-27).
                 await this.storage.updateWaitState(wait.workflowId, {
                     status: 'completed',
-                    result,
+                    result: { timeout: false, result },
                     completedAt: new Date()
                 });
             }

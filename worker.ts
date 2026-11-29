@@ -9,7 +9,7 @@ import { WorkflowLogWriter, WorkflowLogEntry } from './log-writer';
 import { WorkflowStepLogger } from './log-writer/workflow-step-logger';
 import { MetricsCollector, NoopMetricsCollector } from '../utils/workflow-metrics';
 import { WorkflowSuspendedError } from './workflow-errors';
-import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper, WorkflowGroupResult } from './wait-registry';
+import { WaitOptionsForType, WaitResult, WaitType, WaitHandlerContext, waitRegistry, WaitResultWrapper, WorkflowGroupResult, isWaitResultWrapper } from './wait-registry';
 import { WorkflowGroupWaitHandler } from './wait-handlers/workflow-group-handler';
 import { TimeDelayWaitHandler } from './wait-handlers/time-delay-handler';
 import { ExternalApiWaitHandler } from './wait-handlers/external-api-wait-handler';
@@ -1057,7 +1057,13 @@ export class WorkflowWorker {
                 }
                 if (waitState?.status === 'completed' && waitState.result) {
                     logger.info('wait completed, returning results', { callId: id, type: type })
-                    const wr = waitState.result as { timeout?: boolean; result?: unknown };
+                    // Rows written before the handlers agreed on the shape hold a bare payload
+                    // (`ExternalApiResult` and friends) instead of a `WaitResultWrapper`; wrap
+                    // those on read so a workflow resumed from an old row still gets a result.
+                    const wrapper: WaitResultWrapper<T> = isWaitResultWrapper(waitState.result)
+                        ? waitState.result as WaitResultWrapper<T>
+                        : { timeout: false, result: waitState.result as WaitResult<T> };
+                    const wr = wrapper as { timeout?: boolean; result?: unknown };
                     const groupLogData = extractGroupLogData(type, wr.timeout ? null : wr.result);
                     this.logWorkflowEvent(workflowId, wfInstance.name, {
                         stepId: step.id,
@@ -1073,7 +1079,7 @@ export class WorkflowWorker {
                             ...groupLogData,
                         },
                     });
-                    return waitState.result as WaitResultWrapper<T>;
+                    return wrapper;
                 }
 
                 // Import waitRegistry here to avoid circular dependencies
