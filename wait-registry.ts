@@ -25,6 +25,24 @@ export interface WaitHandlerContext {
     logger?: Logger
 }
 
+/**
+ * True when a value is a `WaitResultWrapper` rather than a bare handler payload.
+ *
+ * `wait_states.result` is shared by every writer - the handlers, `WaitMonitor` and
+ * `WorkflowWorker` - and they have not always agreed on the shape: the external-api handler
+ * used to persist the raw `ExternalApiResult`, which has neither a `timeout` nor a `result`
+ * key, and a workflow reading that row back crashed on `waited.result.error`. Use this guard
+ * whenever a value read out of storage is about to be treated as a wrapper.
+ */
+export function isWaitResultWrapper(value: unknown): value is WaitResultWrapper<WaitType> {
+    if (typeof value !== 'object' || value === null) return false;
+    const candidate = value as { timeout?: unknown; result?: unknown; timeoutAt?: unknown };
+    // `WorkflowGroupResult` carries a `timeout` boolean of its own, so match the wrapper's
+    // exact discriminants instead of just looking for the key.
+    return (candidate.timeout === true && 'timeoutAt' in candidate)
+        || (candidate.timeout === false && 'result' in candidate);
+}
+
 export interface WaitOptions<T = Record<string, unknown>> {
     timeoutSeconds?: number;
     customData?: T;
