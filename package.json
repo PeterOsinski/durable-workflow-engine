@@ -17,13 +17,13 @@
     "idempotency",
     "typescript"
   ],
-  "homepage": "https://github.com/posinsk/durable-workflow-engine#readme",
+  "homepage": "https://github.com/PeterOsinski/durable-workflow-engine#readme",
   "bugs": {
-    "url": "https://github.com/posinsk/durable-workflow-engine/issues"
+    "url": "https://github.com/PeterOsinski/durable-workflow-engine/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/posinsk/durable-workflow-engine.git"
+    "url": "git+https://github.com/PeterOsinski/durable-workflow-engine.git"
   },
   "engines": {
     "node": ">=20"
@@ -43,7 +43,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

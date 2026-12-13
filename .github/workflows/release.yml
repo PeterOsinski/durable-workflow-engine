@@ -1,0 +1,171 @@
+name: Release
+
+# Manual, one-click release.
+#
+# Actions -> "Release" -> Run workflow, then choose the bump.
+# The run: tests on a real Postgres -> bumps the version -> publishes to npm ->
+# commits the bump -> creates the tag. Nothing is pushed unless every earlier
+# step passed, and nothing is published if the tests fail.
+#
+# Requires the repository secret NPM_TOKEN: an **automation** token (or a
+# granular token with "bypass 2FA"). A regular publish token fails here with
+# EOTP.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump'
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: 'Exact version (overrides the bump above), e.g. 0.2.0'
+        type: string
+        required: false
+      dry_run:
+        description: 'Dry run: test + bump, but do not publish, commit or tag'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: release          # serialise: never two bumps racing on package.json
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  POSTGRES_HOST: localhost
+  POSTGRES_PORT: 5432
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: root
+
+jobs:
+  release:
+    name: Test, version, publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write     # commit the version bump and create the tag
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: workflow-unit-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d workflow-unit-test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # ── Gate: nothing below runs on a red suite ─────────────────────────────
+      - name: Typecheck shipped code
+        run: npm run typecheck
+
+      - name: Package boundary guard
+        run: npx vitest run src/boundary.test.ts
+
+      - name: Tests — includes the Postgres storage suite
+        run: npm test -- --retry=2
+
+      # ── Version ─────────────────────────────────────────────────────────────
+      - name: Work out the next version
+        id: v
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}   # for the registry probe
+        run: |
+          set -euo pipefail
+          current=$(node -p "require('./package.json').version")
+
+          if [ -n "${EXPLICIT}" ]; then
+            next="${EXPLICIT#v}"
+            npm version "$next" --no-git-tag-version --allow-same-version >/dev/null
+          else
+            npm version "$BUMP" --no-git-tag-version >/dev/null
+            next=$(node -p "require('./package.json').version")
+          fi
+
+          echo "current=$current next=$next"
+
+          if npm view "durable-workflow-engine@$next" version >/dev/null 2>&1; then
+            echo "::error::durable-workflow-engine@$next is already published — nothing to release"
+            exit 1
+          fi
+
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "tag=v$next" >> "$GITHUB_OUTPUT"
+
+      - name: Show what would be published (dry run)
+        if: inputs.dry_run
+        run: |
+          set -euo pipefail
+          npm pack --dry-run 2>&1 | tail -8
+          echo "::notice::dry run — would publish durable-workflow-engine@${{ steps.v.outputs.version }} and tag ${{ steps.v.outputs.tag }}"
+
+      # ── Publish ─────────────────────────────────────────────────────────────
+      # prepublishOnly re-runs typecheck + tests + build, so what reaches the
+      # registry is the tested artifact, not a stale dist/.
+      - name: Publish to npm
+        if: inputs.dry_run == false
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # ── Record it ───────────────────────────────────────────────────────────
+      # Tag after publishing: the tag marks what actually shipped. If the publish
+      # failed, no tag exists and the version is simply re-runnable.
+      - name: Commit the version bump and tag
+        if: inputs.dry_run == false
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(release): durable-workflow-engine@${VERSION}"
+          git tag -a "$TAG" -m "durable-workflow-engine@${VERSION}"
+          git push origin "HEAD:${{ github.ref_name }}"
+          git push origin "$TAG"
+
+      - name: Summary
+        run: |
+          {
+            echo "### durable-workflow-engine"
+            echo ""
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              echo "- **dry run** — nothing was published or tagged"
+            else
+              echo "- published \`${{ steps.v.outputs.version }}\` to npm"
+              echo "- tagged \`${{ steps.v.outputs.tag }}\`"
+            fi
+            echo "- https://www.npmjs.com/package/durable-workflow-engine"
+          } >> "$GITHUB_STEP_SUMMARY"

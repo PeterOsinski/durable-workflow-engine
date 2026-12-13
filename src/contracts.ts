@@ -3,8 +3,8 @@
  *
  * The engine must not depend on any hosting application's code. Everything it
  * needs from the outside world is declared here as an interface, and supplied
- * through dependency injection. A host (ai-core, or anything else) passes its
- * own implementations; they only have to satisfy these shapes structurally.
+ * through dependency injection. A host application passes its own
+ * implementations; they only have to satisfy these shapes structurally.
  *
  * Keep this file free of imports from outside the engine.
  */

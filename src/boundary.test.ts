@@ -1,8 +1,8 @@
 /**
  * Package-boundary guard.
  *
- * The engine is extracted from ai-core specifically so that it cannot depend on
- * its host. Interfaces alone do not guarantee that — this test does. It fails
+ * The engine is extracted from its original host specifically so that it cannot
+ * depend on it. Interfaces alone do not guarantee that — this test does. It fails
  * the build the moment anything in `src/` reaches outside the package, so a
  * future `llmCallContext`-style leak becomes a red test instead of a slow drift.
  *
@@ -64,7 +64,7 @@ describe('package boundary', () => {
                     continue;
                 }
 
-                // Path-aliased import (`@/...`) is an ai-core convention; it has no meaning here.
+                // Path-aliased import (`@/...`) is a host-application convention; it has no meaning here.
                 if (spec.startsWith('@/')) {
                     violations.push(`${relative(PKG_ROOT, file)} -> ${spec} (host path alias)`);
                     continue;
