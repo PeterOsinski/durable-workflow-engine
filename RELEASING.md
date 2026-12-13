@@ -1,23 +1,25 @@
 # Releasing
 
-Publishing uses **trusted publishing (OIDC)**. There is no npm token in this
-repository, no `NPM_TOKEN` secret, and nothing to rotate. npm verifies that the
-publish comes from this repository's `release.yml` workflow.
+Publishing uses **trusted publishing (OIDC)**: npm verifies that the publish
+comes from this repository's `release.yml` workflow, so there is normally no npm
+token anywhere and nothing to rotate.
+
+The workflow still honours an `NPM_TOKEN` secret if one is set, because the
+**first** version needs it — see below. Delete the secret once the Trusted
+Publisher is configured.
 
 ## One-time setup (per package)
 
 npm only allows a Trusted Publisher to be attached to a package that already
 exists, so the very first version is published by hand.
 
-1. **Publish the first version from your machine.**
+1. **Publish the first version** — either way works:
 
-   ```bash
-   npm login          # interactive, 2FA
-   npm ci
-   npm publish        # prepublishOnly runs typecheck + the full suite + build
-   ```
-
-   You will be prompted for a one-time password. No token is created.
+   - *From CI*: add an `NPM_TOKEN` secret (an **automation** token, which may
+     publish directly until roughly January 2027), then run the **Release**
+     workflow with `version: 0.1.0`. Delete the secret afterwards.
+   - *From your machine*: `npm login`, then `npm ci && npm publish`. You will be
+     prompted for a one-time password, and no token is ever created.
 
 2. **Attach the Trusted Publisher.** npmjs.com → the package → **Settings** →
    **Trusted Publisher** → GitHub Actions, with exactly:
