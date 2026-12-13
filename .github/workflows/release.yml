@@ -150,11 +150,25 @@ jobs:
           set -euo pipefail
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # The first release publishes the version already in package.json, so there
+          # is nothing to commit — but the tag must still be created. `git commit`
+          # would exit non-zero here and fail the run *after* a successful publish.
           git add package.json package-lock.json
-          git commit -m "chore(release): durable-workflow-engine@${VERSION}"
-          git tag -a "$TAG" -m "durable-workflow-engine@${VERSION}"
-          git push origin "HEAD:${{ github.ref_name }}"
-          git push origin "$TAG"
+          if git diff --cached --quiet; then
+            echo "version unchanged ($VERSION) — no bump commit needed"
+          else
+            git commit -m "chore(release): durable-workflow-engine@${VERSION}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
+
+          # Re-runs must not die on an existing tag.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag $TAG already exists — nothing to do"
+          else
+            git tag -a "$TAG" -m "durable-workflow-engine@${VERSION}"
+            git push origin "$TAG"
+          fi
 
       - name: Summary
         run: |
