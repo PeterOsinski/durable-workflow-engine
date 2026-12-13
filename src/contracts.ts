@@ -168,6 +168,38 @@ export type HttpClientDeps = { httpClient: HttpClient };
 export type WorkflowDeps = LoggerDeps & HttpClientDeps;
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Database
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Minimal structural view of a query result.
+ */
+export interface DbQueryResult<R = any> {
+    rows: R[];
+    rowCount?: number | null;
+}
+
+/**
+ * Minimal structural view of a pooled connection client.
+ */
+export interface DbPoolClient {
+    query<R = any>(text: string, params?: any[]): Promise<DbQueryResult<R>>;
+    release(err?: Error | boolean): void;
+}
+
+/**
+ * Minimal structural view of a connection pool (a `pg.Pool` satisfies this).
+ *
+ * The engine does not depend on `pg`: it only ever calls `query` and `connect`.
+ * Declaring the port here keeps the driver — and its version — a decision of the
+ * host application, and keeps this package free of runtime dependencies.
+ */
+export interface DbPool {
+    query<R = any>(text: string, params?: any[]): Promise<DbQueryResult<R>>;
+    connect(): Promise<DbPoolClient>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Step execution context
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -1,5 +1,4 @@
-import { Pool } from 'pg';
-import { ILogger, NoopLogger } from '../../contracts';
+import { DbPool, ILogger, NoopLogger } from '../../contracts';
 import { WorkflowLogEntry, WorkflowLogQueryStore } from '../../log-writer';
 import { generateSchemaSQL } from './schema';
 
@@ -7,7 +6,7 @@ export class PsqlWorkflowLogStorage implements WorkflowLogQueryStore {
     private initialized = false;
 
     constructor(
-        private pool: Pool,
+        private pool: DbPool,
         private logger: ILogger = new NoopLogger()
     ) {}
 

@@ -52,5 +52,8 @@ export type {
     HttpClientDeps,
     WorkflowDeps,
     StepExecutionContext,
+    DbPool,
+    DbPoolClient,
+    DbQueryResult,
 } from './contracts';
 export { NoopLogger, MemoryLogger, noopLogger, NoopMetricsCollector, stepExecutionContext } from './contracts';

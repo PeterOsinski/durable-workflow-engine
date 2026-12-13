@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BatchedLogWriter } from './batched-log-writer';
+import { BatchedLogWriter, type PersistFunction } from './batched-log-writer';
 import { WorkflowLogEntry } from '../log-writer';
 import { CleanupFunction } from '../log-writer';
 
@@ -17,12 +17,12 @@ function makeEntry(overrides: Partial<WorkflowLogEntry> = {}): WorkflowLogEntry 
 }
 
 describe('BatchedLogWriter', () => {
-    let persistFn: ReturnType<typeof vi.fn>;
+    let persistFn: ReturnType<typeof vi.fn<PersistFunction>>;
     let writer: BatchedLogWriter;
 
     beforeEach(() => {
         vi.useFakeTimers();
-        persistFn = vi.fn().mockResolvedValue(undefined);
+        persistFn = vi.fn<PersistFunction>().mockResolvedValue(undefined);
     });
 
     afterEach(() => {

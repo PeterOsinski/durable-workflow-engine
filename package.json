@@ -1,7 +1,7 @@
 {
   "name": "@tendify/workflow-engine",
   "version": "0.1.0",
-  "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume, audit logs.",
+  "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume and audit logs. Host services are injected through interfaces.",
   "license": "ISC",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -23,21 +23,49 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "build:watch": "tsc -p tsconfig.build.json --watch",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "test": "LOGGER_SILENT=1 vitest run",
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build",
     "prepare": "tsc -p tsconfig.build.json"
   },
   "peerDependencies": {
     "zod": "^4.0.0"
   },
-  "dependencies": {
-    "pg": "^8.16.3"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@types/node": "^24.10.1",
     "@types/pg": "^8.15.6",
+    "pg": "^8.16.3",
     "typescript": "^5.9.3",
     "vitest": "^4.0.15",
     "zod": "^4.1.13"
+  },
+  "keywords": [
+    "workflow",
+    "workflow-engine",
+    "orchestration",
+    "durable-execution",
+    "job-queue",
+    "saga",
+    "postgres",
+    "state-machine",
+    "retry",
+    "idempotency",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TrustPath-ai/ai-core.git",
+    "directory": "packages/workflow-engine"
+  },
+  "homepage": "https://github.com/TrustPath-ai/ai-core/tree/main/packages/workflow-engine#readme",
+  "bugs": {
+    "url": "https://github.com/TrustPath-ai/ai-core/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

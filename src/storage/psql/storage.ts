@@ -1,15 +1,14 @@
-import { Pool, PoolClient } from 'pg';
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
 import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '../../wait-registry';
 import { WorkflowHelper } from '../../workflow-helper';
-import { ILogger, NoopLogger } from '../../contracts';
+import { DbPool, DbPoolClient, ILogger, NoopLogger } from '../../contracts';
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
 
-    constructor(private pool: Pool, private logger: ILogger = new NoopLogger()) { }
+    constructor(private pool: DbPool, private logger: ILogger = new NoopLogger()) { }
 
     /**
      * Initialize the storage by creating necessary tables and indexes
@@ -48,7 +47,7 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
         }
     }
 
-    private async executeTransaction<T>(callback: (client: PoolClient) => Promise<T>): Promise<T> {
+    private async executeTransaction<T>(callback: (client: DbPoolClient) => Promise<T>): Promise<T> {
         const client = await this.pool.connect();
         try {
             await client.query('BEGIN');
