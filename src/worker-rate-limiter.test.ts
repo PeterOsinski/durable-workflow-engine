@@ -5,9 +5,8 @@ import { WorkflowWorker } from './worker';
 import { Workflow } from './workflow';
 import { BasicWorkflowData } from "./workflow-data";
 import { MockWorkflowStorage } from './storage/mock/mock';
-import { ILogger, MemoryLogger } from './contracts';
+import { HttpClient, ILogger, MemoryLogger } from './contracts';
 import { InMemoryRateLimiter, WorkflowRateLimits } from './rate-limiter';
-import { HttpClient, MemoryLogger } from './contracts';
 
 // Test registry for our workflows
 type TestRegistry = {
