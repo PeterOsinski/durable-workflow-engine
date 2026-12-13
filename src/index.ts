@@ -1,5 +1,5 @@
 /**
- * @tendify/workflow-engine — public API.
+ * durable-workflow-engine — public API.
  *
  * Everything the engine needs from a host is declared as an interface in
  * `./contracts` and injected; the engine imports nothing from outside this

@@ -25,7 +25,7 @@ export function createMockStepContext<T, D, Registry extends BaseRegistry = Base
     let currentData = options.initialData;
 
     // Silent logger by default. No test-runner dependency here on purpose:
-    // this module ships as `@tendify/workflow-engine/testing` and must stay
+    // this module ships as `durable-workflow-engine/testing` and must stay
     // importable outside a vitest process.
     const mockLogger: LoggerDeps = options.logger ?? { logger: new NoopLogger() };
 

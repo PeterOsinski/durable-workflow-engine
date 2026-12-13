@@ -1,4 +1,4 @@
-# @tendify/workflow-engine
+# durable-workflow-engine
 
 Durable, Postgres-backed workflow engine. Define multi-step workflows as plain
 TypeScript, run them in a worker, and get retries, leases, heartbeats, waits,
@@ -18,7 +18,7 @@ pause/resume, abort and audit logs without writing a state machine yourself.
 ## Install
 
 ```bash
-npm install @tendify/workflow-engine zod
+npm install durable-workflow-engine zod
 npm install pg          # only if you use the Postgres storage
 ```
 
@@ -42,7 +42,7 @@ import { z } from 'zod';
 import {
     BasicWorkflowData, CreateWorkflow, PsqlWorkflowStorage, WorkflowManager, WorkflowWorker,
     NoopLogger, NoopMetricsCollector, type Workflow, type ILogger,
-} from '@tendify/workflow-engine';
+} from 'durable-workflow-engine';
 import { Pool } from 'pg';
 
 // 1. Describe your workflow data with zod.
@@ -154,7 +154,7 @@ Each step receives a context:
 ## Testing
 
 ```ts
-import { createMockStepContext } from '@tendify/workflow-engine/testing';
+import { createMockStepContext } from 'durable-workflow-engine/testing';
 ```
 
 `createMockStepContext` gives you a step context with captured data changes,
@@ -180,8 +180,8 @@ application at it.
 
 | Entry point | Contents |
 |---|---|
-| `@tendify/workflow-engine` | everything public |
-| `@tendify/workflow-engine/testing` | `createMockStepContext`, test helpers |
+| `durable-workflow-engine` | everything public |
+| `durable-workflow-engine/testing` | `createMockStepContext`, test helpers |
 
 Deep imports are blocked by the package `exports` map on purpose: the boundary
 is what keeps this engine reusable.

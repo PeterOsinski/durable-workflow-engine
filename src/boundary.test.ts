@@ -85,7 +85,7 @@ describe('package boundary', () => {
     it('does not import its own public entry point from inside src', () => {
         const violations = files.filter(file => {
             const source = readFileSync(file, 'utf8');
-            return source.includes("from '@tendify/workflow-engine");
+            return source.includes("from 'durable-workflow-engine");
         }).map(f => relative(PKG_ROOT, f));
 
         expect(violations).toEqual([]);

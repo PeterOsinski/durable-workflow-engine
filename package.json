@@ -1,8 +1,33 @@
 {
-  "name": "@tendify/workflow-engine",
+  "name": "durable-workflow-engine",
   "version": "0.1.0",
   "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume and audit logs. Host services are injected through interfaces.",
   "license": "ISC",
+  "author": "Piotr Osinski",
+  "keywords": [
+    "workflow",
+    "workflow-engine",
+    "orchestration",
+    "durable-execution",
+    "job-queue",
+    "saga",
+    "postgres",
+    "state-machine",
+    "retry",
+    "idempotency",
+    "typescript"
+  ],
+  "homepage": "https://github.com/posinsk/durable-workflow-engine#readme",
+  "bugs": {
+    "url": "https://github.com/posinsk/durable-workflow-engine/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/posinsk/durable-workflow-engine.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -39,33 +64,5 @@
     "typescript": "^5.9.3",
     "vitest": "^4.0.15",
     "zod": "^4.1.13"
-  },
-  "keywords": [
-    "workflow",
-    "workflow-engine",
-    "orchestration",
-    "durable-execution",
-    "job-queue",
-    "saga",
-    "postgres",
-    "state-machine",
-    "retry",
-    "idempotency",
-    "typescript"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/TrustPath-ai/ai-core.git",
-    "directory": "packages/workflow-engine"
-  },
-  "homepage": "https://github.com/TrustPath-ai/ai-core/tree/main/packages/workflow-engine#readme",
-  "bugs": {
-    "url": "https://github.com/TrustPath-ai/ai-core/issues"
-  },
-  "engines": {
-    "node": ">=20"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }
