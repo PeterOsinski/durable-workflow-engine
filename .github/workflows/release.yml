@@ -145,6 +145,15 @@ jobs:
       # is used instead — that is only needed for the very first version, before a
       # Trusted Publisher can be attached to the (not yet existing) package.
       # Absent secret, absent .npmrc: nothing breaks the OIDC exchange.
+      # Node 22 bundles npm 10, which has no OIDC code path at all — it falls
+      # straight through to ENEEDAUTH even when the Trusted Publisher is correct.
+      # Trusted publishing needs npm >= 11.5.1 (and Node >= 22.14).
+      - name: Upgrade npm for trusted publishing
+        if: inputs.dry_run == false
+        run: |
+          npm install -g npm@12
+          npm --version
+
       - name: Configure npm auth
         if: inputs.dry_run == false
         env:

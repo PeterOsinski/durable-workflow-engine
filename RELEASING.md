@@ -83,7 +83,8 @@ The published package has **no dependencies**, so consumers are unaffected.
 
 | Symptom | Cause |
 |---|---|
-| `E404` / `ENEEDAUTH` on publish | Trusted Publisher not configured, or the workflow filename does not match `release.yml` |
+| `ENEEDAUTH` on publish | The npm CLI is too old to speak OIDC. Needs npm >= 11.5.1 — Node 22 bundles npm 10, so the workflow upgrades npm first |
+| `E404` on publish | Trusted Publisher not configured, or the workflow filename does not match `release.yml` |
 | Version already published | The guard fired. Bump instead of re-releasing |
 | Tests fail | Fix on `main`; nothing was published |
 | Push rejected on the bump commit | `main` is protected. Either allow the bot to push, or publish without the commit |
