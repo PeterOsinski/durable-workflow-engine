@@ -276,8 +276,10 @@ export class WorkflowWorker {
             }
         }
 
-        // Refresh cached paused names (once per loop iteration, every 1 second max)
-        await this.refreshPausedWorkflowNames();
+        // Pause state must be authoritative before claiming new work. The debounced
+        // refresh below can be up to pausedNamesRefreshMs stale, which lets a workflow
+        // start after its type was paused.
+        await this.refreshPausedWorkflowNames(true);
 
         // Find workflow types that have available capacity for new workflows
         const availableTypes = this.getWorkflowTypesWithCapacity()
@@ -414,8 +416,8 @@ export class WorkflowWorker {
             }
         }
 
-        // Refresh cached paused names
-        await this.refreshPausedWorkflowNames();
+        // Pause state must be authoritative before claiming new work (see above).
+        await this.refreshPausedWorkflowNames(true);
 
         // Compute allowed workflow names: all registered minus paused
         const allNames = this.manager.getRegisteredWorkflowNames();
@@ -473,8 +475,8 @@ export class WorkflowWorker {
             throw new Error(`Workflow ${workflowId} not found`);
         }
 
-        // Check if workflow name is paused (cached)
-        await this.refreshPausedWorkflowNames();
+        // A manual start must never rely on a stale pause cache.
+        await this.refreshPausedWorkflowNames(true);
         if (this.isWorkflowNamePausedCached(wf.name)) {
             throw new Error(`Workflow '${wf.name}' is paused`);
         }

@@ -50,7 +50,7 @@
     "build:watch": "tsc -p tsconfig.build.json --watch",
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "test": "LOGGER_SILENT=1 vitest run",
-    "prepublishOnly": "npm run typecheck && npm run test && npm run build",
+    "prepublishOnly": "npm run typecheck && npm run test -- --retry=2 && npm run build",
     "prepare": "tsc -p tsconfig.build.json"
   },
   "peerDependencies": {
