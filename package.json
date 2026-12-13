@@ -1,6 +1,6 @@
 {
   "name": "durable-workflow-engine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume and audit logs. Host services are injected through interfaces.",
   "license": "ISC",
   "author": "Piotr Osinski",
