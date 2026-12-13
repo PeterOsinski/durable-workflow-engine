@@ -118,14 +118,16 @@ export function CommandConsole({ view }: { view: View }) {
       const k = w.createdAt.slice(0, 10)
       map.set(k, (map.get(k) ?? 0) + 1)
     }
+    // Anchor to the end of the selected range, not to wall-clock "now": a live
+    // database can be months old, and a today-anchored window shows nothing.
     const out: { day: string; total: number }[] = []
     for (let i = 89; i >= 0; i--) {
-      const d = new Date(); d.setDate(d.getDate() - i)
+      const d = new Date(c.to); d.setDate(d.getDate() - i)
       const key = d.toISOString().slice(0, 10)
       out.push({ day: key, total: map.get(key) ?? 0 })
     }
     return out
-  }, [c.ds.workflows])
+  }, [c.ds.workflows, c.to])
 
   const spark = c.activity.slice(-20).map(d => d.completed + d.failed)
   const showRail = view !== 'dashboard'
