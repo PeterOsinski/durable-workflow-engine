@@ -17,8 +17,37 @@ It mirrors the two screens that matter operationally from ai-core's `apps/ui`:
 ```bash
 cd console
 npm install
-npm run dev          # http://localhost:5177
+npm run dev          # http://localhost:5177  (mock data)
 ```
+
+### Against the real database
+
+The console reads through a small read-only API (`server/index.mjs`). Point it at
+the same Postgres the worker writes to:
+
+```bash
+cd console
+DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
+npm run dev:live                                             # :5177, VITE_API_BASE=:5181
+```
+
+Without `VITE_API_BASE` the console falls back to the mock dataset, so the UI
+works with no database at all.
+
+The API is read-only by design and adapts to schema version — it selects only the
+columns that exist, because older databases predate additions such as
+`initial_data`. It serves:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/health` | database name + version |
+| `GET /api/bootstrap?from&to&limit&status&name` | workflows, their steps/logs, server-side stats and daily activity; also returns the database's own `{min,max}` data range |
+| `GET /api/workflows/:id` | one workflow with its steps and logs |
+| `GET /api/trace/:traceId` | every workflow sharing a trace, with steps |
+
+In live mode the date range initialises to the **last 30 days of data in that
+database**, not of wall-clock time — a database whose newest row is months old
+still opens on a populated screen.
 
 Three layout variants are mounted side by side and switch with query params:
 
@@ -38,14 +67,17 @@ npm run shots        # writes console/shots/*.png via Playwright
 
 ## Data
 
-Out of the box the console renders a deterministic mock dataset (`src/lib/mock.ts`)
-whose shapes are the engine's own `WorkflowInstance`, `StepInstance` and
-`WorkflowLogEntry` types — no database required, and screenshots are stable.
+`src/lib/store.tsx` is the only data layer; the UI never talks to HTTP directly.
 
-`src/lib/api.ts` is the seam for a live backend: set `VITE_API_BASE` and implement
-the four read endpoints described there. The engine already exposes the reads:
-`listWorkflows`, `getWorkflowInstancesByTraceId`, `getStepInstances` and the log
-query store.
+- **mock** (`VITE_API_BASE` unset): a deterministic dataset from `src/lib/mock.ts`,
+  shaped exactly like the engine's `WorkflowInstance` / `StepInstance` /
+  `WorkflowLogEntry`. No database, stable screenshots.
+- **live** (`VITE_API_BASE` set): `GET /api/bootstrap` on range/filter changes,
+  `GET /api/workflows/:id` when a run is opened, `GET /api/trace/:traceId` for the
+  trace view. Responses are cached per workflow, so switching runs is instant
+  after the first load.
+
+Both modes feed the same UI; the header shows which one is active (`live` / `mock`).
 
 ## Design notes
 

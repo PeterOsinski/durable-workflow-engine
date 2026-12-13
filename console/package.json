@@ -8,7 +8,10 @@
     "dev": "vite --port 5177 --strictPort",
     "build": "vite build",
     "preview": "vite preview --port 5178 --strictPort",
-    "shots": "node scripts/shoot.mjs"
+    "shots": "node scripts/shoot.mjs",
+    "api": "node server/index.mjs",
+    "dev:live": "VITE_API_BASE=http://localhost:5181 vite --port 5177 --strictPort",
+    "shots:live": "VITE_API_BASE=http://localhost:5181 vite build && node scripts/shoot.mjs"
   },
   "dependencies": {
     "@carbon/react": "^1.83.0",
@@ -20,7 +23,8 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^2.15.4",
-    "tailwind-merge": "^3.3.1"
+    "tailwind-merge": "^3.3.1",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.13",

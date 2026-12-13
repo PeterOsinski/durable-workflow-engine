@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { cn } from '../lib/cn'
 import { durationOf, priorityLabel, type StepInstance, type WorkflowInstance, type WorkflowLogEntry, type WorkflowStatus } from '../lib/types'
 import { fmtDate, fmtDateShort, formatDuration } from '../lib/format'
@@ -20,6 +20,12 @@ export function DateRange({
 }) {
   const [f, setF] = useState(from)
   const [t, setT] = useState(to)
+
+  // Live mode anchors the range to the database's own data window after the first
+  // fetch, so the inputs must follow the props rather than only seed from them.
+  useEffect(() => { setF(from) }, [from])
+  useEffect(() => { setT(to) }, [to])
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <div className="flex items-center gap-1 rounded-[var(--c-radius-sm)] border border-[var(--c-border)] bg-[var(--c-surface-2)] p-0.5">
@@ -327,6 +333,14 @@ export function TraceWaterfall({
 
 export function LogList({ logs, maxHeight = 260 }: { logs: WorkflowLogEntry[]; maxHeight?: number }) {
   const [open, setOpen] = useState<string | null>(null)
+  if (logs.length === 0) {
+    return (
+      <div className="px-4 py-4 text-[11.5px] muted">
+        No log rows for this workflow.
+        <span className="ml-1 faint">The engine writes these only when a WorkflowLogWriter is configured.</span>
+      </div>
+    )
+  }
   const levelColor: Record<string, string> = {
     error: 'var(--c-danger)', warn: 'var(--c-warn)', info: 'var(--c-info)', debug: 'var(--c-faint)',
   }

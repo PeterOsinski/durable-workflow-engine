@@ -1,8 +1,10 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { activitySeries, buildDataset, durationBuckets, HERO_WORKFLOW_ID } from './mock'
 import {
-  activitySeries, buildDataset, durationBuckets, HERO_WORKFLOW_ID,
-} from './mock'
-import { durationOf, type ActivityPoint, type Dataset, type StepInstance, type WorkflowInstance } from './types'
+  durationOf, type ActivityPoint, type Dataset, type StepInstance, type WorkflowInstance, type WorkflowLogEntry,
+} from './types'
+
+const API = import.meta.env.VITE_API_BASE as string | undefined
 
 export interface Stats {
   total: number
@@ -19,7 +21,7 @@ export interface Stats {
 function computeStats(ds: Dataset, from: Date, to: Date): Stats {
   const inRange = ds.workflows.filter(w => {
     const t = new Date(w.createdAt).getTime()
-    return t >= from.getTime() && t <= to.getTime()
+    return t >= from.getTime() && t <= to.getTime() + 86_400_000
   })
   const byStatus: Record<string, number> = {}
   for (const w of inRange) byStatus[w.status] = (byStatus[w.status] ?? 0) + 1
@@ -30,10 +32,9 @@ function computeStats(ds: Dataset, from: Date, to: Date): Stats {
   const finished = (byStatus.completed ?? 0) + (byStatus.failed ?? 0)
 
   const span = to.getTime() - from.getTime()
-  const prevFrom = new Date(from.getTime() - span)
   const prevTotal = ds.workflows.filter(w => {
     const t = new Date(w.createdAt).getTime()
-    return t >= prevFrom.getTime() && t < from.getTime()
+    return t >= from.getTime() - span && t < from.getTime()
   }).length
 
   return {
@@ -49,8 +50,22 @@ function computeStats(ds: Dataset, from: Date, to: Date): Stats {
   }
 }
 
-interface ConsoleState {
+interface LivePayload {
+  range: { min: string; max: string }
+  workflows: WorkflowInstance[]
+  steps: StepInstance[]
+  logs: WorkflowLogEntry[]
+  activity: ActivityPoint[]
+  stats: Stats
+}
+
+interface DetailPayload { workflow: WorkflowInstance; steps: StepInstance[]; logs: WorkflowLogEntry[] }
+
+export interface ConsoleState {
+  mode: 'mock' | 'live'
   ds: Dataset
+  loading: boolean
+  error?: string
   from: Date
   to: Date
   preset: string
@@ -65,64 +80,165 @@ interface ConsoleState {
   selected?: WorkflowInstance
   steps: StepInstance[]
   related: WorkflowInstance[]
-  logsOf: (id: string) => Dataset['logs']
+  logsOf: (id: string) => WorkflowLogEntry[]
   stepsOf: (id: string) => StepInstance[]
   name: string
-  statusFilter: string
   setName: (v: string) => void
+  statusFilter: string
   setStatus: (v: string) => void
 }
 
 const Ctx = createContext<ConsoleState | null>(null)
 
-const iso = (d: Date) => d.toISOString().slice(0, 10)
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${API}${path}`)
+  if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => '')}`.slice(0, 200))
+  return res.json() as Promise<T>
+}
 
 export function ConsoleProvider({ children }: { children: ReactNode }) {
-  const ds = useMemo(() => buildDataset(), [])
+  const live = Boolean(API)
+  const mockDs = useMemo(() => buildDataset(), [])
+
   const today = new Date()
   const [to, setTo] = useState<Date>(today)
   const [from, setFrom] = useState<Date>(() => {
     const d = new Date(today); d.setDate(d.getDate() - 29); return d
   })
   const [preset, setPresetId] = useState('30d')
-  const [selectedId, setSelectedId] = useState(HERO_WORKFLOW_ID)
   const [name, setName] = useState('')
   const [statusFilter, setStatus] = useState('all')
 
-  const workflows = useMemo(() => {
-    let xs = ds.workflows.filter(w => {
-      const t = new Date(w.createdAt).getTime()
-      return t >= from.getTime() && t <= to.getTime() + 86_400_000
-    })
-    if (name.trim()) {
-      const q = name.trim().toLowerCase()
-      xs = xs.filter(w => w.name.toLowerCase().includes(q) || (w.customId ?? '').toLowerCase().includes(q))
-    }
-    if (statusFilter !== 'all') xs = xs.filter(w => w.status === statusFilter)
-    return xs
-  }, [ds.workflows, from, to, name, statusFilter])
+  const [payload, setPayload] = useState<LivePayload | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+  const [details, setDetails] = useState<Record<string, DetailPayload>>({})
+  const [traces, setTraces] = useState<Record<string, WorkflowInstance[]>>({})
+  const [selectedId, setSelectedId] = useState(live ? '' : HERO_WORKFLOW_ID)
+  const rangeInitialised = useRef(false)
 
-  const stepsOf = (id: string) => ds.steps.filter(s => s.workflowId === id).sort((a, b) => a.orderIndex - b.orderIndex)
-  const logsOf = (id: string) => ds.logs.filter(l => l.workflowId === id)
+  // first load: ask the API for its data range, then anchor the range to it
+  useEffect(() => {
+    if (!live) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const p = await getJson<LivePayload>('/api/bootstrap?limit=200')
+        if (cancelled) return
+        setPayload(p)
+        if (!rangeInitialised.current && p.range?.max) {
+          const max = new Date(p.range.max)
+          const start = new Date(max.getTime() - 29 * 86_400_000)
+          rangeInitialised.current = true
+          setFrom(start); setTo(max); setPresetId('30d')
+        }
+        if (!selectedId && p.workflows.length) setSelectedId(p.workflows[0].id)
+      } catch (e) {
+        if (!cancelled) setError(String(e))
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live])
 
-  const selected = ds.workflows.find(w => w.id === selectedId)
-  const related = selected?.traceId
-    ? ds.workflows.filter(w => w.traceId === selected.traceId && w.id !== selected.id)
+  // range / filter changes
+  const firstRange = useRef(true)
+  useEffect(() => {
+    if (!live) return
+    if (firstRange.current && !rangeInitialised.current) { firstRange.current = false; return }
+    firstRange.current = false
+    let cancelled = false
+    const t = setTimeout(async () => {
+      setLoading(true); setError(undefined)
+      try {
+        const qs = new URLSearchParams({
+          from: from.toISOString(),
+          to: new Date(to.getTime() + (23 * 3600 + 59 * 60) * 1000).toISOString(),
+          limit: '300',
+        })
+        if (statusFilter !== 'all') qs.set('status', statusFilter)
+        if (name.trim()) qs.set('name', name.trim())
+        const p = await getJson<LivePayload>(`/api/bootstrap?${qs}`)
+        if (!cancelled) setPayload(p)
+      } catch (e) {
+        if (!cancelled) setError(String(e))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }, 250)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [live, from, to, statusFilter, name])
+
+  // detail + trace on selection
+  useEffect(() => {
+    if (!live || !selectedId) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        if (!details[selectedId]) {
+          const d = await getJson<DetailPayload>(`/api/workflows/${selectedId}`)
+          if (!cancelled) setDetails(prev => ({ ...prev, [selectedId]: d }))
+        }
+        const wf = details[selectedId]?.workflow ?? payload?.workflows.find(w => w.id === selectedId)
+        const traceId = wf?.traceId
+        if (traceId && !traces[traceId]) {
+          const t = await getJson<{ workflows: WorkflowInstance[] }>(`/api/trace/${traceId}`)
+          if (!cancelled) setTraces(prev => ({ ...prev, [traceId]: t.workflows }))
+        }
+      } catch {
+        /* a missing detail should not blank the page */
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, selectedId, payload])
+
+  const ds: Dataset = payload
+    ? { workflows: payload.workflows, steps: payload.steps, logs: payload.logs }
+    : mockDs
+
+  const workflows = live
+    ? (payload?.workflows ?? [])
+    : (() => {
+      let xs = mockDs.workflows.filter(w => {
+        const t = new Date(w.createdAt).getTime()
+        return t >= from.getTime() && t <= to.getTime() + 86_400_000
+      })
+      if (name.trim()) {
+        const q = name.trim().toLowerCase()
+        xs = xs.filter(w => w.name.toLowerCase().includes(q) || (w.customId ?? '').toLowerCase().includes(q))
+      }
+      if (statusFilter !== 'all') xs = xs.filter(w => w.status === statusFilter)
+      return xs
+    })()
+
+  const selected = details[selectedId]?.workflow ?? ds.workflows.find(w => w.id === selectedId)
+  const traceId = selected?.traceId
+  const related = traceId
+    ? (traces[traceId] ?? []).filter(w => w.id !== selected?.id)
     : []
 
+  const stepsOf = (id: string) => details[id]?.steps ?? ds.steps.filter(s => s.workflowId === id).sort((a, b) => a.orderIndex - b.orderIndex)
+  const logsOf = (id: string) => details[id]?.logs ?? ds.logs.filter(l => l.workflowId === id)
+
   const value: ConsoleState = {
+    mode: live ? 'live' : 'mock',
     ds,
+    loading,
+    error,
     from, to, preset,
     setPreset: (id, days) => {
-      const end = new Date()
-      const start = new Date(); start.setDate(start.getDate() - (days - 1))
+      const end = live && payload?.range?.max ? new Date(payload.range.max) : new Date()
+      const start = new Date(end); start.setDate(start.getDate() - (days - 1))
       setFrom(start); setTo(end); setPresetId(id)
     },
     setRange: (f, t) => { setFrom(new Date(f)); setTo(new Date(t)); setPresetId('custom') },
     workflows,
-    stats: computeStats(ds, from, to),
-    activity: activitySeries(ds, from, to),
-    buckets: durationBuckets(ds),
+    stats: payload?.stats ?? computeStats(mockDs, from, to),
+    activity: payload?.activity ?? activitySeries(mockDs, from, to),
+    buckets: live
+      ? durationBuckets(ds)
+      : durationBuckets(mockDs),
     selectedId,
     select: setSelectedId,
     selected,
@@ -140,5 +256,3 @@ export function useConsole(): ConsoleState {
   if (!v) throw new Error('useConsole outside provider')
   return v
 }
-
-export const todayIso = () => iso(new Date())

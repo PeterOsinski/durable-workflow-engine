@@ -152,6 +152,9 @@ export function CommandConsole({ view }: { view: View }) {
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <span className="flex items-center gap-1 text-[10px]" style={{ color: c.mode === 'live' ? 'var(--c-ok)' : 'var(--c-muted)' }}>
+            <span className="dot" />{c.mode}{c.loading ? '…' : ''}
+          </span>
           <div className="flex items-center gap-3 text-[10px]">
             <span className="flex items-center gap-1 faint"><span className="dot" style={{ background: 'var(--c-info)' }} />{c.stats.active} active</span>
             <span className="flex items-center gap-1 faint"><span className="dot" style={{ background: 'var(--c-danger)' }} />{c.stats.failed} failed</span>
@@ -341,7 +344,7 @@ export function CommandConsole({ view }: { view: View }) {
                         className={`px-2.5 py-1.5 text-[11px] capitalize ${tab === t ? 'border-b-2 text-[var(--c-text)]' : 'text-[var(--c-muted)]'}`}
                         style={{ borderColor: tab === t ? 'var(--c-accent)' : 'transparent' }}
                       >
-                        {t}{t === 'steps' ? ` (${c.steps.length})` : t === 'logs' ? ` (${c.logsOf(c.selected.id).length})` : ''}
+                        {t}{t === 'steps' ? ` (${c.steps.length})` : t === 'logs' ? ` (${c.logsOf(c.selected!.id).length})` : ''}
                       </button>
                     ))}
                   </div>
@@ -407,7 +410,7 @@ export function CommandConsole({ view }: { view: View }) {
               <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
                 <div className="surface xl:col-span-2">
                   <div className="border-b hairline px-3 py-1.5"><h2 className="text-[12px] font-semibold">Related workflows</h2></div>
-                  <RelatedWorkflows rows={[c.selected, ...c.related]} currentId={c.selected.id} onSelect={c.select} />
+                  <RelatedWorkflows rows={[c.selected!, ...c.related]} currentId={c.selected!.id} onSelect={c.select} />
                 </div>
                 <div className="surface">
                   <div className="border-b hairline px-3 py-1.5"><h2 className="text-[12px] font-semibold">Event tail</h2></div>

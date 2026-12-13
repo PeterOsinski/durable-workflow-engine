@@ -100,6 +100,16 @@ export function SaasConsole({ view }: { view: View }) {
             <span className="font-medium">{title}</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <span
+              className="tone"
+              style={{
+                color: c.mode === 'live' ? 'var(--c-ok)' : 'var(--c-muted)',
+                background: c.mode === 'live' ? 'var(--c-ok-soft)' : 'var(--c-muted-soft)',
+              }}
+              title={c.mode === 'live' ? 'Reading the engine database' : 'Deterministic mock dataset'}
+            >
+              <span className="dot" /> {c.mode}{c.loading ? ' · loading' : ''}
+            </span>
             <div className="relative">
               <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 faint" />
               <Input
@@ -161,7 +171,7 @@ export function SaasConsole({ view }: { view: View }) {
                       <div key={x.status} className="flex items-center gap-1.5 text-[11px]">
                         <span className="dot" style={{ background: x.color }} />
                         <span className="capitalize muted">{x.status}</span>
-                        <span className="num ml-auto font-semibold">{x.count}</span>
+                        <span className="num ml-1 font-semibold">{x.count}</span>
                       </div>
                     ))}
                   </div>

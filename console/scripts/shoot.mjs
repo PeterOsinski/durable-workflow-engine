@@ -2,11 +2,11 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 
 const base = process.env.BASE ?? 'http://localhost:5177'
-const out = 'shots'
+const out = process.env.OUT ?? 'shots'
 mkdirSync(out, { recursive: true })
 
 const variants = ['a', 'b', 'c']
-const views = ['dashboard', 'browser', 'detail', 'trace']
+const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'trace'])
 
 // Prefer the locally installed Chrome so no browser download is needed.
 let browser

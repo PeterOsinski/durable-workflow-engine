@@ -45,6 +45,13 @@ export function CarbonConsole({ view }: { view: View }) {
         <HeaderName href="#" prefix="IBM">
           durable-workflow-engine <span style={{ opacity: 0.6, fontWeight: 400 }}>console</span>
         </HeaderName>
+        <span
+          aria-label="Data source"
+          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#f4f4f4', paddingRight: 16 }}
+        >
+          <span style={{ width: 8, height: 8, borderRadius: 999, background: c.mode === 'live' ? '#42be65' : '#8d8d8d' }} />
+          {c.mode}
+        </span>
         <HeaderGlobalBar>
           <HeaderGlobalAction aria-label="Activity"><Activity size={20} /></HeaderGlobalAction>
           <HeaderGlobalAction aria-label="Notifications"><Notification size={20} /></HeaderGlobalAction>
