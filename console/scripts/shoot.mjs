@@ -1,0 +1,46 @@
+import { chromium } from 'playwright'
+import { mkdirSync } from 'node:fs'
+
+const base = process.env.BASE ?? 'http://localhost:5177'
+const out = 'shots'
+mkdirSync(out, { recursive: true })
+
+const variants = ['a', 'b', 'c']
+const views = ['dashboard', 'browser', 'detail', 'trace']
+
+// Prefer the locally installed Chrome so no browser download is needed.
+let browser
+try {
+  browser = await chromium.launch({ channel: 'chrome' })
+} catch {
+  browser = await chromium.launch()
+}
+const page = await browser.newPage({
+  viewport: { width: 1600, height: 1000 },
+  deviceScaleFactor: 1.5,
+})
+const problems = []
+page.on('console', (m) => { if (m.type() === 'error') problems.push(`[console] ${m.text()}`) })
+page.on('pageerror', (e) => problems.push(`[pageerror] ${String(e)}`))
+
+let n = 0
+for (const v of variants) {
+  for (const view of views) {
+    const url = `${base}/?v=${v}&view=${view}`
+    await page.goto(url, { waitUntil: 'networkidle' })
+    await page.waitForTimeout(1100)
+    const nodes = await page.locator('#app-root *').count()
+    const file = `${out}/v${v}-${view}.png`
+    await page.screenshot({ path: file })
+    console.log(`v${v} ${view.padEnd(9)} nodes=${String(nodes).padStart(4)} -> ${file}`)
+    n++
+  }
+}
+await browser.close()
+if (problems.length) {
+  console.log(`\n${problems.length} runtime problem(s):`)
+  for (const p of [...new Set(problems)].slice(0, 12)) console.log('  ' + p)
+  process.exitCode = 1
+} else {
+  console.log(`\nno runtime errors across ${n} renders`)
+}

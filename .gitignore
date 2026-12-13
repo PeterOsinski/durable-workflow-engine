@@ -5,3 +5,7 @@ coverage/
 .DS_Store
 .env
 .env.local
+
+# optional console app
+console/node_modules/
+console/dist/

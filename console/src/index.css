@@ -1,0 +1,158 @@
+/* Carbon is UNLAYERED by default, and unlayered CSS beats layered CSS. That made
+   Carbon's h1/p/table element rules win over every Tailwind utility, breaking
+   layout. Declaring a low-priority layer for Carbon fixes the cascade. */
+@layer carbon;
+
+@import '@carbon/styles/css/styles.css' layer(carbon);
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Semantic tokens. Each variant overrides these, so shared blocks restyle
+   themselves without any variant-specific code.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.variant-a {
+  --c-bg: #f6f7f9;
+  --c-sidebar: #ffffff;
+  --c-surface: #ffffff;
+  --c-surface-2: #f1f3f6;
+  --c-surface-3: #e7eaef;
+  --c-border: #e3e6eb;
+  --c-border-strong: #cdd2da;
+  --c-text: #101828;
+  --c-muted: #667085;
+  --c-faint: #98a2b3;
+  --c-accent: #4f46e5;
+  --c-accent-soft: #eef2ff;
+  --c-ok: #067647;
+  --c-ok-soft: #ecfdf3;
+  --c-info: #175cd3;
+  --c-info-soft: #eff8ff;
+  --c-warn: #b54708;
+  --c-warn-soft: #fffaeb;
+  --c-danger: #b42318;
+  --c-danger-soft: #fef3f2;
+  --c-muted-soft: #f2f4f7;
+  --c-radius: 12px;
+  --c-radius-sm: 8px;
+  --c-chart-grid: #eceff3;
+  background: var(--c-bg);
+  color: var(--c-text);
+}
+
+/* IBM Carbon: squared, IBM Plex, blue-60 accent, gray-10 surface. */
+.variant-b {
+  --c-bg: #f4f4f4;
+  --c-sidebar: #ffffff;
+  --c-surface: #ffffff;
+  --c-surface-2: #f4f4f4;
+  --c-surface-3: #e0e0e0;
+  --c-border: #e0e0e0;
+  --c-border-strong: #8d8d8d;
+  --c-text: #161616;
+  --c-muted: #525252;
+  --c-faint: #8d8d8d;
+  --c-accent: #0f62fe;
+  --c-accent-soft: #edf5ff;
+  --c-ok: #198038;
+  --c-ok-soft: #defbe6;
+  --c-info: #0043ce;
+  --c-info-soft: #edf5ff;
+  --c-warn: #8e6a00;
+  --c-warn-soft: #fcf4d6;
+  --c-danger: #da1e28;
+  --c-danger-soft: #fff1f1;
+  --c-muted-soft: #f4f4f4;
+  --c-radius: 0px;
+  --c-radius-sm: 0px;
+  --c-chart-grid: #e0e0e0;
+  --carbon-font: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--carbon-font);
+  background: var(--c-bg);
+  color: var(--c-text);
+  letter-spacing: 0;
+}
+
+/* Command centre: dark, dense, monospaced numerics. */
+.variant-c {
+  --c-bg: #0a0d12;
+  --c-sidebar: #0e1218;
+  --c-surface: #11161d;
+  --c-surface-2: #161c25;
+  --c-surface-3: #1e2632;
+  --c-border: #212a36;
+  --c-border-strong: #303c4c;
+  --c-text: #e6edf5;
+  --c-muted: #8b98a9;
+  --c-faint: #5d6a7c;
+  --c-accent: #22d3ee;
+  --c-accent-soft: #0c2b33;
+  --c-ok: #34d399;
+  --c-ok-soft: #0c2a22;
+  --c-info: #60a5fa;
+  --c-info-soft: #0d2237;
+  --c-warn: #fbbf24;
+  --c-warn-soft: #2a2110;
+  --c-danger: #f87171;
+  --c-danger-soft: #2c1414;
+  --c-muted-soft: #151b23;
+  --c-radius: 8px;
+  --c-radius-sm: 6px;
+  --c-chart-grid: #1b232e;
+  background: var(--c-bg);
+  color: var(--c-text);
+}
+
+/* ── shared primitives (use the tokens above) ───────────────────────────────── */
+
+.surface { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--c-radius); }
+.surface-2 { background: var(--c-surface-2); border: 1px solid var(--c-border); border-radius: var(--c-radius); }
+.hairline { border-color: var(--c-border); }
+.muted { color: var(--c-muted); }
+.faint { color: var(--c-faint); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.tone {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 18px;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.variant-b .tone { border-radius: 0; font-weight: 400; letter-spacing: 0.16px; padding: 1px 8px; }
+.tone-ok { color: var(--c-ok); background: var(--c-ok-soft); border-color: color-mix(in srgb, var(--c-ok) 22%, transparent); }
+.tone-info { color: var(--c-info); background: var(--c-info-soft); border-color: color-mix(in srgb, var(--c-info) 22%, transparent); }
+.tone-warn { color: var(--c-warn); background: var(--c-warn-soft); border-color: color-mix(in srgb, var(--c-warn) 22%, transparent); }
+.tone-danger { color: var(--c-danger); background: var(--c-danger-soft); border-color: color-mix(in srgb, var(--c-danger) 22%, transparent); }
+.tone-neutral { color: var(--c-muted); background: var(--c-muted-soft); border-color: var(--c-border); }
+.tone-muted { color: var(--c-faint); background: transparent; border-color: var(--c-border); }
+
+.dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex: none; }
+
+.chart-tooltip {
+  background: var(--c-surface); border: 1px solid var(--c-border-strong);
+  border-radius: var(--c-radius-sm); padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); color: var(--c-text);
+}
+
+/* thin scrollbars so dense panes stay tidy */
+.scroll-thin { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: var(--c-border-strong); border-radius: 999px; }
+
+/* Carbon component knock-outs so its chrome fits our layout */
+.variant-b .cds--tabs { border-bottom: 1px solid var(--c-border); }
+.variant-b .cds--data-table { font-family: var(--carbon-font); }

@@ -15,6 +15,21 @@ pause/resume, abort and audit logs without writing a state machine yourself.
 - **Boundary is enforced.** A guard test fails the build if a shipped file
   imports anything outside the package.
 
+## Console (optional)
+
+`console/` is an optional, read-only ops UI that mirrors the two ai-core screens
+this engine is operated from — the **dashboard** and the **workflow browser** —
+and adds an activity-chart date range plus a **trace waterfall** for a single
+workflow.
+
+It is not part of the published package and is not needed to run workflows.
+Three distinct layout variants ship side by side (shadcn/ReUI, IBM Carbon, and a
+dark command centre); see [`console/README.md`](./console/README.md).
+
+```bash
+cd console && npm install && npm run dev     # http://localhost:5177/?v=a&view=dashboard
+```
+
 ## Install
 
 ```bash

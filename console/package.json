@@ -1,0 +1,35 @@
+{
+  "name": "durable-workflow-engine-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Optional read-only console for durable-workflow-engine: dashboard, workflow browser, trace view.",
+  "scripts": {
+    "dev": "vite --port 5177 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --port 5178 --strictPort",
+    "shots": "node scripts/shoot.mjs"
+  },
+  "dependencies": {
+    "@carbon/react": "^1.83.0",
+    "@tanstack/react-table": "^8.21.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "date-fns": "^4.1.0",
+    "lucide-react": "^0.545.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.15.4",
+    "tailwind-merge": "^3.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.13",
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "playwright": "^1.56.0",
+    "tailwindcss": "^4.1.13",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9"
+  }
+}
