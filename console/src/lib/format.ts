@@ -40,3 +40,20 @@ export function pct(n: number, d: number): string {
   if (!d) return '0%'
   return `${((n / d) * 100).toFixed(1)}%`
 }
+
+/** Compact stamp for dense tables: "13 Dec 23:17" (never wraps). */
+export function fmtCompact(d: Date | string | undefined | null): string {
+  if (!d) return '—'
+  const dt = typeof d === 'string' ? new Date(d) : d
+  const day = dt.getDate().toString().padStart(2, '0')
+  const mon = dt.toLocaleString(undefined, { month: 'short' })
+  const hh = dt.getHours().toString().padStart(2, '0')
+  const mm = dt.getMinutes().toString().padStart(2, '0')
+  return `${day} ${mon} ${hh}:${mm}`
+}
+
+/** HH:MM:SS for the log timeline. */
+export function fmtClock(d: Date | string): string {
+  const dt = typeof d === 'string' ? new Date(d) : d
+  return dt.toLocaleTimeString(undefined, { hour12: false })
+}

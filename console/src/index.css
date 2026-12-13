@@ -1,7 +1,11 @@
-/* Carbon is UNLAYERED by default, and unlayered CSS beats layered CSS. That made
-   Carbon's h1/p/table element rules win over every Tailwind utility, breaking
-   layout. Declaring a low-priority layer for Carbon fixes the cascade. */
-@layer carbon;
+/* Cascade order matters here.
+   - Carbon ships UNLAYERED, so it beat every Tailwind utility (element rules for
+     h1/p/table broke layout).
+   - Putting it in a layer BELOW Tailwind fixed that but went too far the other
+     way: Tailwind's base resets (button/input) then outranked Carbon's component
+     classes, so Carbon buttons and tags rendered as plain text.
+   Carbon belongs between base and utilities: base < carbon < utilities. */
+@layer theme, base, components, carbon, utilities;
 
 @import '@carbon/styles/css/styles.css' layer(carbon);
 @import 'tailwindcss';
@@ -86,34 +90,29 @@ body {
   letter-spacing: 0;
 }
 
-/* Command centre: dark, dense, monospaced numerics. */
-.variant-c {
-  --c-bg: #0a0d12;
-  --c-sidebar: #0e1218;
-  --c-surface: #11161d;
-  --c-surface-2: #161c25;
-  --c-surface-3: #1e2632;
-  --c-border: #212a36;
-  --c-border-strong: #303c4c;
-  --c-text: #e6edf5;
-  --c-muted: #8b98a9;
-  --c-faint: #5d6a7c;
-  --c-accent: #22d3ee;
-  --c-accent-soft: #0c2b33;
-  --c-ok: #34d399;
-  --c-ok-soft: #0c2a22;
-  --c-info: #60a5fa;
-  --c-info-soft: #0d2237;
-  --c-warn: #fbbf24;
-  --c-warn-soft: #2a2110;
-  --c-danger: #f87171;
-  --c-danger-soft: #2c1414;
-  --c-muted-soft: #151b23;
-  --c-radius: 8px;
-  --c-radius-sm: 6px;
-  --c-chart-grid: #1b232e;
-  background: var(--c-bg);
-  color: var(--c-text);
+/* ── spacing + typography scale for data-reading surfaces ──────────────────────
+   Kept as variables so A (shadcn) and B (Carbon) tune density independently
+   without each component hard-coding pixel values. */
+.variant-a, .variant-b {
+  --pad-page: 24px;
+  --pad-card: 16px;
+  --gap-section: 16px;
+  --row-h: 36px;          /* workflow table rows */
+  --row-h-tight: 30px;    /* log rows, step rows */
+  --font-data: 12px;
+  --font-meta: 11px;
+  --font-label: 10.5px;
+  --line-h: 1.45;
+}
+.variant-b {
+  --pad-page: 24px;
+  --pad-card: 16px;
+  --gap-section: 16px;
+  --row-h: 34px;
+  --row-h-tight: 28px;
+  --font-data: 12px;
+  --font-meta: 11.5px;
+  --font-label: 11px;
 }
 
 /* ── shared primitives (use the tokens above) ───────────────────────────────── */
@@ -155,4 +154,41 @@ body {
 
 /* Carbon component knock-outs so its chrome fits our layout */
 .variant-b .cds--tabs { border-bottom: 1px solid var(--c-border); }
+
+/* Carbon tables are airier than the shadcn variant; tighten them to the same
+   density so the two variants read comparably. */
+.variant-b .cds--data-table { font-size: 12px; }
+.variant-b .cds--data-table td,
+.variant-b .cds--data-table th { height: var(--row-h); }
+.variant-b .cds--data-table tbody td { padding-top: 0; padding-bottom: 0; }
+.variant-b .cds--data-table thead th { height: 32px; }
+.variant-b .cds--data-table .cds--table-cell__inner,
+.variant-b .cds--data-table td > div { line-height: 1.25; }
+.variant-b .cds--data-table tbody tr:hover { background: var(--c-surface-3); }
+.variant-b .cds--tabs .cds--tab-content { padding: 0; }
+
+/* data tables: one definition, so header/rows/borders line up everywhere */
+.dtable { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--font-data); }
+.dtable thead th {
+  position: sticky; top: 0; z-index: 5;
+  height: 32px; padding: 0 12px;
+  text-align: left; font-weight: 500;
+  font-size: var(--font-label); letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--c-muted); background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border); white-space: nowrap;
+}
+.dtable tbody td {
+  height: var(--row-h); padding: 0 12px; vertical-align: middle;
+  border-bottom: 1px solid var(--c-border); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.dtable tbody tr:last-child td { border-bottom: 0; }
+.dtable tbody td > .tone { max-width: 100%; overflow: hidden; }
+.dtable tbody tr { transition: background-color 120ms ease; }
+.dtable tbody tr:hover { background: var(--c-surface-2); }
+.dtable tbody tr[data-selected='true'] { background: var(--c-accent-soft); }
+.dtable .num, .dtable .mono { font-variant-numeric: tabular-nums; }
+.dtable td.wrap { white-space: normal; }
+.variant-b .dtable tbody tr:nth-child(even) { background: var(--c-surface-2); }
+.variant-b .dtable tbody tr:hover { background: var(--c-surface-3); }
 .variant-b .cds--data-table { font-family: var(--carbon-font); }

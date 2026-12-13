@@ -8,7 +8,7 @@ import { fmtDateShort, formatDuration, pct } from '../lib/format'
 import { Button, Empty, Input, Kpi, Select, StatusBadge, Surface, Tabs } from '../ui/kit'
 import { ActivityArea, DurationBars, Spark, StatusDonut, usePalette } from '../components/charts'
 import {
-  DateRange, DetailHeader, LogList, RelatedWorkflows, StepsList, StatusLegend, TraceWaterfall, WorkflowTable,
+  CodeBlock, DateRange, DetailHeader, LogList, RelatedWorkflows, StepsList, StatusLegend, TraceWaterfall, WorkflowTable,
 } from '../components/blocks'
 
 export type View = 'dashboard' | 'browser' | 'detail' | 'trace'
@@ -19,10 +19,10 @@ const NAV: { id: View; label: string; icon: typeof Activity }[] = [
   { id: 'trace', label: 'Traces', icon: GitBranch },
 ]
 
-export function SaasConsole({ view }: { view: View }) {
+export function SaasConsole({ view, tab: initialTab = 'steps' }: { view: View; tab?: string }) {
   const c = useConsole()
   const p = usePalette()
-  const [tab, setTab] = useState('steps')
+  const [tab, setTab] = useState(initialTab)
 
   const counts = useMemo(() => ([
     { status: 'completed', count: c.stats.byStatus.completed ?? 0, color: p.ok },
@@ -93,7 +93,7 @@ export function SaasConsole({ view }: { view: View }) {
 
       {/* main */}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[52px] shrink-0 items-center gap-3 border-b hairline px-5" style={{ background: 'var(--c-surface)' }}>
+        <header className="flex h-[56px] shrink-0 items-center gap-3 border-b hairline px-[var(--pad-page)]" style={{ background: 'var(--c-surface)' }}>
           <div className="flex items-center gap-1.5 text-[12.5px]">
             <span className="muted">console</span>
             <ChevronRight size={12} className="faint" />
@@ -124,9 +124,9 @@ export function SaasConsole({ view }: { view: View }) {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-auto scroll-thin p-5">
+        <div className="min-h-0 flex-1 overflow-auto scroll-thin" style={{ padding: "var(--pad-page)" }}>
           {view === 'dashboard' && (
-            <div className="space-y-4">
+            <div className="space-y-[var(--gap-section)]">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h1 className="text-[19px] font-semibold tracking-[-0.02em]">Workflow activity</h1>
@@ -141,14 +141,14 @@ export function SaasConsole({ view }: { view: View }) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-[var(--gap-section)] lg:grid-cols-4">
                 <Kpi label="Total runs" value={c.stats.total} trend={{ dir: c.stats.delta >= 0 ? 'up' : 'down', label: `${Math.abs(c.stats.delta).toFixed(0)}%` }} sub={`vs ${c.stats.prevTotal} previous period`} />
                 <Kpi label="Success rate" value={pct(c.stats.byStatus.completed ?? 0, (c.stats.byStatus.completed ?? 0) + (c.stats.byStatus.failed ?? 0))} tone="ok" sub={`${c.stats.byStatus.completed ?? 0} completed`} spark={<Spark values={spark} tone={p.ok} />} />
                 <Kpi label="Failed" value={c.stats.failed} tone="danger" sub="needs triage" />
                 <Kpi label="Avg duration" value={formatDuration(c.stats.avgDuration)} tone="info" sub={`p95 ${formatDuration(c.stats.p95Duration)}`} />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-[var(--gap-section)] lg:grid-cols-3">
                 <Surface className="lg:col-span-2">
                   <div className="flex items-start justify-between px-4 pt-3.5">
                     <div>
@@ -168,17 +168,17 @@ export function SaasConsole({ view }: { view: View }) {
                   <StatusDonut counts={counts.filter(x => x.count > 0)} height={196} />
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1 px-4 pb-3 pt-1">
                     {counts.filter(x => x.count > 0).map(x => (
-                      <div key={x.status} className="flex items-center gap-1.5 text-[11px]">
+                      <div key={x.status} className="flex w-full items-center gap-1.5 text-[11px]">
                         <span className="dot" style={{ background: x.color }} />
                         <span className="capitalize muted">{x.status}</span>
-                        <span className="num ml-1 font-semibold">{x.count}</span>
+                        <span className="num ml-auto font-semibold">{x.count}</span>
                       </div>
                     ))}
                   </div>
                 </Surface>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-[var(--gap-section)] lg:grid-cols-3">
                 <Surface className="lg:col-span-2">
                   <div className="flex items-center justify-between px-4 pt-3.5 pb-1">
                     <h2 className="text-[13px] font-semibold">Recent runs</h2>
@@ -198,8 +198,8 @@ export function SaasConsole({ view }: { view: View }) {
           )}
 
           {view === 'browser' && (
-            <div className="flex h-full min-h-0 gap-4">
-              <Surface className="flex w-[46%] min-w-0 flex-col">
+            <div className="flex h-full min-h-0 gap-[var(--gap-section)]">
+              <Surface className="flex w-[49%] min-w-0 flex-col">
                 <div className="flex flex-wrap items-center gap-1.5 border-b hairline px-3 py-2">
                   <Select value={c.statusFilter} onChange={e => c.setStatus(e.target.value)} className="h-7 w-[136px] text-[11.5px]">
                     <option value="all">All statuses</option>
@@ -208,10 +208,10 @@ export function SaasConsole({ view }: { view: View }) {
                   <Input placeholder="Filter by name…" value={c.name} onChange={e => c.setName(e.target.value)} className="h-7 flex-1 text-[11.5px]" />
                   <Button size="sm" variant="ghost">Export</Button>
                 </div>
-                <WorkflowTable rows={c.workflows} onSelect={c.select} selectedId={c.selectedId} pageSize={12} showTrace={false} className="flex-1" />
+                <WorkflowTable rows={c.workflows} onSelect={c.select} selectedId={c.selectedId} pageSize={11} showTrace={false} showPriority={false} className="flex-1" />
               </Surface>
 
-              <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-auto scroll-thin">
+              <div className="flex min-w-0 flex-1 flex-col gap-[var(--gap-section)] overflow-auto scroll-thin">
                 {c.selected ? (
                   <>
                     <DetailHeader wf={c.selected} right={<><Button size="sm" variant="outline">Clone</Button><Button size="sm" variant="accent">Retry</Button></>} />
@@ -233,9 +233,9 @@ export function SaasConsole({ view }: { view: View }) {
           {view === 'detail' && c.selected && (
             <div className="space-y-3">
               <DetailHeader wf={c.selected} right={<><Button size="sm" variant="outline">Clone</Button><Button size="sm" variant="accent">Retry</Button></>} />
-              <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                 <div className="xl:col-span-2 space-y-3">
-                  <Surface>
+                  <Surface style={{ minHeight: 460 }}>
                     <Tabs
                       active={tab} onChange={setTab}
                       tabs={[{ id: 'steps', label: 'Steps', count: c.steps.length }, { id: 'logs', label: 'Logs', count: c.logsOf(c.selected.id).length }, { id: 'data', label: 'Data' }]}
@@ -243,15 +243,9 @@ export function SaasConsole({ view }: { view: View }) {
                     {tab === 'steps' && <StepsList steps={c.steps} />}
                     {tab === 'logs' && <LogList logs={c.logsOf(c.selected.id)} maxHeight={360} />}
                     {tab === 'data' && (
-                      <div className="grid gap-3 p-3 md:grid-cols-2">
-                        <div>
-                          <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide muted">data</div>
-                          <pre className="mono surface-2 overflow-x-auto p-2.5 text-[10.5px]">{JSON.stringify(c.selected.data, null, 2)}</pre>
-                        </div>
-                        <div>
-                          <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide muted">initialData</div>
-                          <pre className="mono surface-2 overflow-x-auto p-2.5 text-[10.5px]">{JSON.stringify(c.selected.initialData ?? {}, null, 2)}</pre>
-                        </div>
+                      <div className="grid gap-4 p-4 md:grid-cols-2">
+                        <CodeBlock title="data" value={c.selected.data} />
+                        <CodeBlock title="initialData" value={c.selected.initialData} />
                       </div>
                     )}
                   </Surface>
@@ -291,7 +285,7 @@ export function SaasConsole({ view }: { view: View }) {
                   </Surface>
                   <Surface>
                     <div className="px-4 pt-3 pb-2"><h2 className="text-[13px] font-semibold">Live tail</h2></div>
-                    <LogList logs={c.logsOf(c.selected.id).slice(-6)} maxHeight={190} />
+                    <LogList logs={c.logsOf(c.selected.id).slice(-8)} maxHeight={240} compact />
                   </Surface>
                 </div>
               </div>
@@ -318,14 +312,14 @@ export function SaasConsole({ view }: { view: View }) {
                   />
                 )}
               </Surface>
-              <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                 <Surface className="xl:col-span-2">
                   <div className="px-4 pt-3.5 pb-1"><h2 className="text-[13px] font-semibold">Workflows in this trace</h2></div>
-                  {c.selected && <WorkflowTable rows={[c.selected, ...c.related]} selectedId={c.selected.id} onSelect={c.select} pageSize={6} dense />}
+                  {c.selected && <WorkflowTable rows={[c.selected, ...c.related]} selectedId={c.selected.id} onSelect={c.select} pageSize={6} dense showPriority={false} />}
                 </Surface>
                 <Surface>
                   <div className="px-4 pt-3 pb-1"><h2 className="text-[13px] font-semibold">Latest events</h2></div>
-                  <LogList logs={[...c.logsOf(c.selectedId), ...c.related.flatMap(w => c.logsOf(w.id))].sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp)).slice(0, 10)} maxHeight={260} />
+                  <LogList logs={[...c.logsOf(c.selectedId), ...c.related.flatMap(w => c.logsOf(w.id))].sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp)).slice(0, 12)} maxHeight={280} compact />
                 </Surface>
               </div>
             </div>

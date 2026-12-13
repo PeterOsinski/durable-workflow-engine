@@ -5,8 +5,8 @@ const base = process.env.BASE ?? 'http://localhost:5177'
 const out = process.env.OUT ?? 'shots'
 mkdirSync(out, { recursive: true })
 
-const variants = ['a', 'b', 'c']
-const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'trace'])
+const variants = ['a', 'b']
+const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail:logs', 'detail:data', 'trace'])
 
 // Prefer the locally installed Chrome so no browser download is needed.
 let browser
@@ -26,11 +26,12 @@ page.on('pageerror', (e) => problems.push(`[pageerror] ${String(e)}`))
 let n = 0
 for (const v of variants) {
   for (const view of views) {
-    const url = `${base}/?v=${v}&view=${view}`
+    const [viewName, tab] = view.split(':')
+    const url = tab ? `${base}/?v=${v}&view=${viewName}&tab=${tab}` : `${base}/?v=${v}&view=${viewName}`
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(1100)
     const nodes = await page.locator('#app-root *').count()
-    const file = `${out}/v${v}-${view}.png`
+    const file = `${out}/v${v}-${view.replace(':', '-')}.png`
     await page.screenshot({ path: file })
     console.log(`v${v} ${view.padEnd(9)} nodes=${String(nodes).padStart(4)} -> ${file}`)
     n++

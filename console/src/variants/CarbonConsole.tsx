@@ -3,8 +3,8 @@ import { Header, HeaderName, HeaderGlobalBar, HeaderGlobalAction, Theme, Tile, T
 import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, UserAvatar } from '@carbon/icons-react'
 import { useConsole } from '../lib/store'
 import { durationOf } from '../lib/types'
-import { formatDuration, pct } from '../lib/format'
-import { DateRange, LogList, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
+import { fmtCompact, formatDuration, pct } from '../lib/format'
+import { CodeBlock, DateRange, LogList, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
 import { ActivityBars, DurationBars, StatusDonut, usePalette } from '../components/charts'
 import type { View } from './SaasConsole'
 
@@ -19,10 +19,12 @@ function CTag({ status }: { status: string }) {
   return <Tag type={STATUS_TAG[status] ?? 'gray'} size="sm">{status}</Tag>
 }
 
-export function CarbonConsole({ view }: { view: View }) {
+const TAB_ORDER = ['steps', 'logs', 'trace', 'data']
+
+export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View; tab?: string }) {
   const c = useConsole()
   const p = usePalette()
-  const [tabIdx, setTabIdx] = useState(0)
+  const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
 
   const counts = useMemo(() => ([
     { status: 'completed', count: c.stats.byStatus.completed ?? 0, color: p.ok },
@@ -45,13 +47,6 @@ export function CarbonConsole({ view }: { view: View }) {
         <HeaderName href="#" prefix="IBM">
           durable-workflow-engine <span style={{ opacity: 0.6, fontWeight: 400 }}>console</span>
         </HeaderName>
-        <span
-          aria-label="Data source"
-          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#f4f4f4', paddingRight: 16 }}
-        >
-          <span style={{ width: 8, height: 8, borderRadius: 999, background: c.mode === 'live' ? '#42be65' : '#8d8d8d' }} />
-          {c.mode}
-        </span>
         <HeaderGlobalBar>
           <HeaderGlobalAction aria-label="Activity"><Activity size={20} /></HeaderGlobalAction>
           <HeaderGlobalAction aria-label="Notifications"><Notification size={20} /></HeaderGlobalAction>
@@ -106,14 +101,18 @@ export function CarbonConsole({ view }: { view: View }) {
             <div className="mt-1.5 flex items-center gap-1.5">
               <span className="dot" style={{ background: 'var(--c-ok)' }} /> postgres · 8 tables
             </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <span className="dot" style={{ background: c.mode === 'live' ? 'var(--c-ok)' : 'var(--c-faint)' }} />
+              source: <span style={{ color: 'var(--c-text)' }}>{c.mode}</span>
+            </div>
           </div>
         </aside>
 
         {/* content */}
-        <main className="min-w-0 flex-1 p-6">
+        <main className="min-w-0 flex-1" style={{ padding: "var(--pad-page)" }}>
           <Theme theme="g10">
             {view === 'dashboard' && (
-              <div className="space-y-4">
+              <div className="space-y-[var(--gap-section)]">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>
                     <div className="text-[11px] uppercase tracking-[0.08em]" style={{ color: 'var(--c-muted)' }}>Operations</div>
@@ -133,15 +132,15 @@ export function CarbonConsole({ view }: { view: View }) {
                     ['Avg duration', formatDuration(c.stats.avgDuration), `p95 ${formatDuration(c.stats.p95Duration)}`],
                     ['Active now', c.stats.active, `${c.stats.byStatus.waiting ?? 0} waiting`],
                   ].map(([label, value, sub]) => (
-                    <div key={String(label)} className="p-4" style={{ background: 'var(--c-surface)' }}>
+                    <div key={String(label)} className="px-5 py-4" style={{ background: 'var(--c-surface)' }}>
                       <div className="text-[11px] uppercase tracking-[0.06em]" style={{ color: 'var(--c-muted)' }}>{label}</div>
-                      <div className="num mt-1 text-[28px] font-light leading-none">{value as string}</div>
+                      <div className="num mt-1.5 text-[30px] font-light leading-none">{value as string}</div>
                       <div className="mt-1 text-[11.5px]" style={{ color: 'var(--c-muted)' }}>{sub as string}</div>
                     </div>
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <Tile className="xl:col-span-2" style={{ padding: 0 }}>
                     <div className="flex items-center justify-between border-b px-4 py-2.5" style={{ borderColor: 'var(--c-border)' }}>
                       <h2 className="text-[14px] font-semibold">Daily throughput</h2>
@@ -162,7 +161,7 @@ export function CarbonConsole({ view }: { view: View }) {
                     <StatusDonut counts={counts} height={196} donut />
                     <div className="grid grid-cols-2 gap-2 px-4 pb-3">
                       {counts.map(x => (
-                        <div key={x.status} className="flex items-center gap-1.5 text-[11.5px]">
+                        <div key={x.status} className="flex w-full items-center gap-1.5 text-[11.5px]">
                           <span className="dot" style={{ background: x.color }} />
                           <span className="capitalize" style={{ color: 'var(--c-muted)' }}>{x.status}</span>
                           <span className="num ml-auto font-semibold">{x.count}</span>
@@ -172,7 +171,7 @@ export function CarbonConsole({ view }: { view: View }) {
                   </Tile>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <div className="xl:col-span-2">
                     <TableContainer title="Recent runs" description={`${c.workflows.length} workflows in range`}>
                       <Table size="sm" useZebraStyles aria-label="Recent runs">
@@ -192,7 +191,7 @@ export function CarbonConsole({ view }: { view: View }) {
                                 <div className="text-[12.5px]">{w.name}</div>
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.customId ?? w.id}</div>
                               </TableCell>
-                              <TableCell className="num text-[12px]">{new Date(w.createdAt).toLocaleString()}</TableCell>
+                              <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
                               <TableCell className="num text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}
@@ -211,16 +210,23 @@ export function CarbonConsole({ view }: { view: View }) {
             )}
 
             {view === 'browser' && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <h1 className="text-[24px] font-normal leading-tight">Workflow browser</h1>
-                    <p className="text-[13px]" style={{ color: 'var(--c-muted)' }}>Filter, sort and open any run. Mirrors the ai-core workflow mailbox.</p>
+              <div className="space-y-[var(--gap-section)]">
+                <div>
+                  <h1 className="text-[24px] font-normal leading-tight">Workflow browser</h1>
+                  <p className="text-[13px]" style={{ color: 'var(--c-muted)' }}>Filter, sort and open any run. Mirrors the ai-core workflow mailbox.</p>
+                </div>
+
+                {/* Filters get their own row: beside the title the date controls
+                    wrapped under the heading and collided with it. */}
+                <div
+                  className="flex flex-wrap items-center gap-3 border-y px-3 py-2.5"
+                  style={{ borderColor: 'var(--c-border)', background: 'var(--c-surface)' }}
+                >
+                  <div style={{ width: 260 }}>
+                    <Search size="sm" labelText="Search workflows" placeholder="Filter by name or id" value={c.name} onChange={e => c.setName(e.target.value)} />
                   </div>
-                  <div className="flex items-end gap-2">
-                    <Search size="sm" labelText="Search" placeholder="Search workflows" value={c.name} onChange={e => c.setName(e.target.value)} />
-                    <DateRange from={c.from.toISOString().slice(0, 10)} to={c.to.toISOString().slice(0, 10)} activePreset={c.preset} onPreset={c.setPreset} onApply={(f, t) => c.setRange(f, t)} />
-                  </div>
+                  <DateRange from={c.from.toISOString().slice(0, 10)} to={c.to.toISOString().slice(0, 10)} activePreset={c.preset} onPreset={c.setPreset} onApply={(f, t) => c.setRange(f, t)} />
+                  <span className="num ml-auto text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.workflows.length} in range</span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
@@ -245,7 +251,7 @@ export function CarbonConsole({ view }: { view: View }) {
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.id}</div>
                               </TableCell>
                               <TableCell className="text-[12px]">{w.priority === 10 ? 'high' : w.priority === 0 ? 'low' : 'normal'}</TableCell>
-                              <TableCell className="num text-[12px]">{new Date(w.createdAt).toLocaleString()}</TableCell>
+                              <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
                               <TableCell className="num text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}
@@ -253,27 +259,31 @@ export function CarbonConsole({ view }: { view: View }) {
                       </Table>
                     </TableContainer>
                   </div>
-                  <div className="xl:col-span-2 space-y-4">
+                  <div className="xl:col-span-2 space-y-[var(--gap-section)]">
                     {c.selected && (
                       <>
-                        <Tile>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[11px] uppercase tracking-[0.06em]" style={{ color: 'var(--c-muted)' }}>Selected</div>
-                              <div className="truncate text-[15px] font-semibold">{c.selected.name}</div>
-                              <div className="mono text-[11px]" style={{ color: 'var(--c-muted)' }}>{c.selected.id}</div>
-                            </div>
-                            <CTag status={c.selected.status} />
+                        <Tile style={{ padding: 0 }}>
+                          <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>
+                            <span className="text-[11px] uppercase tracking-[0.06em]" style={{ color: 'var(--c-muted)' }}>Selected</span>
                           </div>
-                          <div className="mt-3 flex gap-2">
-                            <Button size="sm" kind="primary">Retry</Button>
-                            <Button size="sm" kind="tertiary">Clone</Button>
-                            <Button size="sm" kind="ghost" href="?v=b&view=detail">Open →</Button>
+                          <div className="px-4 py-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="truncate text-[15px] font-semibold" title={c.selected.name}>{c.selected.name}</div>
+                                <div className="mono mt-0.5 text-[11px]" style={{ color: 'var(--c-muted)' }}>{c.selected.id}</div>
+                              </div>
+                              <CTag status={c.selected.status} />
+                            </div>
+                            <div className="mt-3 flex items-center gap-2">
+                              <Button size="sm" kind="primary">Retry</Button>
+                              <Button size="sm" kind="tertiary">Clone</Button>
+                              <a href="?v=b&view=detail" className="text-[12px]" style={{ color: 'var(--c-accent)' }}>Open detail →</a>
+                            </div>
                           </div>
                         </Tile>
                         <Tile style={{ padding: 0 }}>
                           <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}><span className="text-[13px] font-semibold">Steps</span></div>
-                          <StepsList steps={c.steps} dense />
+                          <StepsList steps={c.steps} compact />
                         </Tile>
                       </>
                     )}
@@ -283,7 +293,7 @@ export function CarbonConsole({ view }: { view: View }) {
             )}
 
             {view === 'detail' && c.selected && (
-              <div className="space-y-4">
+              <div className="space-y-[var(--gap-section)]">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -303,8 +313,8 @@ export function CarbonConsole({ view }: { view: View }) {
 
                 <div className="grid grid-cols-2 gap-px lg:grid-cols-4" style={{ background: 'var(--c-border)' }}>
                   {[
-                    ['Created', c.selected.createdAt ? new Date(c.selected.createdAt).toLocaleString() : '—'],
-                    ['Started', c.selected.startedAt ? new Date(c.selected.startedAt).toLocaleString() : '—'],
+                    ['Created', fmtCompact(c.selected.createdAt)],
+                    ['Started', fmtCompact(c.selected.startedAt)],
                     ['Duration', formatDuration(durationOf(c.selected))],
                     ['Retries', String(c.selected.retryCount)],
                   ].map(([k, v]) => (
@@ -315,9 +325,9 @@ export function CarbonConsole({ view }: { view: View }) {
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <div className="xl:col-span-2">
-                    <Tile style={{ padding: 0 }}>
+                    <Tile style={{ padding: 0, minHeight: 440 }}>
                       <Tabs selectedIndex={tabIdx} onChange={({ selectedIndex }) => setTabIdx(selectedIndex)}>
                         <TabList aria-label="Workflow detail tabs">
                           <Tab>Steps ({c.steps.length})</Tab>
@@ -333,14 +343,8 @@ export function CarbonConsole({ view }: { view: View }) {
                           </TabPanel>
                           <TabPanel>
                             <div className="grid gap-4 p-4 md:grid-cols-2">
-                              <div>
-                                <div className="mb-1 text-[11px] uppercase tracking-[0.06em]" style={{ color: 'var(--c-muted)' }}>data</div>
-                                <pre className="mono overflow-x-auto border p-3 text-[11px]" style={{ borderColor: 'var(--c-border)' }}>{JSON.stringify(c.selected.data, null, 2)}</pre>
-                              </div>
-                              <div>
-                                <div className="mb-1 text-[11px] uppercase tracking-[0.06em]" style={{ color: 'var(--c-muted)' }}>initialData</div>
-                                <pre className="mono overflow-x-auto border p-3 text-[11px]" style={{ borderColor: 'var(--c-border)' }}>{JSON.stringify(c.selected.initialData ?? {}, null, 2)}</pre>
-                              </div>
+                              <CodeBlock title="data" value={c.selected.data} />
+                              <CodeBlock title="initialData" value={c.selected.initialData} />
                             </div>
                           </TabPanel>
                         </TabPanels>
@@ -348,7 +352,7 @@ export function CarbonConsole({ view }: { view: View }) {
                     </Tile>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className="space-y-[var(--gap-section)]">
                     <TableContainer title="Trace siblings" description={`${c.related.length + 1} workflows share this trace`}>
                       <Table size="sm" useZebraStyles>
                         <TableHead>
@@ -370,7 +374,7 @@ export function CarbonConsole({ view }: { view: View }) {
                       <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>
                         <span className="text-[13px] font-semibold">Recent events</span>
                       </div>
-                      <LogList logs={c.logsOf(c.selected.id).slice(-6)} maxHeight={220} />
+                      <LogList logs={c.logsOf(c.selected.id).slice(-8)} maxHeight={240} compact />
                     </Tile>
                   </div>
                 </div>
@@ -378,7 +382,7 @@ export function CarbonConsole({ view }: { view: View }) {
             )}
 
             {view === 'trace' && (
-              <div className="space-y-4">
+              <div className="space-y-[var(--gap-section)]">
                 <div>
                   <h1 className="text-[24px] font-normal leading-tight">Trace</h1>
                   <p className="mono text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.selected?.traceId}</p>
@@ -407,7 +411,7 @@ export function CarbonConsole({ view }: { view: View }) {
                               <TableCell className="text-[12.5px]">{w!.name}</TableCell>
                               <TableCell><CTag status={w!.status} /></TableCell>
                               <TableCell className="num text-[12px]">{formatDuration(durationOf(w!))}</TableCell>
-                              <TableCell className="num text-[12px]">{w!.startedAt ? new Date(w!.startedAt).toLocaleTimeString() : '—'}</TableCell>
+                              <TableCell className="num text-[12px]">{w!.startedAt ? fmtCompact(w!.startedAt) : '—'}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -417,7 +421,7 @@ export function CarbonConsole({ view }: { view: View }) {
                   <div className="xl:col-span-2">
                     <Tile style={{ padding: 0 }}>
                       <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}><span className="text-[13px] font-semibold">Event tail</span></div>
-                      <LogList logs={[...c.logsOf(c.selectedId), ...c.related.flatMap(w => c.logsOf(w.id))].sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp)).slice(0, 9)} maxHeight={300} />
+                      <LogList logs={[...c.logsOf(c.selectedId), ...c.related.flatMap(w => c.logsOf(w.id))].sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp)).slice(0, 12)} maxHeight={320} compact />
                     </Tile>
                   </div>
                 </div>

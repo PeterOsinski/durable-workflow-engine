@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { cn } from '../lib/cn'
 import { durationOf, priorityLabel, type StepInstance, type WorkflowInstance, type WorkflowLogEntry, type WorkflowStatus } from '../lib/types'
-import { fmtDate, fmtDateShort, formatDuration } from '../lib/format'
+import { fmtClock, fmtCompact, formatDuration } from '../lib/format'
 import { Button, Empty, Input, PriorityBadge, StatusBadge, Surface } from '../ui/kit'
 
 const PRESETS = [
@@ -27,14 +27,17 @@ export function DateRange({
   useEffect(() => { setT(to) }, [to])
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <div className="flex items-center gap-1 rounded-[var(--c-radius-sm)] border border-[var(--c-border)] bg-[var(--c-surface-2)] p-0.5">
+    <div className="flex flex-wrap items-center gap-2">
+      <div
+        className="flex items-center gap-0.5 border border-[var(--c-border)] bg-[var(--c-surface-2)] p-0.5"
+        style={{ borderRadius: 'var(--c-radius-sm)' }}
+      >
         {PRESETS.map(p => (
           <button
             key={p.id}
             onClick={() => onPreset?.(p.id, p.days)}
             className={cn(
-              'h-6 px-2 text-[11px] font-medium transition-colors',
+              'h-7 px-2.5 text-[11.5px] font-medium transition-colors',
               activePreset === p.id
                 ? 'bg-[var(--c-surface)] text-[var(--c-text)] shadow-sm'
                 : 'text-[var(--c-muted)] hover:text-[var(--c-text)]',
@@ -45,9 +48,9 @@ export function DateRange({
           </button>
         ))}
       </div>
-      <Input type="date" value={f} onChange={e => setF(e.target.value)} className="h-7 w-[128px] text-[11px]" />
+      <Input type="date" value={f} onChange={e => setF(e.target.value)} className="h-8 w-[134px] text-[11.5px]" />
       <span className="text-[11px] faint">→</span>
-      <Input type="date" value={t} onChange={e => setT(e.target.value)} className="h-7 w-[128px] text-[11px]" />
+      <Input type="date" value={t} onChange={e => setT(e.target.value)} className="h-8 w-[134px] text-[11.5px]" />
       <Button size="sm" onClick={() => onApply(f, t)}>Apply</Button>
     </div>
   )
@@ -55,9 +58,9 @@ export function DateRange({
 
 export function StatusLegend({ counts }: { counts: { status: string; count: number; color: string }[] }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {counts.map(c => (
-        <span key={c.status} className="flex items-center gap-1.5 text-[11px] muted capitalize">
+        <span key={c.status} className="flex items-center gap-1.5 text-[11px] capitalize muted">
           <span className="dot" style={{ background: c.color }} />
           {c.status}
           <span className="num font-semibold text-[var(--c-text)]">{c.count}</span>
@@ -72,7 +75,7 @@ export function StatusLegend({ counts }: { counts: { status: string; count: numb
 type SortKey = 'createdAt' | 'status' | 'name' | 'duration' | 'priority'
 
 export function WorkflowTable({
-  rows, selectedId, onSelect, pageSize = 8, dense = false, showTrace = true, className,
+  rows, selectedId, onSelect, pageSize = 8, dense = false, showTrace = true, showPriority = true, className,
 }: {
   rows: WorkflowInstance[]
   selectedId?: string
@@ -80,6 +83,7 @@ export function WorkflowTable({
   pageSize?: number
   dense?: boolean
   showTrace?: boolean
+  showPriority?: boolean
   className?: string
 }) {
   const [page, setPage] = useState(0)
@@ -107,13 +111,13 @@ export function WorkflowTable({
   const view = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize)
 
   const th = (key: SortKey, label: string, cls?: string) => (
-    <th className={cn('select-none px-3 py-1.5 text-left font-medium', cls)}>
+    <th className={cls}>
       <button
         className="inline-flex items-center gap-1 hover:text-[var(--c-text)]"
         onClick={() => setSort(s => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))}
       >
         {label}
-        {sort.key === key && <span className="text-[9px] faint">{sort.dir === 'asc' ? '▲' : '▼'}</span>}
+        <span className="text-[9px] faint">{sort.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</span>
       </button>
     </th>
   )
@@ -121,15 +125,23 @@ export function WorkflowTable({
   return (
     <div className={cn('flex min-h-0 flex-col', className)}>
       <div className="min-h-0 flex-1 overflow-auto scroll-thin">
-        <table className="w-full border-collapse text-[12px]">
-          <thead className="sticky top-0 z-10 bg-[var(--c-surface)] text-[10.5px] uppercase tracking-[0.04em] muted">
-            <tr className="border-b hairline">
-              {th('status', 'Status', 'w-[104px]')}
+        <table className="dtable">
+          <colgroup>
+            <col style={{ width: 118 }} />
+            <col />
+            {showPriority && <col style={{ width: 78 }} />}
+            <col style={{ width: 124 }} />
+            <col style={{ width: 92 }} />
+            {showTrace && <col style={{ width: 112 }} />}
+          </colgroup>
+          <thead>
+            <tr>
+              {th('status', 'Status')}
               {th('name', 'Workflow')}
-              {th('priority', 'Prio', 'w-[72px]')}
-              {th('createdAt', 'Created', 'w-[124px]')}
-              {th('duration', 'Duration', 'w-[92px] text-right [&>button]:w-full [&>button]:justify-end')}
-              {showTrace && <th className="px-3 py-1.5 text-left font-medium w-[104px]">Trace</th>}
+              {showPriority && th('priority', 'Priority')}
+              {th('createdAt', 'Created')}
+              {th('duration', 'Duration', 'text-right [&>button]:justify-end')}
+              {showTrace && <th>Trace</th>}
             </tr>
           </thead>
           <tbody>
@@ -138,28 +150,25 @@ export function WorkflowTable({
               return (
                 <tr
                   key={w.id}
+                  data-selected={selectedId === w.id}
                   onClick={() => onSelect?.(w.id)}
-                  className={cn(
-                    'border-b hairline last:border-0 transition-colors',
-                    onSelect && 'cursor-pointer',
-                    selectedId === w.id
-                      ? 'bg-[var(--c-accent-soft)]'
-                      : 'hover:bg-[var(--c-surface-2)]',
-                  )}
+                  style={{ cursor: onSelect ? 'pointer' : undefined, height: dense ? 'var(--row-h-tight)' : undefined }}
                 >
-                  <td className={cn('px-3', dense ? 'py-1' : 'py-1.5')}><StatusBadge status={w.status} /></td>
-                  <td className={cn('px-3', dense ? 'py-1' : 'py-1.5')}>
-                    <div className="truncate font-medium">{w.name}</div>
-                    <div className="mono text-[10px] faint">{w.customId ?? w.id}</div>
+                  <td><StatusBadge status={w.status} /></td>
+                  <td style={{ paddingTop: 5, paddingBottom: 5 }}>
+                    <div className="truncate font-medium" title={w.name}>{w.name}</div>
+                    <div className="mono truncate text-[10px] faint" title={w.customId ?? w.id}>
+                      {w.customId ?? w.id}
+                    </div>
                   </td>
-                  <td className={cn('px-3', dense ? 'py-1' : 'py-1.5')}><PriorityBadge priority={w.priority} /></td>
-                  <td className={cn('num px-3 text-[11.5px] muted', dense ? 'py-1' : 'py-1.5')}>{fmtDateShort(w.createdAt)}</td>
-                  <td className={cn('num px-3 text-right', dense ? 'py-1' : 'py-1.5', dur === null && 'faint')}>
-                    {formatDuration(dur)}
-                  </td>
+                  {showPriority && <td><PriorityBadge priority={w.priority} /></td>}
+                  <td className="num text-[11.5px] muted">{fmtCompact(w.createdAt)}</td>
+                  <td className={cn('num text-right', dur === null && 'faint')}>{formatDuration(dur)}</td>
                   {showTrace && (
-                    <td className={cn('px-3', dense ? 'py-1' : 'py-1.5')}>
-                      {w.traceId ? <span className="mono text-[10px] text-[var(--c-info)]">{w.traceId.slice(0, 12)}…</span> : <span className="faint">—</span>}
+                    <td>
+                      {w.traceId
+                        ? <span className="mono text-[10px] text-[var(--c-info)]" title={w.traceId}>{w.traceId.slice(0, 12)}…</span>
+                        : <span className="faint">—</span>}
                     </td>
                   )}
                 </tr>
@@ -169,7 +178,7 @@ export function WorkflowTable({
         </table>
         {view.length === 0 && <Empty title="No workflows match" hint="Adjust the filters or the date range." />}
       </div>
-      <footer className="flex items-center justify-between border-t hairline px-3 py-1.5 text-[11px] muted">
+      <footer className="flex items-center justify-between border-t hairline px-3 py-2 text-[11px] muted">
         <span className="num">
           {sorted.length === 0 ? 0 : safePage * pageSize + 1}–{Math.min(sorted.length, (safePage + 1) * pageSize)} of {sorted.length}
         </span>
@@ -186,156 +195,208 @@ export function WorkflowTable({
 // ── detail pieces ─────────────────────────────────────────────────────────────
 
 export function DetailHeader({ wf, right }: { wf: WorkflowInstance; right?: React.ReactNode }) {
+  const meta: [string, React.ReactNode][] = [
+    ['id', <span className="mono" key="id">{wf.id}</span>],
+    ...(wf.customId ? [['custom', <span className="mono" key="c">{wf.customId}</span>] as [string, React.ReactNode]] : []),
+    ...(wf.traceId ? [['trace', <span className="mono text-[var(--c-info)]" key="t">{wf.traceId}</span>] as [string, React.ReactNode]] : []),
+    ['created', fmtCompact(wf.createdAt)],
+    ...(wf.startedAt ? [['started', fmtCompact(wf.startedAt)] as [string, string]] : []),
+    ...(wf.finishedAt ? [['finished', fmtCompact(wf.finishedAt)] as [string, string]] : []),
+    ['retries', String(wf.retryCount)],
+  ]
   return (
-    <div className="surface px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em]">{wf.name}</h1>
+    <div className="surface" style={{ padding: 'var(--pad-card)' }}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="truncate text-[16px] font-semibold tracking-[-0.01em]">{wf.name}</h1>
             <StatusBadge status={wf.status} />
             <PriorityBadge priority={wf.priority} />
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] muted">
-            <span className="mono">{wf.id}</span>
-            {wf.customId && <span>custom: <span className="mono">{wf.customId}</span></span>}
-            {wf.traceId && <span>trace: <span className="mono text-[var(--c-info)]">{wf.traceId}</span></span>}
-            <span>created {fmtDate(wf.createdAt)}</span>
-            {wf.startedAt && <span>started {fmtDate(wf.startedAt)}</span>}
-            {wf.finishedAt && <span>finished {fmtDate(wf.finishedAt)}</span>}
-            <span>retries <b className="num">{wf.retryCount}</b></span>
-          </div>
-          {wf.statusMessages && (
-            <div className="mt-2 flex items-start gap-1.5 border-l-2 pl-2 text-[11.5px]" style={{ borderColor: `var(--c-${wf.status === 'failed' ? 'danger' : 'warn'})` }}>
-              <span className="muted">{wf.statusMessages}</span>
-            </div>
-          )}
+          <dl className="flex flex-wrap gap-x-6 gap-y-1.5">
+            {meta.map(([k, v]) => (
+              <div key={k} className="flex items-baseline gap-1.5">
+                <dt className="text-[10.5px] uppercase tracking-[0.06em] faint">{k}</dt>
+                <dd className="max-w-[340px] truncate text-[11.5px]">{v}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-        {right && <div className="flex shrink-0 items-center gap-1.5">{right}</div>}
+        {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
       </div>
+      {wf.statusMessages && (
+        <div
+          className="mt-3 border-l-2 pl-2.5 text-[11.5px] muted"
+          style={{ borderColor: `var(--c-${wf.status === 'failed' ? 'danger' : 'warn'})` }}
+        >
+          {wf.statusMessages}
+        </div>
+      )}
     </div>
   )
 }
 
-export function StepsList({ steps, dense = false }: { steps: StepInstance[]; dense?: boolean }) {
-  const maxDur = Math.max(...steps.map(s => {
-    if (!s.startedAt) return 1
-    const end = s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()
-    return end - new Date(s.startedAt).getTime()
-  }), 1)
+export function StepsList({ steps, dense = false, compact = false }: { steps: StepInstance[]; dense?: boolean; compact?: boolean }) {
+  const now = Date.now()
+  const durations = steps.map(s => {
+    if (!s.startedAt) return 0
+    return (s.finishedAt ? new Date(s.finishedAt).getTime() : now) - new Date(s.startedAt).getTime()
+  })
+  const maxDur = Math.max(...durations, 1)
+
   return (
-    <ol className="divide-y hairline">
-      {steps.map((s, i) => {
-        const dur = s.startedAt ? (s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()) - new Date(s.startedAt).getTime() : null
-        const width = dur ? Math.max(3, (dur / maxDur) * 100) : 0
-        return (
-          <li key={s.id} className={cn('flex items-center gap-3 px-4', dense ? 'py-1.5' : 'py-2')}>
-            <span className="mono w-4 text-[10px] faint">{i + 1}</span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-[12.5px] font-medium">{s.stepName}</span>
-                <StatusBadge status={s.status} dot={false} className="scale-90" />
-                {s.retryCount > 0 && <span className="tone tone-warn">retry ×{s.retryCount}</span>}
-              </div>
-              <div className="mt-1 h-1 w-full overflow-hidden bg-[var(--c-surface-3)]" style={{ borderRadius: 999 }}>
+    <table className="dtable">
+      {compact ? (
+        <colgroup>
+          <col style={{ width: 38 }} />
+          <col />
+          <col style={{ width: 110 }} />
+          <col style={{ width: 86 }} />
+        </colgroup>
+      ) : (
+        <colgroup>
+          <col style={{ width: 34 }} />
+          <col style={{ width: 168 }} />
+          <col style={{ width: 118 }} />
+          <col />
+          <col style={{ width: 100 }} />
+          <col style={{ width: 78 }} />
+        </colgroup>
+      )}
+      <thead>
+        <tr>
+          <th className="text-right">#</th>
+          <th>Step</th>
+          <th>State</th>
+          {!compact && <th>Duration</th>}
+          <th className="text-right">Elapsed</th>
+          {!compact && <th className="text-right">Started</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {steps.map((s, i) => (
+          <tr key={s.id} style={{ height: dense ? 'var(--row-h-tight)' : undefined }}>
+            <td className="num text-right text-[10.5px] faint">{i + 1}</td>
+            <td>
+              <span className="truncate font-medium" title={s.stepName}>{s.stepName}</span>
+              {s.retryCount > 0 && <span className="tone tone-warn ml-2">retry ×{s.retryCount}</span>}
+            </td>
+            <td><StatusBadge status={s.status} dot={false} /></td>
+            {!compact && (
+            <td>
+              <div className="h-1.5 w-full overflow-hidden bg-[var(--c-surface-3)]" style={{ borderRadius: 999 }}>
                 <div
                   className="h-full"
                   style={{
-                    width: `${width}%`,
-                    background: s.status === 'failed' ? 'var(--c-danger)' : s.status === 'running' ? 'var(--c-info)' : s.status === 'waiting' ? 'var(--c-warn)' : 'var(--c-ok)',
+                    width: `${Math.max(2, (durations[i] / maxDur) * 100)}%`,
+                    background: s.status === 'failed' ? 'var(--c-danger)'
+                      : s.status === 'running' ? 'var(--c-info)'
+                        : s.status === 'waiting' ? 'var(--c-warn)' : 'var(--c-ok)',
                     borderRadius: 999,
                   }}
                 />
               </div>
-            </div>
-            <span className="num w-16 text-right text-[11.5px] muted">{formatDuration(dur)}</span>
-            <span className="num w-[70px] text-right text-[10.5px] faint">{s.startedAt ? fmtDateShort(s.startedAt).split(', ')[1] : '—'}</span>
-          </li>
-        )
-      })}
-    </ol>
+            </td>
+            )}
+            <td className="num text-right">{formatDuration(durations[i] || null)}</td>
+            {!compact && <td className="num text-right text-[10.5px] faint">{s.startedAt ? fmtClock(s.startedAt) : '—'}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }
 
 export function TraceWaterfall({
-  groups, height = 260,
+  groups,
 }: {
   groups: { workflow: WorkflowInstance; steps: StepInstance[] }[]
-  height?: number
 }) {
-  const allSteps = groups.flatMap(g => g.steps)
-  const start = Math.min(...allSteps.filter(s => s.startedAt).map(s => new Date(s.startedAt!).getTime()))
-  const end = Math.max(...allSteps.map(s => s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()))
+  const now = Date.now()
+  const allSteps = groups.flatMap(g => g.steps).filter(s => s.startedAt)
+  if (allSteps.length === 0) {
+    return <Empty title="No spans recorded" hint="Steps without start times cannot be placed on the timeline." />
+  }
+  const start = Math.min(...allSteps.map(s => new Date(s.startedAt!).getTime()))
+  const end = Math.max(...allSteps.map(s => (s.finishedAt ? new Date(s.finishedAt).getTime() : now)))
   const span = Math.max(end - start, 1)
   const colors: Record<string, string> = {
     completed: 'var(--c-ok)', running: 'var(--c-info)', waiting: 'var(--c-warn)',
     failed: 'var(--c-danger)', pending: 'var(--c-faint)', retry: 'var(--c-warn)', aborted: 'var(--c-faint)',
   }
   const ticks = [0, 0.25, 0.5, 0.75, 1]
+
   return (
-    <div className="overflow-hidden">
-      <div className="flex items-center justify-between px-4 pb-1 text-[10px] faint num">
-        {ticks.map(t => <span key={t}>{formatDuration(span * t)}</span>)}
-      </div>
-      <div className="relative px-4">
-        <div className="absolute inset-x-4 top-0 bottom-0 flex justify-between">
-          {ticks.map(t => <span key={t} className="w-px bg-[var(--c-chart-grid)]" />)}
+    <div>
+      <div className="flex border-b hairline">
+        <div className="shrink-0 border-r hairline px-3 py-1.5 text-[10px] uppercase tracking-[0.06em] faint"
+          style={{ width: 176 }}>
+          span
         </div>
-        <div className="relative" style={{ minHeight: height / 2 }}>
-          {groups.map(g => (
-            <div key={g.workflow.id} className="mb-2">
-              <div className="mb-1 flex items-center gap-2">
-                <span className="truncate text-[11.5px] font-semibold">{g.workflow.name}</span>
-                <StatusBadge status={g.workflow.status} dot={false} className="scale-90 origin-left" />
-                <span className="mono text-[10px] faint">
-                  {g.workflow.startedAt ? formatDuration((g.workflow.finishedAt ? new Date(g.workflow.finishedAt).getTime() : end) - new Date(g.workflow.startedAt).getTime()) : '—'}
-                </span>
-              </div>
-              <div className="space-y-0.5">
-                {g.steps.map(s => {
-                  if (!s.startedAt) return null
-                  const s0 = new Date(s.startedAt).getTime()
-                  const s1 = s.finishedAt ? new Date(s.finishedAt).getTime() : end
-                  const left = ((s0 - start) / span) * 100
-                  const width = Math.max(0.6, ((s1 - s0) / span) * 100)
-                  return (
-                    <div key={s.id} className="group flex items-center gap-2">
-                      <span className="w-[112px] shrink-0 truncate text-[10.5px] muted">{s.stepName}</span>
-                      <div className="relative h-4 flex-1">
-                        <div
-                          className="absolute top-1 h-2"
-                          title={`${s.stepName} · ${formatDuration(s1 - s0)}`}
-                          style={{
-                            left: `${left}%`, width: `${width}%`, background: colors[s.status] ?? 'var(--c-faint)',
-                            borderRadius: 2, opacity: s.status === 'completed' ? 0.9 : 1,
-                          }}
-                        />
-                      </div>
-                      <span className="num w-14 shrink-0 text-right text-[10px] faint">{formatDuration(s1 - s0)}</span>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+        <div className="relative flex-1 px-3 py-1.5">
+          <div className="flex justify-between text-[10px] faint num">
+            {ticks.map(t => <span key={t}>{formatDuration(span * t)}</span>)}
+          </div>
+        </div>
+        <div className="w-[76px] shrink-0 border-l hairline px-3 py-1.5 text-right text-[10px] uppercase tracking-[0.06em] faint">
+          dur
         </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t hairline px-4 py-2 text-[10.5px] muted">
+
+      {groups.map(g => (
+        <div key={g.workflow.id} className="border-b hairline last:border-b-0">
+          <div className="flex items-center gap-2 bg-[var(--c-surface-2)] px-3 py-1.5">
+            <span className="truncate text-[12px] font-semibold">{g.workflow.name}</span>
+            <StatusBadge status={g.workflow.status} dot={false} />
+            <span className="num ml-auto text-[10.5px] faint">
+              {g.workflow.startedAt
+                ? formatDuration((g.workflow.finishedAt ? new Date(g.workflow.finishedAt).getTime() : now) - new Date(g.workflow.startedAt).getTime())
+                : '—'}
+            </span>
+          </div>
+          {g.steps.filter(s => s.startedAt).map(s => {
+            const s0 = new Date(s.startedAt!).getTime()
+            const s1 = s.finishedAt ? new Date(s.finishedAt).getTime() : now
+            const left = ((s0 - start) / span) * 100
+            const width = Math.max(0.5, ((s1 - s0) / span) * 100)
+            return (
+              <div key={s.id} className="flex items-stretch border-t hairline">
+                <div className="flex shrink-0 items-center px-3" style={{ width: 176 }}>
+                  <span className="truncate text-[11.5px] muted" title={s.stepName}>{s.stepName}</span>
+                </div>
+                <div className="relative flex-1 px-3" style={{ minHeight: 26 }}>
+                  <div
+                    className="absolute top-1/2 h-2.5 -translate-y-1/2"
+                    title={`${s.stepName} · ${formatDuration(s1 - s0)}`}
+                    style={{ left: `calc(${left}% + 12px)`, width: `calc(${width}% - 4px)`, background: colors[s.status] ?? 'var(--c-faint)', borderRadius: 2 }}
+                  />
+                </div>
+                <div className="num flex w-[76px] shrink-0 items-center justify-end border-l hairline px-3 text-[10.5px] faint">
+                  {formatDuration(s1 - s0)}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ))}
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2.5 text-[11px] muted">
         <span className="font-medium text-[var(--c-text)]">Total span</span>
         <span className="num">{formatDuration(span)}</span>
         <span className="faint">·</span>
-        {Object.entries(colors).slice(0, 4).map(([k, v]) => (
-          <span key={k} className="flex items-center gap-1 capitalize"><span className="dot" style={{ background: v }} />{k}</span>
+        {(['completed', 'running', 'waiting', 'failed'] as const).map(k => (
+          <span key={k} className="flex items-center gap-1.5 capitalize"><span className="dot" style={{ background: colors[k] }} />{k}</span>
         ))}
       </div>
     </div>
   )
 }
 
-export function LogList({ logs, maxHeight = 260 }: { logs: WorkflowLogEntry[]; maxHeight?: number }) {
+export function LogList({ logs, maxHeight = 300, compact = false }: { logs: WorkflowLogEntry[]; maxHeight?: number; compact?: boolean }) {
   const [open, setOpen] = useState<string | null>(null)
   if (logs.length === 0) {
     return (
-      <div className="px-4 py-4 text-[11.5px] muted">
+      <div className="px-4 py-5 text-[11.5px] muted">
         No log rows for this workflow.
         <span className="ml-1 faint">The engine writes these only when a WorkflowLogWriter is configured.</span>
       </div>
@@ -346,40 +407,58 @@ export function LogList({ logs, maxHeight = 260 }: { logs: WorkflowLogEntry[]; m
   }
   return (
     <div className="overflow-auto scroll-thin" style={{ maxHeight }}>
-      <table className="w-full border-collapse text-[11.5px]">
-        <thead className="sticky top-0 bg-[var(--c-surface)] text-[10px] uppercase tracking-wide muted">
-          <tr className="border-b hairline">
-            <th className="w-[86px] px-3 py-1.5 text-left font-medium">Time</th>
-            <th className="w-[58px] px-2 py-1.5 text-left font-medium">Level</th>
-            <th className="w-[128px] px-2 py-1.5 text-left font-medium">Step</th>
-            <th className="px-2 py-1.5 text-left font-medium">Message</th>
-            <th className="w-[26px]" />
+      <table className="dtable">
+        <colgroup>
+          <col style={{ width: 84 }} />
+          <col style={{ width: 66 }} />
+          <col style={{ width: 150 }} />
+          <col />
+          <col style={{ width: 34 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Level</th>
+            <th>Step</th>
+            <th>Message</th>
+            <th />
           </tr>
         </thead>
         <tbody>
           {logs.map(l => (
             <Fragment key={l.id}>
-              <tr className="border-b hairline align-top hover:bg-[var(--c-surface-2)]">
-                <td className="num px-3 py-1 text-[10.5px] muted">{new Date(l.timestamp).toLocaleTimeString()}</td>
-                <td className="px-2 py-1">
-                  <span className="text-[10px] font-semibold uppercase" style={{ color: levelColor[l.level] }}>{l.level}</span>
+              <tr style={{ height: 'var(--row-h-tight)' }}>
+                <td className="mono text-[10.5px] muted">{fmtClock(l.timestamp)}</td>
+                <td>
+                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase" style={{ color: levelColor[l.level] }}>
+                    <span className="dot" />{l.level}
+                  </span>
                 </td>
-                <td className="truncate px-2 py-1 text-[10.5px] muted">{l.stepName ?? '—'}</td>
-                <td className="px-2 py-1">
-                  <span className="text-[11.5px]">{l.message}</span>
-                  {l.event && <span className="mono ml-1.5 text-[10px] faint">{l.event}</span>}
+                <td className="truncate text-[11px] muted" title={l.stepName ?? ''}>{l.stepName ?? '—'}</td>
+                <td
+                  className="wrap"
+                  style={compact
+                    ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+                    : { whiteSpace: 'normal', lineHeight: 1.35, paddingTop: 4, paddingBottom: 4 }}
+                >
+                  <span title={l.message}>{l.message}</span>
+                  {l.event && <span className="mono ml-2 text-[10px] faint">{l.event}</span>}
                 </td>
-                <td className="px-1 py-1">
+                <td className="text-right">
                   {l.data && (
-                    <button className="text-[10px] faint hover:text-[var(--c-text)]" onClick={() => setOpen(open === l.id ? null : l.id)}>
+                    <button
+                      className="text-[11px] faint hover:text-[var(--c-text)]"
+                      onClick={() => setOpen(open === l.id ? null : l.id)}
+                      title={open === l.id ? 'hide data' : 'show data'}
+                    >
                       {open === l.id ? '−' : '+'}
                     </button>
                   )}
                 </td>
               </tr>
               {open === l.id && l.data && (
-                <tr className="border-b hairline bg-[var(--c-surface-2)]">
-                  <td colSpan={5} className="px-3 py-1.5">
+                <tr>
+                  <td colSpan={5} className="wrap" style={{ background: 'var(--c-surface-2)', padding: '8px 12px' }}>
                     <pre className="mono overflow-x-auto text-[10.5px] muted">{JSON.stringify(l.data, null, 2)}</pre>
                   </td>
                 </tr>
@@ -397,34 +476,41 @@ export function RelatedWorkflows({
 }: { rows: WorkflowInstance[]; currentId: string; onSelect?: (id: string) => void }) {
   return (
     <div className="overflow-auto scroll-thin">
-      <table className="w-full border-collapse text-[11.5px]">
-        <thead className="text-[10px] uppercase tracking-wide muted">
-          <tr className="border-b hairline">
-            <th className="px-3 py-1.5 text-left font-medium">Name</th>
-            <th className="w-[96px] px-2 py-1.5 text-left font-medium">Status</th>
-            <th className="w-[92px] px-2 py-1.5 text-right font-medium">Duration</th>
-            <th className="w-[86px] px-2 py-1.5 text-left font-medium">Started</th>
-            <th className="w-[132px] px-2 py-1.5 text-left font-medium">ID</th>
+      <table className="dtable">
+        <colgroup>
+          <col />
+          <col style={{ width: 118 }} />
+          <col style={{ width: 88 }} />
+          <col style={{ width: 78 }} />
+          <col style={{ width: 140 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Status</th>
+            <th className="text-right">Duration</th>
+            <th className="text-right">Started</th>
+            <th>ID</th>
           </tr>
         </thead>
         <tbody>
           {rows.map(w => (
             <tr
               key={w.id}
+              data-selected={w.id === currentId}
               onClick={() => w.id !== currentId && onSelect?.(w.id)}
-              className={cn(
-                'border-b hairline last:border-0',
-                w.id === currentId ? 'bg-[var(--c-surface-2)]' : 'cursor-pointer hover:bg-[var(--c-surface-2)]',
-              )}
+              style={{ cursor: w.id === currentId ? 'default' : 'pointer' }}
             >
-              <td className="px-3 py-1.5">
-                <span className="font-medium">{w.name}</span>
-                {w.id === currentId && <span className="ml-1.5 text-[10px] faint">(this)</span>}
+              <td>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="truncate font-medium" title={w.name}>{w.name}</span>
+                  {w.id === currentId && <span className="text-[10px] faint">(this)</span>}
+                </div>
               </td>
-              <td className="px-2 py-1.5"><StatusBadge status={w.status} /></td>
-              <td className="num px-2 py-1.5 text-right muted">{formatDuration(durationOf(w))}</td>
-              <td className="num px-2 py-1.5 text-[10.5px] muted">{w.startedAt ? new Date(w.startedAt).toLocaleTimeString() : '—'}</td>
-              <td className="mono px-2 py-1.5 text-[10px] faint">{w.id}</td>
+              <td><StatusBadge status={w.status} /></td>
+              <td className="num text-right muted">{formatDuration(durationOf(w))}</td>
+              <td className="num text-right text-[10.5px] faint">{w.startedAt ? fmtClock(w.startedAt) : '—'}</td>
+              <td className="mono text-[10px] faint">{w.id.slice(0, 8)}</td>
             </tr>
           ))}
         </tbody>
@@ -440,7 +526,7 @@ export function StatusStrip({ workflows }: { workflows: WorkflowInstance[] }) {
   }, {})
   const order: WorkflowStatus[] = ['running', 'waiting', 'retry', 'pending', 'completed', 'failed', 'aborted']
   return (
-    <Surface className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-[11px]">
+    <Surface className="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-3.5 py-2 text-[11px]">
       {order.filter(s => byStatus[s]).map(s => (
         <span key={s} className="flex items-center gap-1.5">
           <StatusBadge status={s} dot />
@@ -449,5 +535,38 @@ export function StatusStrip({ workflows }: { workflows: WorkflowInstance[] }) {
       ))}
       <span className="ml-auto muted">{workflows.length} total · {priorityLabel(10)} priority mix included</span>
     </Surface>
+  )
+}
+
+
+export function CodeBlock({ title, value, height = 320 }: { title: string; value: unknown; height?: number }) {
+  const [copied, setCopied] = useState(false)
+  const text = JSON.stringify(value ?? {}, null, 2)
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-[10.5px] uppercase tracking-[0.06em] faint">{title}</span>
+        <button
+          className="text-[10.5px] text-[var(--c-accent)] hover:underline"
+          onClick={async () => {
+            try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200) } catch { /* clipboard blocked */ }
+          }}
+        >
+          {copied ? 'copied' : 'copy'}
+        </button>
+      </div>
+      <pre
+        className="mono scroll-thin overflow-auto p-3 text-[11px] leading-[1.5]"
+        style={{
+          height,
+          background: 'var(--c-surface-2)',
+          border: '1px solid var(--c-border)',
+          borderRadius: 'var(--c-radius-sm)',
+          color: 'var(--c-text)',
+        }}
+      >
+        {text}
+      </pre>
+    </div>
   )
 }

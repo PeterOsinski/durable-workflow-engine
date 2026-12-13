@@ -49,15 +49,15 @@ In live mode the date range initialises to the **last 30 days of data in that
 database**, not of wall-clock time — a database whose newest row is months old
 still opens on a populated screen.
 
-Three layout variants are mounted side by side and switch with query params:
+Two layout variants switch with query params:
 
 | Variant | Look | URL |
 |---|---|---|
 | **A** | shadcn / ReUI-style SaaS: light sidebar shell, KPI cards, stacked-area activity chart | `http://localhost:5177/?v=a&view=dashboard` |
 | **B** | IBM Carbon: UIShell header, squared tiles, Carbon `DataTable`/`Tag`/`Tabs`, IBM Plex | `http://localhost:5177/?v=b&view=dashboard` |
-| **C** | Command centre: dark, dense, three-pane, live feed, 90-day density heatmap | `http://localhost:5177/?v=c&view=dashboard` |
 
-`view` accepts `dashboard`, `browser`, `detail`, `trace`.
+`view` accepts `dashboard`, `browser`, `detail`, `trace`. Detail tabs are
+deep-linkable: `?view=detail&tab=logs|data|trace`.
 
 Screenshots of every variant × view:
 
@@ -81,10 +81,17 @@ Both modes feed the same UI; the header shows which one is active (`live` / `moc
 
 ## Design notes
 
-- All three variants share one set of blocks (`src/components`, `src/ui/kit.tsx`)
-  and restyle them through semantic CSS variables (`--c-surface`, `--c-ok`, …)
+- Both variants share one set of blocks (`src/components`, `src/ui/kit.tsx`) and
+  restyle them through semantic CSS variables (`--c-surface`, `--c-ok`, …)
   declared per variant in `src/index.css`. Variants differ in *layout*, not by
   duplicating components.
+- Data-reading surfaces share one table definition (`.dtable`) and one spacing
+  scale (`--pad-page`, `--pad-card`, `--row-h`, `--row-h-tight`), so A and B stay
+  visually consistent while each keeps its own density.
+- Dense tables use `table-layout: fixed` with explicit `colgroup` widths and
+  ellipsis, so long workflow names and envelopes never push a column out of the
+  card. Row content that matters (workflow name, id) is stacked, not squeezed
+  inline.
 - Carbon's stylesheet is imported into a low-priority cascade layer. It is
   unlayered by default, and unlayered CSS outranks Tailwind's layered utilities,
   which silently breaks layout (element `h1`/`p`/`table` rules win). Keep the

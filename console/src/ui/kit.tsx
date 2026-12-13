@@ -11,7 +11,10 @@ export function Section({
 }: { title: ReactNode; subtitle?: ReactNode; right?: ReactNode; className?: string; children?: ReactNode }) {
   return (
     <section className={cn('surface', className)}>
-      <header className="flex items-start justify-between gap-3 px-4 pt-3.5 pb-2.5">
+      <header
+        className="flex items-start justify-between gap-3"
+        style={{ padding: 'var(--pad-card)', paddingBottom: 10 }}
+      >
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold tracking-[-0.01em]">{title}</h2>
           {subtitle && <p className="mt-0.5 text-[11.5px] muted">{subtitle}</p>}
@@ -97,7 +100,7 @@ export function Kpi({
 }: { label: string; value: ReactNode; sub?: ReactNode; trend?: { dir: 'up' | 'down'; label: string }; tone?: string; spark?: ReactNode }) {
   const trendTone = trend?.dir === 'up' ? 'var(--c-ok)' : 'var(--c-danger)'
   return (
-    <div className="surface flex flex-col justify-between gap-2 px-3.5 py-3">
+    <div className="surface flex flex-col justify-between gap-2" style={{ padding: 'var(--pad-card)' }}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-[0.04em] muted">{label}</span>
         {trend && (
@@ -107,7 +110,7 @@ export function Kpi({
         )}
       </div>
       <div className="flex items-end justify-between gap-2">
-        <span className="num text-[23px] font-semibold leading-none tracking-[-0.02em]" style={{ color: tone === 'neutral' ? undefined : `var(--c-${tone})` }}>
+        <span className="num text-[24px] font-semibold leading-none tracking-[-0.02em]" style={{ color: tone === 'neutral' ? undefined : `var(--c-${tone})` }}>
           {value}
         </span>
         {spark && <div className="h-7 w-16 shrink-0">{spark}</div>}

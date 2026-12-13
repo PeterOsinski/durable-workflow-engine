@@ -214,8 +214,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
   const selected = details[selectedId]?.workflow ?? ds.workflows.find(w => w.id === selectedId)
   const traceId = selected?.traceId
+  // Live mode fetches the trace; mock mode derives it from the dataset. Without the
+  // fallback the "Related workflows" panel silently disappears in mock mode.
   const related = traceId
-    ? (traces[traceId] ?? []).filter(w => w.id !== selected?.id)
+    ? (traces[traceId] ?? mockDs.workflows.filter(w => w.traceId === traceId)).filter(w => w.id !== selected?.id)
     : []
 
   const stepsOf = (id: string) => details[id]?.steps ?? ds.steps.filter(s => s.workflowId === id).sort((a, b) => a.orderIndex - b.orderIndex)
