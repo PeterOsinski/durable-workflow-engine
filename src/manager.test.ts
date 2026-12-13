@@ -69,6 +69,22 @@ describe('WorkflowManager', () => {
         expect(storage.getWorkflows()[0].name).toBe('test-workflow');
     });
 
+    it('stores initial data as the workflow data so a re-scheduled run sees its own counters', async () => {
+        // A workflow that re-schedules itself (e.g. document-processing retry) passes the
+        // attempt counter through scheduleWorkflow; the new instance must see it in
+        // getData(), otherwise the retry can never recognise itself and loops.
+        const schema = z.object({ ocrRetryCount: z.number().optional() });
+        const workflow = new Workflow({}, new BasicWorkflowData(schema));
+        workflow.setSteps([{ name: 'step1', execute: async () => { } }]);
+
+        manager.registerWorkflow('test-workflow', workflow);
+        await manager.scheduleWorkflow('test-workflow', { ocrRetryCount: 1 });
+
+        const scheduled = storage.getWorkflows()[0];
+        expect(scheduled.data).toEqual({ ocrRetryCount: 1 });
+        expect(scheduled.initialData).toEqual({ ocrRetryCount: 1 });
+    });
+
     it('should return error for unknown workflow', async () => {
         //@ts-expect-error
         const result = manager.scheduleWorkflow('unknown-workflow');
