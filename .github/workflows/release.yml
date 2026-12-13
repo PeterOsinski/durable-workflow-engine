@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write     # commit the version bump and create the tag
+      id-token: write     # provenance now; trusted publishing (OIDC) later
 
     services:
       postgres:
@@ -132,9 +133,13 @@ jobs:
       # ── Publish ─────────────────────────────────────────────────────────────
       # prepublishOnly re-runs typecheck + tests + build, so what reaches the
       # registry is the tested artifact, not a stale dist/.
+      # --provenance signs the artefact with this workflow's identity. It works with a
+      # token today and is what trusted publishing uses, so the step survives the
+      # migration. Once the package has a Trusted Publisher configured on npmjs.com,
+      # delete the NPM_TOKEN secret and the env block below.
       - name: Publish to npm
         if: inputs.dry_run == false
-        run: npm publish
+        run: npm publish --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
