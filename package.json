@@ -1,79 +1,90 @@
 {
-  "name": "durable-workflow-engine",
-  "version": "0.1.1",
-  "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume and audit logs. Host services are injected through interfaces.",
-  "license": "ISC",
-  "author": "Piotr Osinski",
-  "keywords": [
-    "workflow",
-    "workflow-engine",
-    "orchestration",
-    "durable-execution",
-    "job-queue",
-    "saga",
-    "postgres",
-    "state-machine",
-    "retry",
-    "idempotency",
-    "typescript"
-  ],
-  "homepage": "https://github.com/PeterOsinski/durable-workflow-engine#readme",
-  "bugs": {
-    "url": "https://github.com/PeterOsinski/durable-workflow-engine/issues"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/PeterOsinski/durable-workflow-engine.git"
-  },
-  "engines": {
-    "node": ">=20"
-  },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+    "name": "durable-workflow-engine",
+    "version": "0.1.1",
+    "description": "Durable, Postgres-backed workflow engine: steps, waits, retries, leasing, pause/resume and audit logs. Host services are injected through interfaces.",
+    "license": "ISC",
+    "author": "Piotr Osinski",
+    "keywords": [
+        "workflow",
+        "workflow-engine",
+        "orchestration",
+        "durable-execution",
+        "job-queue",
+        "saga",
+        "postgres",
+        "state-machine",
+        "retry",
+        "idempotency",
+        "typescript"
+    ],
+    "homepage": "https://github.com/PeterOsinski/durable-workflow-engine#readme",
+    "bugs": {
+        "url": "https://github.com/PeterOsinski/durable-workflow-engine/issues"
     },
-    "./testing": {
-      "types": "./dist/testing.d.ts",
-      "default": "./dist/testing.js"
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/PeterOsinski/durable-workflow-engine.git"
     },
-    "./package.json": "./package.json"
-  },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "build:watch": "tsc -p tsconfig.build.json --watch",
-    "typecheck": "tsc -p tsconfig.build.json --noEmit",
-    "test": "LOGGER_SILENT=1 vitest run",
-    "prepublishOnly": "npm run typecheck && npm run test -- --retry=2 && npm run build",
-    "prepare": "tsc -p tsconfig.build.json",
-    "console:api": "node console/server/index.ts",
-    "console:dev": "npm --prefix console run dev",
-    "console:dev:live": "npm --prefix console run dev:live"
-  },
-  "peerDependencies": {
-    "zod": "^4.0.0"
-  },
-  "dependencies": {},
-  "devDependencies": {
-    "@types/node": "^24.10.1",
-    "@types/pg": "^8.15.6",
-    "pg": "^8.16.3",
-    "typescript": "^5.9.3",
-    "vitest": "4.0.15",
-    "zod": "^4.1.13"
-  },
-  "allowScripts": {
-    "esbuild": true,
-    "fsevents": true
-  },
-  "publishConfig": {
-    "access": "public"
-  }
+    "engines": {
+        "node": ">=20"
+    },
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./testing": {
+            "types": "./dist/testing.d.ts",
+            "default": "./dist/testing.js"
+        },
+        "./package.json": "./package.json",
+        "./console": {
+            "types": "./dist/console/server.d.ts",
+            "default": "./dist/console/server.js"
+        }
+    },
+    "files": [
+        "dist",
+        "bin",
+        "docs",
+        "README.md",
+        "LICENSE"
+    ],
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "build:watch": "tsc -p tsconfig.build.json --watch",
+        "typecheck": "tsc -p tsconfig.build.json --noEmit",
+        "typecheck:examples": "tsc -p tsconfig.examples.json",
+        "test": "LOGGER_SILENT=1 vitest run",
+        "prepublishOnly": "npm run typecheck && npm run test -- --retry=2 && npm run build && npm run build:console-ui",
+        "prepare": "tsc -p tsconfig.build.json",
+        "build:console-ui": "npm --prefix console run build && rm -rf dist/console-ui && cp -R console/dist dist/console-ui",
+        "console:api": "npm run build && node dist/console/cli.js",
+        "console:dev": "npm --prefix console run dev",
+        "console:dev:live": "npm --prefix console run dev:live"
+    },
+    "peerDependencies": {
+        "zod": "^4.0.0"
+    },
+    "dependencies": {},
+    "devDependencies": {
+        "@types/node": "^24.10.1",
+        "@types/pg": "^8.15.6",
+        "pg": "^8.16.3",
+        "typescript": "^5.9.3",
+        "vitest": "4.0.15",
+        "zod": "^4.1.13"
+    },
+    "allowScripts": {
+        "esbuild": true,
+        "fsevents": true
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "bin": {
+        "dwe-console": "./bin/dwe-console.js"
+    }
 }

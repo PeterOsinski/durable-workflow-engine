@@ -25,9 +25,9 @@ const ALLOWED_EXTERNALS = new Set([
 
 /** Node builtins (with or without the `node:` prefix). */
 const NODE_BUILTINS = new Set([
-    'async_hooks', 'crypto', 'fs', 'path', 'stream', 'util', 'events',
-    'node:async_hooks', 'node:crypto', 'node:fs', 'node:path', 'node:stream',
-    'node:util', 'node:events',
+    'async_hooks', 'crypto', 'fs', 'fs/promises', 'http', 'path', 'stream', 'util', 'events',
+    'node:async_hooks', 'node:crypto', 'node:fs', 'node:fs/promises', 'node:http', 'node:path',
+    'node:stream', 'node:util', 'node:events',
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -39,7 +39,10 @@ function walk(dir: string, out: string[] = []): string[] {
     return out;
 }
 
-const IMPORT_RE = /(?:from|require\s*\()\s*['"]([^'"]+)['"]/g;
+// Matches real import forms only. The previous regex also matched the bare word
+// `from` in ordinary code (e.g. `const from = url.searchParams.get('from')`),
+// which produced false positives once the console server lived in src/.
+const IMPORT_RE = /\b(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\bfrom\s*)?['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
 describe('package boundary', () => {
     const files = walk(SRC_ROOT).filter(f => !f.endsWith('.test.ts') && !f.endsWith('workflow.test-utils.ts') && f !== join(SRC_ROOT, 'testing.ts'));
@@ -53,7 +56,7 @@ describe('package boundary', () => {
             IMPORT_RE.lastIndex = 0;
 
             while ((match = IMPORT_RE.exec(source))) {
-                const spec = match[1];
+                const spec = match[1] ?? match[2];
 
                 // Relative import — must stay inside the package.
                 if (spec.startsWith('.')) {

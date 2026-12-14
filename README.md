@@ -17,24 +17,57 @@ pause/resume, abort and audit logs without writing a state machine yourself.
 
 ## Console (optional)
 
-`console/` is an optional, read-only ops UI that mirrors the two ai-core screens
+`console/` is an optional ops UI that mirrors the two ai-core screens
 this engine is operated from — the **dashboard** and the **workflow browser** —
 and adds an activity-chart date range plus a **trace waterfall** for a single
 workflow.
 
-It is not part of the published package and is not needed to run workflows.
-Built with IBM Carbon, with a read-only TypeScript REST API that serves all of
-the data it shows.
+It ships **inside the package** (`dist/console` + the built UI in
+`dist/console-ui`) and is never on the import path unless you ask for it — the
+engine does not depend on it, and it is not started by importing the package.
 
-![Workflow console](console/shots/b-dashboard.png)
+![Workflow console](docs/screenshots/dashboard.png)
+
+### Run it as a process
 
 ```bash
-cd console && npm install && npm run dev          # http://localhost:5177  (mock data)
-
-# against the engine's database
-DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
-npm run dev:live                                             # :5177
+DATABASE_URL=postgres://user:pass@host:5432/db npx durable-workflow-engine dwe-console
+# REST API + UI on http://localhost:5181
 ```
+
+`PORT`, `CONSOLE_PASSWORD` (optional password gate) and `CONSOLE_BASE_PATH`
+configure it.
+
+### Embed it in an existing server
+
+```ts
+import { createConsoleHandler } from 'durable-workflow-engine/console'
+
+const consoleHandler = createConsoleHandler({ pool, basePath: '/console' })
+
+createServer(async (req, res) => {
+  if (await consoleHandler(req, res)) return   // /console and /console/api
+  // …your app
+})
+```
+
+`createConsoleHandler` reuses your pool, serves the packaged UI, and returns
+`true` only for requests it handled. `startConsole()` / `createConsoleServer()`
+are the programmatic versions of the CLI.
+
+Full runnable examples: [`examples/console/`](./examples/console) (embedded and
+standalone) and [`examples/workflows/`](./examples/workflows) for the workflow
+patterns.
+
+### Pause / drain / resume
+
+The console's **Workflow state** screen pauses new work per workflow name, or
+resumes it — writing the same `paused_workflow_names` rows as the engine's
+`pauseWorkflowName` / `resumeWorkflowName`. `drain` lets in-flight runs finish,
+`stop` also halts them. This is the only write path in the console; everything
+else is read-only.
+
+![Workflow state](docs/screenshots/workflow-state.png)
 
 See [`console/README.md`](./console/README.md) for screenshots of every screen,
 the API surface, and the feature-by-feature parity table against ai-core's

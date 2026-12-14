@@ -4,7 +4,10 @@ import {
   durationOf, type ActivityPoint, type Dataset, type StepInstance, type WorkflowInstance, type WorkflowLogEntry,
 } from './types'
 
+// Explicit API base (dev / split deployments) or same-origin when the console is
+// served by its own REST API (the packaged `dwe-console` process).
 const API = import.meta.env.VITE_API_BASE as string | undefined
+const BASE = API ?? ''
 
 export interface Stats {
   total: number
@@ -140,7 +143,17 @@ export interface ConsoleState {
   authError?: string
   login: (password: string) => Promise<boolean>
   logout: () => Promise<void>
+  /** Paused workflow names (the engine's paused_workflow_names table). */
+  pauses: PauseRow[]
+  pausesAvailable: boolean
+  pauseName: (name: string, mode: PauseMode) => Promise<void>
+  resumeName: (name: string) => Promise<void>
+  pausedMode: (name: string) => PauseMode | undefined
 }
+
+export type PauseMode = 'drain' | 'stop'
+export interface PauseRow { name: string; mode: PauseMode }
+
 
 const Ctx = createContext<ConsoleState | null>(null)
 
@@ -156,7 +169,7 @@ function setToken(token: string | null) {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, {
+  const res = await fetch(`${BASE}${path}`, {
     headers: authToken ? { authorization: `Bearer ${authToken}` } : undefined,
   })
   if (res.status === 401) {
@@ -169,8 +182,22 @@ async function getJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
+async function sendJson<T>(path: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(authToken ? { authorization: `Bearer ${authToken}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) { setToken(null); onUnauthorized?.(); throw new Error('Session expired — sign in again') }
+  if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => '')}`.slice(0, 200))
+  return res.json() as Promise<T>
+}
+
 export function ConsoleProvider({ children, initialId }: { children: ReactNode; initialId?: string }) {
-  const live = Boolean(API)
+  const [live, setLive] = useState(Boolean(API))
   const mockDs = useMemo(() => buildDataset(), [])
 
   const today = new Date()
@@ -187,9 +214,22 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   const [lastUpdated, setLastUpdated] = useState<Date | undefined>()
   const [nonce, setNonce] = useState(0)
 
+  // Served by our own API (packaged console): no env var, but /api/health answers.
+  useEffect(() => {
+    if (API) return
+    let cancelled = false
+    fetch('/api/health')
+      .then(r => (r.ok ? r.json() : null))
+      .then((h: { ok?: boolean } | null) => { if (!cancelled && h?.ok) setLive(true) })
+      .catch(() => { /* dev server without the API: stay on mock data */ })
+    return () => { cancelled = true }
+  }, [])
+
   const [authRequired, setAuthRequired] = useState<boolean>(!live ? false : true)
   const [authed, setAuthed] = useState<boolean>(!live ? true : Boolean(authToken))
   const [authError, setAuthError] = useState<string | undefined>()
+  const [pauses, setPauses] = useState<PauseRow[]>([])
+  const [pausesAvailable, setPausesAvailable] = useState(false)
   const [payload, setPayload] = useState<LivePayload | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -204,7 +244,7 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     let cancelled = false
     ;(async () => {
       try {
-        const h = await (await fetch(`${API}/api/health`)).json()
+        const h = await (await fetch(`${BASE}/api/health`)).json()
         if (cancelled) return
         setAuthRequired(Boolean(h.authRequired))
         if (!h.authRequired) setAuthed(true)
@@ -221,6 +261,16 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     return () => { onUnauthorized = null }
   }, [])
 
+  // pause state lives in its own endpoint (the UI writes to it)
+  useEffect(() => {
+    if (!live || !authed) return
+    let cancelled = false
+    getJson<{ available: boolean; pauses: PauseRow[] }>('/api/pauses')
+      .then(r => { if (!cancelled) { setPauses(r.pauses); setPausesAvailable(r.available) } })
+      .catch(() => { if (!cancelled) setPausesAvailable(false) })
+    return () => { cancelled = true }
+  }, [live, authed, nonce])
+
   // first load: ask the API for its data range, then anchor the range to it
   useEffect(() => {
     if (!live || !authed) return
@@ -236,7 +286,10 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
           rangeInitialised.current = true
           setFrom(start); setTo(max); setPresetId('30d')
         }
-        if (!selectedId && p.workflows.length) setSelectedId(p.workflows[0].id)
+        // The initial selection may be the mock hero; pick a real row once live.
+        if ((!selectedId || !p.workflows.some(w => w.id === selectedId)) && p.workflows.length) {
+          setSelectedId(p.workflows[0].id)
+        }
       } catch (e) {
         if (!cancelled) setError(String(e))
       }
@@ -281,6 +334,10 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   // detail + trace on selection
   useEffect(() => {
     if (!live || !authed || !selectedId) return
+    // Don't fetch a detail for an id that is neither on this page nor deep-linked
+    // (the mock selection survives one render when the same-origin API is found).
+    const known = payload?.workflows.some(w => w.id === selectedId) || initialId === selectedId
+    if (!known) return
     let cancelled = false
     ;(async () => {
       try {
@@ -393,7 +450,7 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     login: async (password: string) => {
       setAuthError(undefined)
       try {
-        const r = await fetch(`${API}/api/login`, {
+        const r = await fetch(`${BASE}/api/login`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ password }),
@@ -408,9 +465,20 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
         return false
       }
     },
+    pauses,
+    pausesAvailable,
+    pauseName: async (name: string, mode: PauseMode) => {
+      const r = await sendJson<{ pauses: PauseRow[] }>('/api/pauses', 'POST', { name, mode })
+      setPauses(r.pauses)
+    },
+    resumeName: async (name: string) => {
+      const r = await sendJson<{ pauses: PauseRow[] }>(`/api/pauses/${encodeURIComponent(name)}`, 'DELETE')
+      setPauses(r.pauses)
+    },
+    pausedMode: (name: string) => pauses.find(p => p.name === name)?.mode,
     logout: async () => {
       try {
-        await fetch(`${API}/api/logout`, {
+        await fetch(`${BASE}/api/logout`, {
           method: 'POST',
           headers: authToken ? { authorization: `Bearer ${authToken}` } : undefined,
         })

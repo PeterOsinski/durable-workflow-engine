@@ -1,8 +1,12 @@
 # Workflow console
 
-An **optional** read-only console for `durable-workflow-engine`. It is not part of
-the published package (`files` in the root `package.json` only ships `dist`), and
-nothing here is required to run workflows.
+An **optional** console for `durable-workflow-engine`. The API and the built UI
+ship inside the package (`dist/console` + `dist/console-ui`), but nothing here is
+on the import path or started by importing the engine.
+
+This directory is the UI's source. To run the packaged console:
+`npx durable-workflow-engine dwe-console`; to embed it in your own server see
+[`../examples/console/embedded.ts`](../examples/console/embedded.ts).
 
 Built with **IBM Carbon** (UIShell header, squared tiles, Carbon `DataTable` /
 `Tag` / `Tabs` / `Search`, IBM Plex, 8px grid). Three screens: Overview,
@@ -44,6 +48,10 @@ trace.
 
 ![Trace tab](shots/b-detail-trace.png)
 
+**Workflow state** — pause (drain/stop) or resume new work per workflow name.
+
+![Workflow state](shots/b-state.png)
+
 **Sign in** — shown when the API runs with `CONSOLE_PASSWORD`.
 
 ![Login](shots/b-login.png)
@@ -58,17 +66,19 @@ npm run dev          # http://localhost:5177  (mock data — no database needed)
 
 ### Against the real database
 
-The console reads through a small read-only REST API (`server/index.ts`, Node
-with built-in type stripping — no build step). Point it at the same Postgres the
+The console reads through a small REST API (`src/console/server.ts` in the engine
+package, served by `dist/console/cli.js`). Point it at the same Postgres the
 worker writes to:
 
 ```bash
 cd console
-DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
-npm run dev:live                                             # :5177, VITE_API_BASE=:5181
+DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # builds + :5181
+npm run dev:live                                             # :5177 (Vite, proxies nothing — uses :5181)
 ```
 
 Or from the repo root: `npm run console:api` and `npm run console:dev:live`.
+The packaged UI detects a same-origin API, so `dwe-console` needs no
+`VITE_API_BASE` at all.
 
 Requires **Node ≥ 22.18** (native TypeScript type stripping). Without
 `VITE_API_BASE` the console falls back to the mock dataset, so the UI works with
@@ -94,8 +104,8 @@ wrong password; tokens are per-server-process, so a restart signs everyone out.
 
 ## REST API
 
-Read-only by design and schema-adaptive — it selects only the columns that exist,
-because older databases predate additions such as `initial_data`.
+Read-only except pause state, and schema-adaptive — it selects only the columns
+that exist, because older databases predate additions such as `initial_data`.
 
 | Endpoint | Purpose |
 |---|---|
@@ -105,6 +115,8 @@ because older databases predate additions such as `initial_data`.
 | `GET /api/bootstrap` | paged workflow list + everything the dashboard needs |
 | `GET /api/workflows/:id` | one workflow with its steps and logs |
 | `GET /api/trace/:traceId` | every workflow sharing a trace, with steps |
+| `GET /api/pauses` | paused workflow names + modes |
+| `POST /api/pauses` · `DELETE /api/pauses/:name` | pause (drain/stop) / resume a workflow name |
 
 `/api/bootstrap` query params: `from`, `to` (ISO), `limit` (≤2000), `offset`,
 `status` (`pending|running|waiting|retry|completed|failed|aborted`), `name`
@@ -145,6 +157,22 @@ http://localhost:5177/?view=dashboard
 npm run shots        # mock dataset → console/shots/*.png (Playwright)
 ```
 
+## Pause / drain / resume
+
+The **Workflow state** screen writes `paused_workflow_names.name + mode`, the
+same table the engine's `pauseWorkflowName` / `resumeWorkflowName` use — the
+worker re-reads it on its next poll, so a paused name stops being leased without
+restarting anything.
+
+| Control | Mode | Effect |
+|---|---|---|
+| Drain | `drain` | in-flight runs finish; no new runs of that name are leased |
+| Stop | `stop` | in-flight runs are halted as well |
+| Resume | — | deletes the row; leasing continues |
+
+API: `GET /api/pauses`, `POST /api/pauses {name, mode}`, `DELETE /api/pauses/:name`.
+These are the console's only writes; all other routes are read-only.
+
 ## Parity with the ai-core UI
 
 This console is a rewrite of the read side of `apps/ui`. Everything that screen
@@ -172,7 +200,7 @@ controls appear disabled rather than silently doing nothing.
 | Detail: workflow-level events panel | ✅ "Workflow events" panel above the per-step list for logs not attached to a step |
 | Detail: workflow instance data | ✅ **Data** tab: Initial (as scheduled) / Final (or Current while running) / Changes |
 | Trace list: related workflows + total span | ✅ Trace tab (waterfall span + in-trace table) |
-| Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
+| Workflow State: pause/resume management | ✅ **Workflow state** screen: per-name Drain / Stop / Resume |
 | — | ✅ **new**: span waterfall across a trace |
 
 Two ai-core dashboard panels are intentionally absent because they are

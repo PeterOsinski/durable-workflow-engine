@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Header, HeaderName, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
-import { Dashboard, List } from '@carbon/icons-react'
+import { Dashboard, List, Pause, Play } from '@carbon/icons-react'
 import { PAGE_SIZE, useConsole, type TypeRow } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
@@ -98,6 +98,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
   const navItems: { id: View; label: string; Icon: typeof Dashboard }[] = [
     { id: 'dashboard', label: 'Overview', Icon: Dashboard },
     { id: 'browser', label: 'Workflows', Icon: List },
+    { id: 'state', label: 'Workflow state', Icon: Pause },
   ]
 
   const rows = c.workflows.slice(0, 40)
@@ -285,6 +286,90 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
               </div>
             )}
 
+            {view === 'state' && (
+              <div className="space-y-[var(--gap-section)]">
+                <div>
+                  <h1 className="text-[24px] font-normal leading-tight">Workflow state</h1>
+                  <p className="text-[13px]" style={{ color: 'var(--c-muted)' }}>
+                    Pause new work per workflow name, or resume it. Writes the same
+                    <span className="mono"> paused_workflow_names </span>
+                    rows the engine's pauseWorkflowName / resumeWorkflowName use — a running worker picks it up on its next poll.
+                  </p>
+                </div>
+
+                {!c.pausesAvailable && (
+                  <InlineNotification
+                    kind="info"
+                    lowContrast
+                    title="Pause controls need the API"
+                    subtitle="Start the console API against the engine database (and ensure the paused_workflow_names table exists)."
+                    hideCloseButton
+                  />
+                )}
+
+                <TableContainer
+                  title={`${c.workflowNames.length} workflow names`}
+                  description="drain lets in-flight runs finish; stop also halts them"
+                >
+                  <Table size="sm" useZebraStyles>
+                    <TableHead>
+                      <TableRow>
+                        <TableHeader>Workflow</TableHeader>
+                        <TableHeader className="text-right">Runs in window</TableHeader>
+                        <TableHeader>State</TableHeader>
+                        <TableHeader>Controls</TableHeader>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {c.workflowNames.map(name => {
+                        const mode = c.pausedMode(name)
+                        const runs = c.types.find(t => t.name === name)?.runs ?? 0
+                        return (
+                          <TableRow key={name}>
+                            <TableCell className="text-[12.5px]">{name}</TableCell>
+                            <TableCell className="num text-right text-[12px]">{runs}</TableCell>
+                            <TableCell>
+                              {mode
+                                ? <Tag type="purple" size="sm">paused · {mode}</Tag>
+                                : <Tag type="green" size="sm">active</Tag>}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  size="sm"
+                                  kind="ghost"
+                                  disabled={!c.pausesAvailable || mode === 'drain'}
+                                  onClick={() => void c.pauseName(name, 'drain')}
+                                >
+                                  <Pause size={14} className="mr-1" />Drain
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  kind="ghost"
+                                  disabled={!c.pausesAvailable || mode === 'stop'}
+                                  onClick={() => void c.pauseName(name, 'stop')}
+                                >
+                                  <Pause size={14} className="mr-1" />Stop
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  kind="tertiary"
+                                  disabled={!c.pausesAvailable || !mode}
+                                  onClick={() => void c.resumeName(name)}
+                                >
+                                  <Play size={14} className="mr-1" />Resume
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </div>
+            )}
+
             {view === 'browser' && (
               <div className="space-y-[var(--gap-section)]">
                 <div>
@@ -363,7 +448,12 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                             <TableRow key={w.id} onClick={() => c.select(w.id)} style={{ cursor: 'pointer', background: w.id === c.selectedId ? 'var(--c-surface-2)' : undefined }}>
                               <TableCell><CTag status={w.status} /></TableCell>
                               <TableCell>
-                                <div className="text-[12.5px]">{w.name}</div>
+                                <div className="flex items-center gap-2 text-[12.5px]">
+                                  {w.name}
+                                  {c.pausedMode(w.name) && (
+                                    <Tag type="purple" size="sm">paused · {c.pausedMode(w.name)}</Tag>
+                                  )}
+                                </div>
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.id}</div>
                               </TableCell>
                               <TableCell className="text-[12px]">{w.priority === 10 ? 'high' : w.priority === 0 ? 'low' : 'normal'}</TableCell>
@@ -416,6 +506,9 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                     <div className="flex items-center gap-2">
                       <h1 className="truncate text-[24px] font-normal leading-tight">{c.selected.name}</h1>
                       <CTag status={c.selected.status} />
+                      {c.pausedMode(c.selected.name) && (
+                        <Tag type="purple" size="sm">paused · {c.pausedMode(c.selected.name)}</Tag>
+                      )}
                     </div>
                     <div className="mono mt-1 text-[12px]" style={{ color: 'var(--c-muted)' }}>
                       {c.selected.id} · trace {c.selected.traceId ?? '—'}

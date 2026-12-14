@@ -3,13 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Optional read-only console for durable-workflow-engine: dashboard, workflow browser, trace view.",
+  "description": "Optional console for durable-workflow-engine: dashboard, workflow browser, trace view, pause/drain controls.",
   "scripts": {
     "dev": "vite --port 5177 --strictPort",
     "build": "vite build",
     "preview": "vite preview --port 5178 --strictPort",
     "shots": "node scripts/shoot.mjs",
-    "api": "node server/index.ts",
+    "api": "npm --prefix .. run build && node ../dist/console/cli.js",
     "dev:live": "VITE_API_BASE=http://localhost:5181 vite --port 5177 --strictPort",
     "typecheck": "tsc --noEmit"
   },
