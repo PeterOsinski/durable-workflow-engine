@@ -50,6 +50,11 @@ function computeStats(ds: Dataset, from: Date, to: Date): Stats {
   }
 }
 
+export interface TypeRow {
+  name: string; runs: number; completed: number; failed: number
+  success: number; avg: number; max: number
+}
+
 interface LivePayload {
   range: { min: string; max: string }
   workflows: WorkflowInstance[]
@@ -57,6 +62,37 @@ interface LivePayload {
   logs: WorkflowLogEntry[]
   activity: ActivityPoint[]
   stats: Stats
+  total: number
+  limit: number
+  offset: number
+  types: TypeRow[]
+  durationBuckets: { label: string; count: number }[]
+  workflowNames: string[]
+}
+
+export const PAGE_SIZE = 25
+
+/** Same shape as the server's per-type aggregate, for mock mode. */
+function computeTypes(rows: WorkflowInstance[]): TypeRow[] {
+  const by = new Map<string, TypeRow>()
+  for (const w of rows) {
+    const t = by.get(w.name) ?? { name: w.name, runs: 0, completed: 0, failed: 0, success: 0, avg: 0, max: 0 }
+    t.runs++
+    if (w.status === 'completed') t.completed++
+    if (w.status === 'failed') t.failed++
+    const d = w.startedAt && w.finishedAt
+      ? new Date(w.finishedAt).getTime() - new Date(w.startedAt).getTime() : null
+    if (d !== null) { t.max = Math.max(t.max, d) }
+    by.set(w.name, t)
+  }
+  return [...by.values()].map(t => {
+    const finished = t.completed + t.failed
+    const timed = rows.filter(w => w.name === t.name && w.startedAt && w.finishedAt)
+    const avg = timed.length
+      ? timed.reduce((a, w) => a + (new Date(w.finishedAt!).getTime() - new Date(w.startedAt!).getTime()), 0) / timed.length
+      : 0
+    return { ...t, success: finished ? t.completed / finished : 0, avg }
+  }).sort((a, b) => b.runs - a.runs)
 }
 
 interface DetailPayload { workflow: WorkflowInstance; steps: StepInstance[]; logs: WorkflowLogEntry[] }
@@ -75,6 +111,10 @@ export interface ConsoleState {
   stats: Stats
   activity: ActivityPoint[]
   buckets: { label: string; count: number }[]
+  types: TypeRow[]
+  total: number
+  offset: number
+  setOffset: (n: number) => void
   selectedId: string
   select: (id: string) => void
   selected?: WorkflowInstance
@@ -142,6 +182,7 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   const [name, setName] = useState('')
   const [statusFilter, setStatus] = useState('all')
   const [priorityFilter, setPriority] = useState('all')
+  const [offset, setOffset] = useState(0)
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | undefined>()
   const [nonce, setNonce] = useState(0)
@@ -217,10 +258,12 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
         const qs = new URLSearchParams({
           from: from.toISOString(),
           to: new Date(to.getTime() + (23 * 3600 + 59 * 60) * 1000).toISOString(),
-          limit: '300',
+          limit: String(PAGE_SIZE),
+          offset: String(offset),
         })
         if (statusFilter !== 'all') qs.set('status', statusFilter)
         if (name.trim()) qs.set('name', name.trim())
+        if (priorityFilter !== 'all') qs.set('priority', priorityFilter)
         const p = await getJson<LivePayload>(`/api/bootstrap?${qs}`)
         if (!cancelled) setPayload(p)
       } catch (e) {
@@ -230,7 +273,10 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [live, authed, from, to, statusFilter, name, priorityFilter, nonce])
+  }, [live, authed, from, to, statusFilter, name, priorityFilter, offset, nonce])
+
+  // a new range / filter invalidates the page offset
+  useEffect(() => { setOffset(0) }, [from, to, statusFilter, name, priorityFilter])
 
   // detail + trace on selection
   useEffect(() => {
@@ -270,29 +316,32 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     ? { workflows: payload.workflows, steps: payload.steps, logs: payload.logs }
     : mockDs
 
+  const matchesPriority = (w: WorkflowInstance) => {
+    const p = w.priority ?? 5
+    return priorityFilter === 'all' ? true
+      : priorityFilter === 'high' ? p >= 10
+        : priorityFilter === 'low' ? p <= 0
+          : p > 0 && p < 10
+  }
+
+  // Everything matching the range + filters, before paging: the aggregates and
+  // the total must describe the result set, not the page.
+  const mockFiltered = (() => {
+    let xs = mockDs.workflows.filter(w => {
+      const t = new Date(w.createdAt).getTime()
+      return t >= from.getTime() && t <= to.getTime() + 86_400_000
+    })
+    if (name.trim()) {
+      const q = name.trim().toLowerCase()
+      xs = xs.filter(w => w.name.toLowerCase().includes(q) || (w.customId ?? '').toLowerCase().includes(q))
+    }
+    if (statusFilter !== 'all') xs = xs.filter(w => w.status === statusFilter)
+    return xs.filter(matchesPriority)
+  })()
+
   const workflows = live
-    ? (payload?.workflows ?? []).filter(w =>
-      priorityFilter === 'all' ? true
-        : priorityFilter === 'high' ? (w.priority ?? 5) >= 10
-          : priorityFilter === 'low' ? (w.priority ?? 5) <= 0
-            : (w.priority ?? 5) === 5)
-    : (() => {
-      let xs = mockDs.workflows.filter(w => {
-        const t = new Date(w.createdAt).getTime()
-        return t >= from.getTime() && t <= to.getTime() + 86_400_000
-      })
-      if (name.trim()) {
-        const q = name.trim().toLowerCase()
-        xs = xs.filter(w => w.name.toLowerCase().includes(q) || (w.customId ?? '').toLowerCase().includes(q))
-      }
-      if (statusFilter !== 'all') xs = xs.filter(w => w.status === statusFilter)
-      xs = xs.filter(w =>
-        priorityFilter === 'all' ? true
-          : priorityFilter === 'high' ? (w.priority ?? 5) >= 10
-            : priorityFilter === 'low' ? (w.priority ?? 5) <= 0
-              : (w.priority ?? 5) === 5)
-      return xs
-    })()
+    ? (payload?.workflows ?? [])
+    : mockFiltered.slice(offset, offset + PAGE_SIZE)
 
   const selected = details[selectedId]?.workflow ?? ds.workflows.find(w => w.id === selectedId)
   const traceId = selected?.traceId
@@ -320,9 +369,10 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     workflows,
     stats: payload?.stats ?? computeStats(mockDs, from, to),
     activity: payload?.activity ?? activitySeries(mockDs, from, to),
-    buckets: live
-      ? durationBuckets(ds)
-      : durationBuckets(mockDs),
+    buckets: live && payload?.durationBuckets ? payload.durationBuckets : durationBuckets(mockDs),
+    types: live && payload?.types ? payload.types : computeTypes(mockFiltered),
+    total: live ? (payload?.total ?? workflows.length) : mockFiltered.length,
+    offset, setOffset,
     selectedId,
     select: setSelectedId,
     selected,
@@ -331,7 +381,9 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     logsOf, stepsOf,
     name, setName, statusFilter, setStatus,
     priorityFilter, setPriority,
-    workflowNames: [...new Set(ds.workflows.map(w => w.name))].sort(),
+    workflowNames: live && payload?.workflowNames
+      ? payload.workflowNames
+      : [...new Set(ds.workflows.map(w => w.name))].sort(),
     refresh: () => setNonce(n => n + 1),
     autoRefresh, setAutoRefresh,
     lastUpdated,

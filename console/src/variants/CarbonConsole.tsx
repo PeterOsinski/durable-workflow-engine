@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Header, HeaderName, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
 import { Dashboard, List } from '@carbon/icons-react'
-import { useConsole } from '../lib/store'
+import { PAGE_SIZE, useConsole, type TypeRow } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
 import { DateRange, PerStepView, StepsList, TraceWaterfall, WorkflowDataPanel } from '../components/blocks'
@@ -42,61 +42,46 @@ function CTag({ status }: { status: string }) {
 
 const TAB_ORDER = ['steps', 'trace', 'data']
 
-function TypeBreakdown({ rows }: { rows: WorkflowInstance[] }) {
-  const byName = new Map<string, { runs: number; completed: number; failed: number; dur: number; maxDur: number }>()
-  for (const w of rows) {
-    const key = w.name
-    const cur = byName.get(key) ?? { runs: 0, completed: 0, failed: 0, dur: 0, maxDur: 0 }
-    cur.runs++
-    if (w.status === 'completed') cur.completed++
-    if (w.status === 'failed') cur.failed++
-    const d = durationOf(w)
-    if (d !== null) { cur.dur += d; cur.maxDur = Math.max(cur.maxDur, d) }
-    byName.set(key, cur)
-  }
-  const types = [...byName.entries()]
-    .map(([name, v]) => ({
-      name, ...v,
-      success: v.completed + v.failed ? v.completed / (v.completed + v.failed) : 0,
-      avg: (v.completed + v.failed) ? v.dur / (v.completed + v.failed) : 0,
-    }))
-    .sort((a, b) => b.runs - a.runs)
-
+function TypeBreakdown({ types, total }: { types: TypeRow[]; total: number }) {
   return (
-    <TableContainer title="Workflow types" description={`${types.length} types in the selected window`}>
-      <Table size="sm" useZebraStyles>
-        <TableHead>
-          <TableRow>
-            <TableHeader>Workflow type</TableHeader>
-            <TableHeader className="text-right">Runs</TableHeader>
-            <TableHeader className="text-right">Completed</TableHeader>
-            <TableHeader className="text-right">Failed</TableHeader>
-            <TableHeader className="text-right">Success</TableHeader>
-            <TableHeader className="text-right">Avg</TableHeader>
-            <TableHeader className="text-right">Max</TableHeader>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {types.map(t => (
-            <TableRow key={t.name}>
-              <TableCell className="text-[12px]">{t.name}</TableCell>
-              <TableCell className="num text-right text-[12px]">{t.runs}</TableCell>
-              <TableCell className="num text-right text-[12px]">{t.completed}</TableCell>
-              <TableCell className="num text-right text-[12px]" style={{ color: t.failed ? 'var(--c-danger)' : undefined }}>{t.failed}</TableCell>
-              <TableCell className="num text-right text-[12px]">{(t.success * 100).toFixed(0)}%</TableCell>
-              <TableCell className="num text-right text-[12px]">{formatDuration(t.avg)}</TableCell>
-              <TableCell className="num text-right text-[12px]">{formatDuration(t.maxDur)}</TableCell>
+    <div className="space-y-2">
+      <TableContainer title="Workflow types" description={`${types.length} types across ${total} runs in the window`}>
+        <Table size="sm" useZebraStyles>
+          <TableHead>
+            <TableRow>
+              <TableHeader>Workflow type</TableHeader>
+              <TableHeader className="text-right">Runs</TableHeader>
+              <TableHeader className="text-right">Completed</TableHeader>
+              <TableHeader className="text-right">Failed</TableHeader>
+              <TableHeader className="text-right">Success</TableHeader>
+              <TableHeader className="text-right">Avg</TableHeader>
+              <TableHeader className="text-right">Max</TableHeader>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </TableContainer>
+          </TableHead>
+          <TableBody>
+            {types.map(t => (
+              <TableRow key={t.name}>
+                <TableCell className="text-[12px]">{t.name}</TableCell>
+                <TableCell className="num text-right text-[12px]">{t.runs}</TableCell>
+                <TableCell className="num text-right text-[12px]">{t.completed}</TableCell>
+                <TableCell className="num text-right text-[12px]" style={{ color: t.failed ? 'var(--c-danger)' : undefined }}>{t.failed}</TableCell>
+                <TableCell className="num text-right text-[12px]">{(t.success * 100).toFixed(0)}%</TableCell>
+                <TableCell className="num text-right text-[12px]">{formatDuration(t.avg)}</TableCell>
+                <TableCell className="num text-right text-[12px]">{formatDuration(t.max)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </div>
   )
 }
 
 export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per-step' }: { view: View; tab?: string; stepView?: 'table' | 'per-step' }) {
   const c = useConsole()
   const p = usePalette()
+  // paging only applies to the browser; other screens read the newest runs
+  useEffect(() => { if (view !== 'browser') c.setOffset(0) }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
   const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
   const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView === 'table' ? 'per-step' : 'per-step')
 
@@ -258,11 +243,11 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                   </Tile>
                 </div>
 
-                <TypeBreakdown rows={c.workflows} />
+                <TypeBreakdown types={c.types} total={c.total} />
 
                 <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <div className="xl:col-span-2">
-                    <TableContainer title="Recent runs" description={`${c.workflows.length} workflows in range`}>
+                    <TableContainer title="Recent runs" description={`${c.total} workflows in range`}>
                       <Table size="sm" useZebraStyles aria-label="Recent runs">
                         <TableHead>
                           <TableRow>
@@ -339,7 +324,20 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                     options={[{ value: 'all', label: 'Any' }, { value: 'high', label: 'High' }, { value: 'normal', label: 'Normal' }, { value: 'low', label: 'Low' }]}
                   />
                   <Button size="sm" kind="ghost" onClick={c.refresh}>Refresh</Button>
-                  <span className="num ml-auto text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.workflows.length} in range</span>
+                  <span className="num ml-auto whitespace-nowrap text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.total} in range</span>
+                  {c.total > PAGE_SIZE && (
+                    <div className="flex items-center gap-1">
+                      <span className="num mr-1 whitespace-nowrap text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+                        {c.offset + 1}–{Math.min(c.offset + PAGE_SIZE, c.total)}
+                      </span>
+                      <Button size="sm" kind="ghost" disabled={c.offset === 0} onClick={() => c.setOffset(Math.max(0, c.offset - PAGE_SIZE))}>
+                        Prev
+                      </Button>
+                      <Button size="sm" kind="ghost" disabled={c.offset + PAGE_SIZE >= c.total} onClick={() => c.setOffset(c.offset + PAGE_SIZE)}>
+                        Next
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 {c.error && (
@@ -348,7 +346,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
 
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
                   <div className="xl:col-span-3">
-                    <TableContainer title={`${c.workflows.length} workflows`} description="click a row to open">
+                    <TableContainer title={`${c.total} workflows`} description={c.total > PAGE_SIZE ? `page ${Math.floor(c.offset / PAGE_SIZE) + 1} · click a row to open` : "click a row to open"}>
                       <Table size="sm" useZebraStyles>
                         <TableHead>
                           <TableRow>
@@ -361,7 +359,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {c.workflows.slice(0, 11).map(w => (
+                          {c.workflows.map(w => (
                             <TableRow key={w.id} onClick={() => c.select(w.id)} style={{ cursor: 'pointer', background: w.id === c.selectedId ? 'var(--c-surface-2)' : undefined }}>
                               <TableCell><CTag status={w.status} /></TableCell>
                               <TableCell>

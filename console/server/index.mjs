@@ -169,17 +169,33 @@ async function dataRange() {
   return { min: iso(r.rows[0].min), max: iso(r.rows[0].max) }
 }
 
-async function bootstrap({ from, to, limit, status, name }) {
+// Priority labels mirror the engine: WORKFLOW_PRIORITY_MAP = { high: 10, normal: 5, low: 0 },
+// with any integer 0..10 accepted at schedule time. NULL means the default (normal).
+const PRIORITY_SQL = {
+  high: 'coalesce(priority, 5) >= 10',
+  low: 'coalesce(priority, 5) <= 0',
+  normal: 'coalesce(priority, 5) > 0 and coalesce(priority, 5) < 10',
+}
+
+async function bootstrap({ from, to, limit, offset = 0, status, name, priority }) {
   const where = ['created_at >= $1', 'created_at <= $2']
   const params = [from, to]
   if (status && status !== 'all') { params.push(status); where.push(`status = $${params.length}`) }
   if (name) { params.push(`%${name}%`); where.push(`name ilike $${params.length}`) }
+  if (priority && priority !== 'all' && PRIORITY_SQL[priority]) where.push(PRIORITY_SQL[priority])
   const clause = where.join(' and ')
 
   const workflowsQ = pool.query(
     `select ${WORKFLOW_COLS} from workflow_instances where ${clause}
-     order by created_at desc limit $${params.length + 1}`,
-    [...params, limit],
+     order by created_at desc limit $${params.length + 1} offset $${params.length + 2}`,
+    [...params, limit, offset],
+  )
+
+  // How many rows match the filters — the list is paged, so the client cannot
+  // count them itself.
+  const totalQ = pool.query(
+    `select count(*)::int as c from workflow_instances where ${clause}`,
+    params,
   )
 
   const statusQ = pool.query(
@@ -211,7 +227,44 @@ async function bootstrap({ from, to, limit, status, name }) {
     [from, to],
   )
 
-  const [w, st, dur, prev, act] = await Promise.all([workflowsQ, statusQ, durationQ, prevQ, activityQ])
+  // Per-workflow-type breakdown, over the whole filtered range (not just the page).
+  const typesQ = pool.query(
+    `select name,
+            count(*)::int as runs,
+            count(*) filter (where status = 'completed')::int as completed,
+            count(*) filter (where status = 'failed')::int as failed,
+            coalesce(avg(extract(epoch from (finished_at - started_at)) * 1000)
+              filter (where started_at is not null and finished_at is not null), 0) as avg_ms,
+            coalesce(max(extract(epoch from (finished_at - started_at)) * 1000)
+              filter (where started_at is not null and finished_at is not null), 0) as max_ms
+     from workflow_instances where ${clause}
+     group by name order by runs desc`,
+    params,
+  )
+
+  // Duration histogram, same bounds as the console's client-side buckets.
+  const bucketsQ = pool.query(
+    `select
+       count(*) filter (where ms >= 0 and ms < 60000)::int as b0,
+       count(*) filter (where ms >= 60000 and ms < 300000)::int as b1,
+       count(*) filter (where ms >= 300000 and ms < 900000)::int as b2,
+       count(*) filter (where ms >= 900000 and ms < 3600000)::int as b3,
+       count(*) filter (where ms >= 3600000)::int as b4
+     from (
+       select extract(epoch from (finished_at - started_at)) * 1000 as ms
+       from workflow_instances
+       where ${clause} and started_at is not null and finished_at is not null
+     ) t`,
+    params,
+  )
+
+  // Every workflow name in the database, so the filter dropdown is complete even
+  // though the list endpoint is paged and filtered.
+  const namesQ = pool.query('select distinct name from workflow_instances order by name')
+
+  const [w, st, dur, prev, act, tot, typesRes, bucketsRes, names] = await Promise.all([
+    workflowsQ, statusQ, durationQ, prevQ, activityQ, totalQ, typesQ, bucketsQ, namesQ,
+  ])
   const workflows = w.rows.map(mapWorkflow)
   const ids = workflows.map(x => x.id)
 
@@ -248,6 +301,25 @@ async function bootstrap({ from, to, limit, status, name }) {
     if (bucket) d[bucket] += r.c
   }
 
+  const b = bucketsRes.rows[0] ?? {}
+  const durationBuckets = [
+    { label: '<1m', count: b.b0 ?? 0 },
+    { label: '1–5m', count: b.b1 ?? 0 },
+    { label: '5–15m', count: b.b2 ?? 0 },
+    { label: '15–60m', count: b.b3 ?? 0 },
+    { label: '>1h', count: b.b4 ?? 0 },
+  ]
+
+  const types = typesRes.rows.map(r => ({
+    name: r.name,
+    runs: r.runs,
+    completed: r.completed,
+    failed: r.failed,
+    success: r.completed + r.failed ? r.completed / (r.completed + r.failed) : 0,
+    avg: Number(r.avg_ms ?? 0),
+    max: Number(r.max_ms ?? 0),
+  }))
+
   return {
     mode: 'live',
     range: await dataRange(),
@@ -255,6 +327,12 @@ async function bootstrap({ from, to, limit, status, name }) {
     steps,
     logs,
     activity: [...days.values()],
+    total: tot.rows[0].c,
+    limit,
+    offset,
+    types,
+    durationBuckets,
+    workflowNames: names.rows.map(r => r.name),
     stats: {
       total,
       byStatus,
@@ -360,6 +438,22 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ok: true })
     }
 
+    // Self-describing index: the console's data contract in one place.
+    if (url.pathname === '/api' && req.method === 'GET') {
+      return json(res, 200, {
+        name: 'durable-workflow-engine console API',
+        authRequired: AUTH_REQUIRED,
+        endpoints: {
+          'GET /api/health': 'liveness + database info + authRequired',
+          'POST /api/login': '{password} -> {token} (when CONSOLE_PASSWORD is set)',
+          'POST /api/logout': 'revoke the bearer token',
+          'GET /api/bootstrap': 'workflows, steps, logs, activity, stats, types, durationBuckets, workflowNames, total; query: from, to, limit, offset, status, name, priority',
+          'GET /api/workflows/:id': 'one workflow with its steps and logs',
+          'GET /api/trace/:traceId': 'every workflow sharing a trace, with steps',
+        },
+      })
+    }
+
     if (!isAuthorized(req)) return json(res, 401, { error: 'unauthorized' })
 
     if (url.pathname === '/api/bootstrap') {
@@ -371,8 +465,10 @@ const server = createServer(async (req, res) => {
       return json(res, 200, await bootstrap({
         from, to,
         limit,
+        offset: Math.max(0, Number(url.searchParams.get('offset') ?? 0) || 0),
         status: url.searchParams.get('status') ?? undefined,
         name: url.searchParams.get('name') ?? undefined,
+        priority: url.searchParams.get('priority') ?? undefined,
       }))
     }
 

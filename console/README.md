@@ -58,10 +58,30 @@ columns that exist, because older databases predate additions such as
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/health` | database name + version |
-| `GET /api/bootstrap?from&to&limit&status&name` | workflows, their steps/logs, server-side stats and daily activity; also returns the database's own `{min,max}` data range |
+| `GET /api` | index of routes + whether auth is required |
+| `GET /api/health` | database name/version + `authRequired` |
+| `POST /api/login` · `POST /api/logout` | password → bearer token / revoke it |
+| `GET /api/bootstrap` | paged workflow list + everything the dashboard needs |
 | `GET /api/workflows/:id` | one workflow with its steps and logs |
 | `GET /api/trace/:traceId` | every workflow sharing a trace, with steps |
+
+`/api/bootstrap` query params: `from`, `to` (ISO), `limit` (≤2000), `offset`,
+`status` (`pending|running|waiting|retry|completed|failed|aborted`), `name`
+(substring, case-insensitive), `priority` (`high|normal|low`). Priority follows
+the engine's map: `high ≥ 10`, `low ≤ 0`, `normal` otherwise.
+
+Response carries everything the UI shows, aggregated **server-side over the whole
+filtered range** — not over the page:
+
+- `workflows` (the page), `steps`, `logs` for those rows
+- `total` — matching rows, so the list can be paged correctly
+- `stats` — runs, status counts, success rate, p50/p95, active, previous-period delta
+- `activity` — daily status counts for the chart
+- `types` — per-workflow-type runs/completed/failed/success/avg/max
+- `durationBuckets` — `<1m … >1h` histogram
+- `workflowNames` — every distinct name in the database (the filter dropdown is
+  not limited to the current page)
+- `range` — the database's own `{min, max}` so the date picker opens on real data
 
 In live mode the date range initialises to the **last 30 days of data in that
 database**, not of wall-clock time — a database whose newest row is months old
