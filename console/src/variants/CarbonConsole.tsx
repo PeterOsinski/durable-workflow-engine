@@ -4,7 +4,7 @@ import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, U
 import { useConsole } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
-import { CodeBlock, DateRange, LogList, PerStepView, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
+import { DateRange, PerStepView, StepsList, TraceWaterfall } from '../components/blocks'
 import { ActivityBars, DurationBars, StatusDonut, usePalette } from '../components/charts'
 import type { View } from '../lib/view'
 
@@ -40,7 +40,7 @@ function CTag({ status }: { status: string }) {
   return <Tag type={STATUS_TAG[status] ?? 'gray'} size="sm">{status}</Tag>
 }
 
-const TAB_ORDER = ['steps', 'logs', 'trace', 'data']
+const TAB_ORDER = ['steps', 'trace']
 
 function TypeBreakdown({ rows }: { rows: WorkflowInstance[] }) {
   const byName = new Map<string, { runs: number; completed: number; failed: number; dur: number; maxDur: number }>()
@@ -99,7 +99,6 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
   const p = usePalette()
   const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
   const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView === 'table' ? 'per-step' : 'per-step')
-  const [traceOpen, setTraceOpen] = useState(false)
 
   // Every terminal state must be represented, otherwise the donut centre
   // disagrees with the run count for the window (aborted was missing).
@@ -114,7 +113,6 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
   const navItems: { id: View; label: string; Icon: typeof Dashboard }[] = [
     { id: 'dashboard', label: 'Overview', Icon: Dashboard },
     { id: 'browser', label: 'Workflows', Icon: List },
-    { id: 'trace', label: 'Traces', Icon: Branch },
   ]
 
   const rows = c.workflows.slice(0, 40)
@@ -466,15 +464,13 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
-                  <div className="xl:col-span-2">
+                <div>
+                  <div>
                     <Tile style={{ padding: 0, minHeight: 380 }}>
                       <Tabs selectedIndex={tabIdx} onChange={({ selectedIndex }) => setTabIdx(selectedIndex)}>
                         <TabList aria-label="Workflow detail tabs">
                           <Tab>Steps ({c.steps.length})</Tab>
-                          <Tab>Logs ({c.logsOf(c.selected.id).length})</Tab>
                           <Tab>Trace ({c.related.length + 1})</Tab>
-                          <Tab>Data</Tab>
                         </TabList>
                         <TabPanels>
                           <TabPanel>
@@ -513,113 +509,55 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 )
                               })()}
                           </TabPanel>
-                          <TabPanel><LogList logs={c.logsOf(c.selected.id)} maxHeight={420} toolbar /></TabPanel>
                           <TabPanel>
-                            <TraceWaterfall groups={[{ workflow: c.selected, steps: c.steps }, ...c.related.map(w => ({ workflow: w, steps: c.stepsOf(w.id) }))]} />
-                          </TabPanel>
-                          <TabPanel>
-                            <div className="grid gap-4 p-4 md:grid-cols-2">
-                              <CodeBlock title="data" value={c.selected.data} />
-                              <CodeBlock title="initialData" value={c.selected.initialData} />
+                            <TraceWaterfall
+                              groups={[
+                                { workflow: c.selected, steps: c.steps },
+                                ...c.related.map(w => ({ workflow: w, steps: c.stepsOf(w.id) })),
+                              ]}
+                            />
+                            <div className="border-t hairline">
+                              <TableContainer title={`Workflows in this trace (${c.related.length + 1})`}>
+                                <Table size="sm" useZebraStyles>
+                                  <TableHead>
+                                    <TableRow>
+                                      <TableHeader>Name</TableHeader>
+                                      <TableHeader>Status</TableHeader>
+                                      <TableHeader className="text-right">Duration</TableHeader>
+                                      <TableHeader>Started</TableHeader>
+                                    </TableRow>
+                                  </TableHead>
+                                  <TableBody>
+                                    {[c.selected, ...c.related].filter(Boolean).map(w => (
+                                      <TableRow
+                                        key={w!.id}
+                                        onClick={() => w!.id !== c.selected?.id && c.select(w!.id)}
+                                        style={{ cursor: w!.id === c.selected?.id ? 'default' : 'pointer' }}
+                                      >
+                                        <TableCell className="text-[12.5px]">
+                                          {w!.name}
+                                          {w!.id === c.selected?.id && (
+                                            <span className="ml-1.5 text-[10.5px]" style={{ color: 'var(--c-muted)' }}>(this)</span>
+                                          )}
+                                        </TableCell>
+                                        <TableCell><CTag status={w!.status} /></TableCell>
+                                        <TableCell className="num text-right text-[12px]">{formatDuration(durationOf(w!))}</TableCell>
+                                        <TableCell className="num text-[12px]">{w!.startedAt ? fmtCompact(w!.startedAt) : '—'}</TableCell>
+                                      </TableRow>
+                                    ))}
+                                  </TableBody>
+                                </Table>
+                              </TableContainer>
                             </div>
                           </TabPanel>
                         </TabPanels>
                       </Tabs>
                     </Tile>
                   </div>
-
-                  <div className="space-y-[var(--gap-section)]">
-                    <Tile style={{ padding: 0 }}>
-                      <div className="flex items-center justify-between border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>
-                        <div>
-                          <div className="text-[13px] font-semibold">Trace siblings</div>
-                          <div className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
-                            {c.related.length + 1} workflows share this trace
-                          </div>
-                        </div>
-                        <Button size="sm" kind="ghost" onClick={() => setTraceOpen(o => !o)}>
-                          {traceOpen ? 'Collapse' : 'Expand'}
-                        </Button>
-                      </div>
-                      <div style={{ maxHeight: traceOpen ? undefined : 180, overflowY: traceOpen ? undefined : 'auto' }}>
-                        {c.related.length === 0 && (
-                          <div className="px-4 py-3 text-[11.5px]" style={{ color: 'var(--c-muted)' }}>No other workflows in this trace.</div>
-                        )}
-                        {c.related.map(w => (
-                          <button
-                            key={w.id}
-                            onClick={() => c.select(w.id)}
-                            className="flex w-full items-center gap-2 border-b px-4 py-2 text-left last:border-0 hover:bg-[var(--c-surface-2)]"
-                            style={{ borderColor: 'var(--c-border)' }}
-                          >
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[12px]" title={w.name}>{w.name}</span>
-                              <span className="mono block truncate text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.id}</span>
-                            </span>
-                            <CTag status={w.status} />
-                            <span className="num w-[46px] text-right text-[11px]" style={{ color: 'var(--c-muted)' }}>{formatDuration(durationOf(w))}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </Tile>
-
-                    <Tile style={{ padding: 0 }}>
-                      <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>
-                        <span className="text-[13px] font-semibold">Recent events</span>
-                      </div>
-                      <LogList logs={c.logsOf(c.selected.id).slice(-8)} maxHeight={240} compact />
-                    </Tile>
-                  </div>
                 </div>
               </div>
             )}
 
-            {view === 'trace' && (
-              <div className="space-y-[var(--gap-section)]">
-                <div>
-                  <h1 className="text-[24px] font-normal leading-tight">Trace</h1>
-                  <p className="mono text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.selected?.traceId}</p>
-                </div>
-                <Tile style={{ padding: 0 }}>
-                  <div className="border-b px-4 py-2.5" style={{ borderColor: 'var(--c-border)' }}>
-                    <span className="text-[14px] font-semibold">Span waterfall</span>
-                  </div>
-                  {c.selected && (
-                    <TraceWaterfall groups={[{ workflow: c.selected, steps: c.steps }, ...c.related.map(w => ({ workflow: w, steps: c.stepsOf(w.id) }))]} />
-                  )}
-                </Tile>
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
-                  <div className="xl:col-span-3">
-                    <TableContainer title="Workflows in trace">
-                      <Table size="sm" useZebraStyles>
-                        <TableHead>
-                          <TableRow>
-                            <TableHeader>Name</TableHeader><TableHeader>Status</TableHeader>
-                            <TableHeader>Duration</TableHeader><TableHeader>Started</TableHeader>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {[c.selected, ...c.related].filter(Boolean).map(w => (
-                            <TableRow key={w!.id}>
-                              <TableCell className="text-[12.5px]">{w!.name}</TableCell>
-                              <TableCell><CTag status={w!.status} /></TableCell>
-                              <TableCell className="num text-[12px]">{formatDuration(durationOf(w!))}</TableCell>
-                              <TableCell className="num text-[12px]">{w!.startedAt ? fmtCompact(w!.startedAt) : '—'}</TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  </div>
-                  <div className="xl:col-span-2">
-                    <Tile style={{ padding: 0 }}>
-                      <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}><span className="text-[13px] font-semibold">Event tail</span></div>
-                      <LogList logs={[...c.logsOf(c.selectedId), ...c.related.flatMap(w => c.logsOf(w.id))].sort((a, b) => +new Date(b.timestamp) - +new Date(a.timestamp)).slice(0, 12)} maxHeight={320} compact />
-                    </Tile>
-                  </div>
-                </div>
-              </div>
-            )}
           </Theme>
         </main>
       </div>

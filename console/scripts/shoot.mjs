@@ -6,7 +6,7 @@ const out = process.env.OUT ?? 'shots'
 mkdirSync(out, { recursive: true })
 
 const variants = ['b']
-const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail:logs', 'detail:data', 'per-step', 'per-step-open', 'trace'])
+const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail-open', 'detail:table', 'detail:trace'])
 
 // Prefer the locally installed Chrome so no browser download is needed.
 let browser
@@ -27,17 +27,20 @@ let n = 0
 for (const v of variants) {
   for (const view of views) {
     const [viewName, tab] = view.split(':')
-    // `per-step(-open)` is the detail screen in ai-core's "Per Step" mode; the
-    // `-open` variant also expands the first step's data payload.
-    const isPerStep = view === 'per-step' || view === 'per-step-open'
-    const url = isPerStep
-      ? `${base}/?view=detail&tab=steps&stepview=per-step`
-      : tab
-        ? `${base}/?view=${viewName}&tab=${tab}`
-        : `${base}/?view=${viewName}`
+    // detail = per-step view (the default), detail-open expands the first step's
+    // data payload, detail:table is the flat steps table, detail:trace the trace tab.
+    const url = view === 'detail'
+      ? `${base}/?view=detail`
+      : view === 'detail-open'
+        ? `${base}/?view=detail`
+        : view === 'detail:table'
+          ? `${base}/?view=detail&tab=steps&stepview=table`
+          : tab
+            ? `${base}/?view=${viewName}&tab=${tab}`
+            : `${base}/?view=${viewName}`
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(1100)
-    if (view === 'per-step-open') {
+    if (view === 'detail-open') {
       const toggle = page.getByText(/Show step data/).first()
       if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(400) }
     }

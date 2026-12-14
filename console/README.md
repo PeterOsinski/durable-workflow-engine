@@ -56,9 +56,9 @@ The console is the **IBM Carbon** variant: UIShell header, squared tiles, Carbon
 http://localhost:5177/?view=dashboard
 ```
 
-`view` accepts `dashboard`, `browser`, `detail`, `trace`. Detail tabs and the
-step view are deep-linkable: `?view=detail&tab=logs|data|trace` and
-`?view=detail&tab=steps&stepview=per-step`.
+`view` accepts `dashboard`, `browser`, `detail`. The detail screen has two tabs —
+**Steps** and **Trace** — and the step view is deep-linkable:
+`?view=detail&tab=trace` and `?view=detail&tab=steps&stepview=table|per-step`.
 
 Screenshots of every variant × view:
 
@@ -87,12 +87,12 @@ controls appear disabled rather than silently doing nothing.
 | Mailbox: bulk retry, schedule, clone | ⛔ mutations — out of scope (buttons disabled) |
 | Detail: header badges, ids, timestamps, retries | ✅ label/value grid |
 | Detail: Retry / Resume / Clone | ⛔ mutations — shown disabled |
-| Detail: trace list with Expand/Collapse | ✅ collapsible "Trace siblings" |
-| Detail: unified log timeline + "Expand all data" | ✅ Logs tab with the same toolbar |
+| Detail: trace list | ✅ **Trace** tab: span waterfall + "Workflows in this trace" |
+| Detail: unified log timeline | ✅ folded into the per-step view: workflow-level events panel + per-step log rows, with "Expand all data" |
 | Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step — **Per step is the default**: two-column Step \| Logs, each step's own log rows, its `data` payload (size, bounded scroll, copy), its status message, retries, started/finished/elapsed, and "Show raw JSON" |
 | Detail: workflow-level events panel | ✅ "Workflow events" panel above the per-step list for logs not attached to a step |
-| Detail: workflow instance data | ✅ Data tab (data + initialData, copy button) |
-| Trace list: related workflows + total span | ✅ trace view + waterfall span |
+| Detail: workflow instance data | ◐ workflow-level `data`/`initialData` is not surfaced; per-step data is (deliberate — the tabs were redundant) |
+| Trace list: related workflows + total span | ✅ Trace tab (waterfall span + in-trace table) |
 | Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
 | — | ✅ **new**: span waterfall across a trace |
 
@@ -121,8 +121,10 @@ Both modes feed the same UI; the header shows which one is active (`live` / `moc
   declared per variant in `src/index.css`. Variants differ in *layout*, not by
   duplicating components.
 - Data-reading surfaces share one table definition (`.dtable`) and one spacing
-  scale (`--pad-page`, `--pad-card`, `--row-h`, `--row-h-tight`), so A and B stay
-  visually consistent while each keeps its own density.
+  scale (`--pad-page`, `--pad-card`, `--row-h`, `--row-h-tight`).
+- Three screens: **Overview**, **Workflows** (list + detail), and the detail's
+  **Trace** tab. There is no separate traces screen — trace information lives in
+  the workflow it belongs to.
 - Dense tables use `table-layout: fixed` with explicit `colgroup` widths and
   ellipsis, so long workflow names and envelopes never push a column out of the
   card. Row content that matters (workflow name, id) is stacked, not squeezed
