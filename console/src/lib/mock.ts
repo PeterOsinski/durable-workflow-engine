@@ -107,13 +107,19 @@ export function buildDataset(now = new Date()): Dataset {
       const isLast = i === stepDefs.length - 1
       const status: WorkflowStatus = isLast ? 'running' : i === 3 ? 'waiting' : 'completed'
       const dur = status === 'completed' ? between(900, 14_000) : status === 'waiting' ? 21_000 : null
-      const stepData: Record<string, unknown> = {
+      // Mirrors the engine: data accumulates across steps, and a step that never
+      // calls setData keeps the value it was seeded with at schedule time.
+      const seed = { tenderDocumentId: 'doc_88412', tenderId: 'ted-00749324', companyId: 'cmp_2231' }
+      const deltas: Record<string, Record<string, unknown> | null> = {
         'resolve-upload': { uploadedFileId: 'up_51ba2', bytes: 24_883_112, mime: 'application/pdf' },
         'extract-pages': { pageCount: 214, extracted: 214, skipped: 0, ocrRequired: 41 },
-        'submit-ocr': { jobId: 'ocr_9f31a', pages: 214, mode: 'batch', attempt: 2 },
-        'wait-for-ocr': { waitType: 'external-api', waitId: 'ocr_9f31a', resolvedAfterMs: 21_004 },
+        'submit-ocr': { jobId: 'ocr_9f31a', pages: 214, mode: 'batch' },
+        'wait-for-ocr': null, // waits only, never writes data
         'persist-pages': { written: 173, pending: 41 },
-      }[stepName] ?? { step: stepName }
+      }
+      const stepData: Record<string, unknown> = Object.keys(deltas)
+        .slice(0, i + 1)
+        .reduce<Record<string, unknown>>((acc, name) => (deltas[name] ? { ...acc, ...deltas[name]! } : acc), { ...seed })
       const s: StepInstance = {
         id: `step-${HERO_WORKFLOW_ID}-${i}`,
         workflowId: HERO_WORKFLOW_ID,

@@ -100,6 +100,35 @@ Two ai-core dashboard panels are intentionally absent because they are
 product-specific, not engine data: **OCR capacity** and **notification events**.
 Neither has a table in the engine schema.
 
+## What `step.data` actually is
+
+Reading the engine source matters here, because `step_instances.data` is not
+simply "the step's output":
+
+- at schedule time every step row is inserted with `data = initialData`
+  (`manager.ts` → `storage.scheduleWorkflowWithSteps`)
+- when a step runs, the worker's `data` starts as `wfInstance.data`
+- `ctx.setData(partial)` **merges** the partial into that object and writes the
+  whole accumulated object onto the workflow *and* the current step
+  (`worker.ts`)
+- a step that never calls `setData` therefore keeps the value it was **seeded
+  with at schedule time** — which may be older than the current state
+
+So the console never shows a single blob labelled "data". Per step it shows:
+
+- **input** — the previous step's recorded snapshot (or `initialData` for the
+  first step)
+- **output** — this step's recorded snapshot
+- **changes** — `+ added` / `~ changed` / `− removed` keys between them
+
+Two honesty guards, because the data can be incomplete:
+
+- **no `initial_data` column** (older databases): the first step shows
+  "input not recorded" and removals are not claimed — a snapshot missing keys
+  may just be the schedule-time seed.
+- a step whose snapshot still equals the seed is labelled **"no data written"**
+  rather than being shown as a change.
+
 ## Data
 
 `src/lib/store.tsx` is the only data layer; the UI never talks to HTTP directly.

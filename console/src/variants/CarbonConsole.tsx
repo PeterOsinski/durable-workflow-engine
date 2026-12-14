@@ -503,6 +503,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 return (
                                   <PerStepView
                                     steps={c.steps}
+                                    seed={c.selected!.initialData ?? {}}
+                                    seedKnown={c.selected!.initialData != null}
                                     events={events}
                                     logsFor={st => all.filter(l => l.stepId === st.id || l.stepName === st.stepName)}
                                   />

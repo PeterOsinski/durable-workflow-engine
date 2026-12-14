@@ -565,23 +565,174 @@ export function StatusStrip({ workflows }: { workflows: WorkflowInstance[] }) {
 }
 
 
+/** Shallow key diff between two data snapshots. */
+export function diffData(input: Record<string, unknown> = {}, output: Record<string, unknown> = {}) {
+  const added = Object.keys(output).filter(k => !(k in input))
+  const removed = Object.keys(input).filter(k => !(k in output))
+  const changed = Object.keys(output).filter(k => k in input && JSON.stringify(input[k]) !== JSON.stringify(output[k]))
+  return { added, changed, removed }
+}
+
+const preview = (v: unknown): string => {
+  if (v === undefined) return '—'
+  const j = JSON.stringify(v)
+  return j.length > 110 ? `${j.slice(0, 110)}…` : j
+}
+
+function DataBlock({ title, value, height = 200 }: { title: string; value: unknown; height?: number }) {
+  const text = JSON.stringify(value ?? {}, null, 2)
+  const bytes = new Blob([text]).size
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-[0.05em]" style={{ color: 'var(--c-muted)' }}>
+        <span>{title} · {bytes > 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`}</span>
+      </div>
+      <pre
+        className="mono scroll-thin overflow-auto p-2 text-[10.5px] leading-[1.45]"
+        style={{ maxHeight: height, background: 'var(--c-surface-2)', border: '1px solid var(--c-border)', borderRadius: 'var(--c-radius-sm)' }}
+      >{text}</pre>
+    </div>
+  )
+}
+
+/**
+ * What a step did to the workflow data.
+ *
+ * The engine seeds every step row with the workflow's initialData at schedule
+ * time (manager.ts), then ctx.setData() merges a partial into the running data
+ * and writes the whole accumulated object onto the current step (worker.ts).
+ * So the stored snapshot is an *output* for a step that wrote data, but still
+ * the seeded *input* for a step that never called setData. Showing one blob
+ * labelled "data" would conflate the two, so show input, output and the diff.
+ */
+export function StepDataPanel({
+  input, output, isSeed, inputKnown = true, trustRemovals = true, onCopy,
+}: {
+  input: Record<string, unknown>
+  output: Record<string, unknown>
+  isSeed: boolean
+  /** false when the workflow's initialData is unavailable (older schemas). */
+  inputKnown?: boolean
+  /**
+   * false when the schedule-time seed is unknown: a snapshot missing keys may
+   * simply be the value the row was seeded with, so removals are not claimed.
+   */
+  trustRemovals?: boolean
+  onCopy?: (text: string) => void
+}) {
+  const diff = diffData(input, output)
+  const removed = trustRemovals ? diff.removed : []
+  const hasChanges = inputKnown && diff.added.length + diff.changed.length + removed.length > 0
+  const [mode, setMode] = useState<'changes' | 'input' | 'output'>(hasChanges ? 'changes' : 'output')
+
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center gap-1">
+        {(['changes', 'input', 'output'] as const).map(m => (
+          <button
+            key={m}
+            onClick={() => setMode(m)}
+            className="px-2 py-0.5 text-[10.5px] capitalize"
+            style={{
+              background: mode === m ? 'var(--c-surface-3)' : 'transparent',
+              color: mode === m ? 'var(--c-text)' : 'var(--c-muted)',
+              border: '1px solid var(--c-border)',
+            }}
+          >
+            {m}
+          </button>
+        ))}
+        <span className="ml-2 text-[10.5px]" style={{ color: 'var(--c-muted)' }}>
+          {!inputKnown
+            ? 'input not recorded'
+            : hasChanges
+              ? `${diff.added.length} added · ${diff.changed.length} changed${trustRemovals ? ` · ${diff.removed.length} removed` : ''}`
+              : isSeed ? 'no data written by this step' : 'no changes vs input'}
+        </span>
+        {onCopy && (
+          <button className="ml-auto text-[10.5px] text-[var(--c-accent)] hover:underline" onClick={() => onCopy(JSON.stringify(output, null, 2))}>
+            copy output
+          </button>
+        )}
+      </div>
+
+      {mode === 'changes' && (
+        !inputKnown ? (
+          <div className="text-[10.5px]" style={{ color: 'var(--c-muted)' }}>
+            The workflow's <span className="mono">initial_data</span> is not available in this
+            database, so this step has no recorded input to diff against. Compare its output with an
+            earlier step's output instead.
+          </div>
+        ) : hasChanges ? (
+          <div className="overflow-hidden" style={{ border: '1px solid var(--c-border)' }}>
+            <table className="dtable">
+              <colgroup><col style={{ width: 220 }} /><col /><col /></colgroup>
+              <thead>
+                <tr><th>Key</th><th>Input</th><th>Output</th></tr>
+              </thead>
+              <tbody>
+                {[
+                  ...diff.added.map(k => ({ k, kind: 'added' as const })),
+                  ...diff.changed.map(k => ({ k, kind: 'changed' as const })),
+                  ...removed.map(k => ({ k, kind: 'removed' as const })),
+                ].map(({ k, kind }) => (
+                  <tr key={k}>
+                    <td className="mono text-[10.5px]">
+                      <span
+                        className="mr-1.5 inline-block w-3 text-center font-semibold"
+                        style={{ color: kind === 'added' ? 'var(--c-ok)' : kind === 'removed' ? 'var(--c-danger)' : 'var(--c-warn)' }}
+                      >
+                        {kind === 'added' ? '+' : kind === 'removed' ? '−' : '~'}
+                      </span>
+                      {k}
+                    </td>
+                    <td className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }} title={preview(input[k])}>{preview(input[k])}</td>
+                    <td className="mono text-[10.5px]" title={preview(output[k])}>{preview(output[k])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!trustRemovals && (
+              <div className="border-t px-2 py-1 text-[10px]" style={{ borderColor: 'var(--c-border)', color: 'var(--c-muted)' }}>
+                initial_data is unavailable here, so keys missing from this snapshot are not counted as removals —
+                they may be the value the row was seeded with at schedule time.
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-[10.5px]" style={{ color: 'var(--c-muted)' }}>
+            {isSeed
+              ? 'This step never called setData, so its row still holds the data it was seeded with at schedule time.'
+              : 'The recorded data matches the previous step.'}
+          </div>
+        )
+      )}
+      {mode === 'input' && <DataBlock title="input (previous step's snapshot)" value={input} />}
+      {mode === 'output' && <DataBlock title={isSeed ? 'recorded data = schedule-time seed' : 'output'} value={output} />}
+    </div>
+  )
+}
+
 /**
  * Per-step view, mirroring WorkflowDetail.vue's two-column "Step | Logs" table:
- * the step's own metadata and data on the left, its log rows on the right, plus a
+ * the step's metadata and data on the left, its log rows on the right, plus a
  * separate panel for workflow-level (system) events above it.
  */
 export function PerStepView({
-  steps, logsFor, events = [],
+  steps, logsFor, events = [], seed = {}, seedKnown = true,
 }: {
   steps: StepInstance[]
   logsFor: (step: StepInstance) => WorkflowLogEntry[]
   events?: WorkflowLogEntry[]
+  /** Workflow initialData — the value every step row is seeded with at schedule time. */
+  seed?: Record<string, unknown>
+  /** Whether `seed` came from initial_data (false on older schemas). */
+  seedKnown?: boolean
 }) {
   const [openData, setOpenData] = useState<Set<string>>(new Set())
-  const [copied, setCopied] = useState<string | null>(null)
   const [openRaw, setOpenRaw] = useState<Set<string>>(new Set())
   const [openLogData, setOpenLogData] = useState<Set<string>>(new Set())
-
+  const [copied, setCopied] = useState<string | null>(null)
 
   const levelColor: Record<string, string> = {
     error: 'var(--c-danger)', warn: 'var(--c-warn)', info: 'var(--c-info)', debug: 'var(--c-faint)',
@@ -647,9 +798,20 @@ export function PerStepView({
             const dur = s.startedAt
               ? (s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()) - new Date(s.startedAt).getTime()
               : null
-            const dataKeys = Object.keys(s.data ?? {})
-            const dataBytes = new Blob([JSON.stringify(s.data ?? {})]).size
-            const dataSize = dataBytes > 1024 ? `${(dataBytes / 1024).toFixed(1)} KB` : `${dataBytes} B`
+            const output = s.data ?? {}
+            // Every step row is seeded with initialData at schedule time, so an
+            // untouched row still holds that seed rather than "no data".
+            const isSeed = seedKnown
+              ? JSON.stringify(output) === JSON.stringify(seed ?? {})
+              : Object.keys(output).length === 0
+            const recordedBefore = steps.slice(0, i).reverse()
+              .find(st => JSON.stringify(st.data ?? {}) !== JSON.stringify(seed ?? {}))
+            const input = recordedBefore?.data ?? seed ?? {}
+            const inputKnown = recordedBefore !== undefined || seedKnown
+            const diff = diffData(input, output)
+            const removals = seedKnown ? diff.removed : []
+            const changeCount = diff.added.length + diff.changed.length + removals.length
+
             return (
               <tr key={s.id} style={{ verticalAlign: 'top' }}>
                 <td className="wrap" style={{ whiteSpace: 'normal', paddingTop: 10, paddingBottom: 10, borderRight: '1px solid var(--c-border)' }}>
@@ -673,45 +835,45 @@ export function PerStepView({
                   )}
 
                   <div className="mt-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         className="text-[10.5px] text-[var(--c-accent)] hover:underline"
                         onClick={() => toggle(openData, setOpenData, s.id)}
                       >
-                        {openData.has(s.id) ? 'Hide' : 'Show'} step data
-                        <span className="ml-1" style={{ color: 'var(--c-muted)' }}>
-                          {dataKeys.length === 0 ? '(none)' : `(${dataKeys.length} key${dataKeys.length === 1 ? '' : 's'} · ${dataSize})`}
-                        </span>
+                        {openData.has(s.id) ? 'Hide' : 'Show'} data
                       </button>
-                      {dataKeys.length > 0 && openData.has(s.id) && (
-                        <button
-                          className="text-[10.5px] faint hover:text-[var(--c-text)]"
-                          onClick={async () => {
+                      {!inputKnown ? (
+                        <span className="text-[10px]" style={{ color: 'var(--c-muted)' }}>input not recorded</span>
+                      ) : changeCount > 0 ? (
+                        <span className="flex items-center gap-1.5 text-[10px]">
+                          {diff.added.length > 0 && <span className="tone tone-ok">+{diff.added.length}</span>}
+                          {diff.changed.length > 0 && <span className="tone tone-warn">~{diff.changed.length}</span>}
+                          {removals.length > 0 && <span className="tone tone-danger">−{removals.length}</span>}
+                        </span>
+                      ) : (
+                        <span className="text-[10px]" style={{ color: 'var(--c-muted)' }}>
+                          {isSeed ? 'no data written' : !seedKnown && diff.removed.length > 0 ? 'no keys written' : 'no changes'}
+                        </span>
+                      )}
+                    </div>
+
+                    {openData.has(s.id) && (
+                      <div className="mt-1.5">
+                        <StepDataPanel
+                          input={input}
+                          output={output}
+                          isSeed={isSeed}
+                          inputKnown={inputKnown}
+                          trustRemovals={seedKnown}
+                          onCopy={async text => {
                             try {
-                              await navigator.clipboard.writeText(JSON.stringify(s.data, null, 2))
+                              await navigator.clipboard.writeText(text)
                               setCopied(s.id); setTimeout(() => setCopied(null), 1200)
                             } catch { /* clipboard blocked */ }
                           }}
-                        >
-                          {copied === s.id ? 'copied' : 'copy'}
-                        </button>
-                      )}
-                    </div>
-                    {openData.has(s.id) && (
-                      dataKeys.length === 0
-                        ? <div className="mt-1 text-[10.5px] faint">No data written by this step.</div>
-                        : (
-                          // bounded: step payloads reach tens of KB in production
-                          <pre
-                            className="mono scroll-thin mt-1 overflow-auto p-2 text-[10.5px] leading-[1.45]"
-                            style={{
-                              maxHeight: 260,
-                              background: 'var(--c-surface-2)',
-                              border: '1px solid var(--c-border)',
-                              borderRadius: 'var(--c-radius-sm)',
-                            }}
-                          >{JSON.stringify(s.data, null, 2)}</pre>
-                        )
+                        />
+                        {copied === s.id && <div className="mt-1 text-[10px] faint">output copied</div>}
+                      </div>
                     )}
                   </div>
 

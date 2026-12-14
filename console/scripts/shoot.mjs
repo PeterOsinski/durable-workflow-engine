@@ -41,8 +41,8 @@ for (const v of variants) {
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(1100)
     if (view === 'detail-open') {
-      const toggle = page.getByText(/Show step data/).first()
-      if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(400) }
+      const toggles = page.getByText(/Show data/)
+      if (await toggles.count()) { await toggles.nth(1).click(); await page.waitForTimeout(400) }
     }
     const nodes = await page.locator('#app-root *').count()
     const file = `${out}/${v}-${view.replace(':', '-')}.png`
