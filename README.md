@@ -23,12 +23,22 @@ and adds an activity-chart date range plus a **trace waterfall** for a single
 workflow.
 
 It is not part of the published package and is not needed to run workflows.
-Built with IBM Carbon; see [`console/README.md`](./console/README.md) for the
-feature-by-feature parity table against ai-core's `apps/ui`.
+Built with IBM Carbon, with a read-only TypeScript REST API that serves all of
+the data it shows.
+
+![Workflow console](console/shots/b-dashboard.png)
 
 ```bash
-cd console && npm install && npm run dev     # http://localhost:5177/?v=a&view=dashboard
+cd console && npm install && npm run dev          # http://localhost:5177  (mock data)
+
+# against the engine's database
+DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
+npm run dev:live                                             # :5177
 ```
+
+See [`console/README.md`](./console/README.md) for screenshots of every screen,
+the API surface, and the feature-by-feature parity table against ai-core's
+`apps/ui`.
 
 ## Install
 

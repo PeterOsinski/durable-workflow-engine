@@ -9,9 +9,9 @@
     "build": "vite build",
     "preview": "vite preview --port 5178 --strictPort",
     "shots": "node scripts/shoot.mjs",
-    "api": "node server/index.mjs",
+    "api": "node server/index.ts",
     "dev:live": "VITE_API_BASE=http://localhost:5181 vite --port 5177 --strictPort",
-    "shots:live": "VITE_API_BASE=http://localhost:5181 vite build && node scripts/shoot.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@carbon/react": "^1.83.0",
@@ -20,14 +20,16 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "lucide-react": "^0.545.0",
+    "pg": "^8.16.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^2.15.4",
-    "tailwind-merge": "^3.3.1",
-    "pg": "^8.16.3"
+    "tailwind-merge": "^3.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.13",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18.3.23",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",

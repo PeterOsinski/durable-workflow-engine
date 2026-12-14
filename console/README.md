@@ -4,21 +4,75 @@ An **optional** read-only console for `durable-workflow-engine`. It is not part 
 the published package (`files` in the root `package.json` only ships `dist`), and
 nothing here is required to run workflows.
 
-It mirrors the two screens that matter operationally from ai-core's `apps/ui`:
+Built with **IBM Carbon** (UIShell header, squared tiles, Carbon `DataTable` /
+`Tag` / `Tabs` / `Search`, IBM Plex, 8px grid). Three screens: Overview,
+Workflows (list + detail) and the detail's Trace tab.
 
-| Screen | What it mirrors |
-|---|---|
-| **Dashboard** | Tender/document status overview: KPI row, activity over a selectable date range, status breakdown, duration profile, recent runs table |
-| **Workflow browser** | `WorkflowsMailbox.vue`: list + detail two-pane, status/name filters, pagination, per-run steps and logs |
-| **Trace** | `WorkflowTraceList.vue` plus a waterfall: every workflow sharing a `traceId`, positioned on one time axis |
+## Screenshots
+
+**Overview** — KPIs, daily throughput, terminal-state mix, per-workflow-type
+breakdown, recent runs, duration profile.
+
+![Dashboard](shots/b-dashboard.png)
+
+**Workflow browser** — filters, paging, and the selected run with its steps.
+
+![Browser](shots/b-browser.png)
+
+**Workflow detail → Steps** — per step: logs, `data` payload diff, status
+message, retries, timings, raw JSON.
+
+![Workflow detail, per step](shots/b-detail.png)
+
+**Workflow detail → Steps, data expanded** — input → output with added / changed
+/ removed keys.
+
+![Step data diff](shots/b-detail-open.png)
+
+**Workflow detail → Data** — what the workflow was scheduled with and what it
+finished with, plus the diff. Labelled **Final** once finished, **Current** while
+running.
+
+![Workflow data](shots/b-detail-data.png)
+
+**Workflow detail → Data, finished run** — Final with a 2-key delta.
+
+![Finished workflow](shots/b-finished.png)
+
+**Workflow detail → Trace** — span waterfall and every workflow sharing the
+trace.
+
+![Trace tab](shots/b-detail-trace.png)
+
+**Sign in** — shown when the API runs with `CONSOLE_PASSWORD`.
+
+![Login](shots/b-login.png)
 
 ## Run it
 
 ```bash
 cd console
 npm install
-npm run dev          # http://localhost:5177  (mock data)
+npm run dev          # http://localhost:5177  (mock data — no database needed)
 ```
+
+### Against the real database
+
+The console reads through a small read-only REST API (`server/index.ts`, Node
+with built-in type stripping — no build step). Point it at the same Postgres the
+worker writes to:
+
+```bash
+cd console
+DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
+npm run dev:live                                             # :5177, VITE_API_BASE=:5181
+```
+
+Or from the repo root: `npm run console:api` and `npm run console:dev:live`.
+
+Requires **Node ≥ 22.18** (native TypeScript type stripping). Without
+`VITE_API_BASE` the console falls back to the mock dataset, so the UI works with
+no database at all.
 
 ### Password gate (optional)
 
@@ -38,23 +92,10 @@ The password check lives on the server (`POST /api/login`), not in the bundle;
 the client screen only collects it. Rate limiting is a fixed 350ms delay on a
 wrong password; tokens are per-server-process, so a restart signs everyone out.
 
-### Against the real database
+## REST API
 
-The console reads through a small read-only API (`server/index.mjs`). Point it at
-the same Postgres the worker writes to:
-
-```bash
-cd console
-DATABASE_URL=postgres://user:pass@host:5432/db npm run api   # :5181
-npm run dev:live                                             # :5177, VITE_API_BASE=:5181
-```
-
-Without `VITE_API_BASE` the console falls back to the mock dataset, so the UI
-works with no database at all.
-
-The API is read-only by design and adapts to schema version — it selects only the
-columns that exist, because older databases predate additions such as
-`initial_data`. It serves:
+Read-only by design and schema-adaptive — it selects only the columns that exist,
+because older databases predate additions such as `initial_data`.
 
 | Endpoint | Purpose |
 |---|---|
@@ -70,8 +111,8 @@ columns that exist, because older databases predate additions such as
 (substring, case-insensitive), `priority` (`high|normal|low`). Priority follows
 the engine's map: `high ≥ 10`, `low ≤ 0`, `normal` otherwise.
 
-Response carries everything the UI shows, aggregated **server-side over the whole
-filtered range** — not over the page:
+The response carries everything the UI shows, aggregated **server-side over the
+whole filtered range** — not over the page:
 
 - `workflows` (the page), `steps`, `logs` for those rows
 - `total` — matching rows, so the list can be paged correctly
@@ -87,8 +128,7 @@ In live mode the date range initialises to the **last 30 days of data in that
 database**, not of wall-clock time — a database whose newest row is months old
 still opens on a populated screen.
 
-The console is the **IBM Carbon** variant: UIShell header, squared tiles, Carbon
-`DataTable` / `Tag` / `Tabs` / `Search`, IBM Plex, 8px grid.
+### URL parameters
 
 ```
 http://localhost:5177/?view=dashboard
@@ -99,10 +139,10 @@ http://localhost:5177/?view=dashboard
 `?view=detail&tab=trace`, `?view=detail&tab=data`,
 `?view=detail&tab=steps&stepview=table|per-step`, `?view=detail&id=wf-1000`.
 
-Screenshots of every variant × view:
+### Regenerating screenshots
 
 ```bash
-npm run shots        # writes console/shots/*.png via Playwright
+npm run shots        # mock dataset → console/shots/*.png (Playwright)
 ```
 
 ## Parity with the ai-core UI
@@ -121,16 +161,16 @@ controls appear disabled rather than silently doing nothing.
 | Dashboard: duration profile | ✅ duration histogram |
 | Mailbox: workflow-name dropdown, status filter | ✅ name dropdown + status + free-text search |
 | Mailbox: sort / priority / date filters | ✅ click-to-sort, priority dropdown, date range |
-| Mailbox: pagination | ✅ page footer |
+| Mailbox: pagination | ✅ server-side, 25 per page |
 | Mailbox: refresh | ✅ toolbar Refresh |
 | Mailbox: bulk retry, schedule, clone | ⛔ mutations — out of scope (buttons disabled) |
 | Detail: header badges, ids, timestamps, retries | ✅ label/value grid |
 | Detail: Retry / Resume / Clone | ⛔ mutations — shown disabled |
 | Detail: trace list | ✅ **Trace** tab: span waterfall + "Workflows in this trace" |
 | Detail: unified log timeline | ✅ folded into the per-step view: workflow-level events panel + per-step log rows, with "Expand all data" |
-| Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step — **Per step is the default**: two-column Step \| Logs, each step's own log rows, its `data` payload (size, bounded scroll, copy), its status message, retries, started/finished/elapsed, and "Show raw JSON" |
+| Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step — **Per step is the default**: two-column Step \| Logs, each step's own log rows, its `data` diff, status message, retries, timings and "Show raw JSON" |
 | Detail: workflow-level events panel | ✅ "Workflow events" panel above the per-step list for logs not attached to a step |
-| Detail: workflow instance data | ✅ **Data** tab: Initial (as scheduled) / Final (or Current while running) / Changes, mirroring the per-step diff |
+| Detail: workflow instance data | ✅ **Data** tab: Initial (as scheduled) / Final (or Current while running) / Changes |
 | Trace list: related workflows + total span | ✅ Trace tab (waterfall span + in-trace table) |
 | Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
 | — | ✅ **new**: span waterfall across a trace |
@@ -141,15 +181,7 @@ Neither has a table in the engine schema.
 
 ## What `step.data` actually is
 
-The workflow row itself holds two bookends: `initial_data` (written at schedule
-time) and `data` (the accumulated object). `data` is never rewritten on
-completion, so once `finished_at` is set it is the final result; while running it
-is the current state. The **Data** tab shows both plus the diff, and labels the
-right side Final or Current accordingly.
-
-
-Reading the engine source matters here, because `step_instances.data` is not
-simply "the step's output":
+`step_instances.data` is not simply "the step's output":
 
 - at schedule time every step row is inserted with `data = initialData`
   (`manager.ts` → `storage.scheduleWorkflowWithSteps`)
@@ -175,6 +207,10 @@ Two honesty guards, because the data can be incomplete:
 - a step whose snapshot still equals the seed is labelled **"no data written"**
   rather than being shown as a change.
 
+At workflow level the row holds both bookends: `initial_data` (as scheduled) and
+`data` (accumulated; never rewritten on completion, so it is final once
+`finished_at` is set). The **Data** tab shows both plus the diff.
+
 ## Data
 
 `src/lib/store.tsx` is the only data layer; the UI never talks to HTTP directly.
@@ -182,31 +218,34 @@ Two honesty guards, because the data can be incomplete:
 - **mock** (`VITE_API_BASE` unset): a deterministic dataset from `src/lib/mock.ts`,
   shaped exactly like the engine's `WorkflowInstance` / `StepInstance` /
   `WorkflowLogEntry`. No database, stable screenshots.
-- **live** (`VITE_API_BASE` set): `GET /api/bootstrap` on range/filter changes,
-  `GET /api/workflows/:id` when a run is opened, `GET /api/trace/:traceId` for the
-  trace view. Responses are cached per workflow, so switching runs is instant
-  after the first load.
+- **live** (`VITE_API_BASE` set): `GET /api/bootstrap` on range/filter/page
+  changes, `GET /api/workflows/:id` when a run is opened, `GET /api/trace/:traceId`
+  for the trace tab. Responses are cached per workflow, so switching runs is
+  instant after the first load.
 
-Both modes feed the same UI; the header shows which one is active (`live` / `mock`).
+## Scripts
+
+| Command | What |
+|---|---|
+| `npm run dev` | Vite dev server on :5177 (mock data) |
+| `npm run api` | REST API on :5181 (TypeScript, no build step) |
+| `npm run dev:live` | dev server wired to :5181 |
+| `npm run typecheck` | `tsc --noEmit` over `src`, `scripts` and `server` |
+| `npm run build` | production bundle |
+| `npm run shots` | Playwright screenshots → `shots/` |
 
 ## Design notes
 
-- Both variants share one set of blocks (`src/components`, `src/ui/kit.tsx`) and
-  restyle them through semantic CSS variables (`--c-surface`, `--c-ok`, …)
-  declared per variant in `src/index.css`. Variants differ in *layout*, not by
-  duplicating components.
+- Blocks live in `src/components` and `src/ui/kit.tsx`, restyled through semantic
+  CSS variables (`--c-surface`, `--c-ok`, …) declared in `src/index.css`.
 - Data-reading surfaces share one table definition (`.dtable`) and one spacing
   scale (`--pad-page`, `--pad-card`, `--row-h`, `--row-h-tight`).
-- Three screens: **Overview**, **Workflows** (list + detail), and the detail's
-  **Trace** tab. There is no separate traces screen — trace information lives in
-  the workflow it belongs to.
 - Dense tables use `table-layout: fixed` with explicit `colgroup` widths and
   ellipsis, so long workflow names and envelopes never push a column out of the
   card. Row content that matters (workflow name, id) is stacked, not squeezed
   inline.
-- Carbon's stylesheet is imported into a low-priority cascade layer. It is
-  unlayered by default, and unlayered CSS outranks Tailwind's layered utilities,
-  which silently breaks layout (element `h1`/`p`/`table` rules win). Keep the
-  `@layer carbon` import.
-- Charts are Recharts (the ReUI convention) reading their colours from the same
-  CSS variables, so a variant's palette applies to charts for free.
+- Carbon's stylesheet is imported into layer `carbon`, ordered
+  `theme < base < components < carbon < utilities`. Unlayered, Carbon's element
+  rules (`h1`, `p`, `table`) beat every Tailwind utility; layered *below* base,
+  Tailwind's resets beat Carbon's own `button`/`input` styles. Keep that order.
+- Charts are Recharts reading colours from the same CSS variables.
