@@ -714,6 +714,130 @@ export function StepDataPanel({
 }
 
 /**
+ * Workflow-level bookends: what it was scheduled with vs. what it holds now.
+ *
+ * `workflow_instances.initial_data` is written at schedule time; `data` is the
+ * accumulated object, updated by ctx.setData() during steps and never rewritten
+ * on completion. So once finished, `data` is the final result; while running it
+ * is the current state.
+ */
+export function WorkflowDataPanel({
+  initial, current, initialKnown, finishedAt,
+}: {
+  initial: Record<string, unknown> | undefined
+  current: Record<string, unknown> | undefined
+  initialKnown: boolean
+  finishedAt?: string
+}) {
+  const finalIsFinal = Boolean(finishedAt)
+  const out = current ?? {}
+  const diff = diffData(initial ?? {}, out)
+  const [mode, setMode] = useState<'changes' | 'initial' | 'final'>(
+    initialKnown ? 'changes' : 'final',
+  )
+
+  const hasChanges = initialKnown && diff.added.length + diff.changed.length + diff.removed.length > 0
+  const bytes = (v: unknown) => {
+    const b = new Blob([JSON.stringify(v ?? {})]).size
+    return b > 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b} B`
+  }
+
+  return (
+    <div className="p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {([
+          ['changes', 'Changes'],
+          ['initial', 'Initial'],
+          ['final', finalIsFinal ? 'Final' : 'Current'],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setMode(id)}
+            className="px-2.5 py-1 text-[11px]"
+            style={{
+              background: mode === id ? 'var(--c-surface-3)' : 'transparent',
+              color: mode === id ? 'var(--c-text)' : 'var(--c-muted)',
+              border: '1px solid var(--c-border)',
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="text-[11px]" style={{ color: 'var(--c-muted)' }}>
+          {!initialKnown
+            ? 'scheduled data not recorded in this database'
+            : hasChanges
+              ? `${diff.added.length} added · ${diff.changed.length} changed · ${diff.removed.length} removed since schedule`
+              : 'unchanged since schedule'}
+        </span>
+        <span className="ml-auto text-[11px]" style={{ color: 'var(--c-muted)' }}>
+          {initialKnown ? `initial ${bytes(initial ?? {})}` : 'initial not recorded'} → {finalIsFinal ? 'final' : 'current'} {bytes(out)}
+        </span>
+      </div>
+
+      {mode === 'changes' && (
+        !initialKnown ? (
+          <div className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+            The workflow was scheduled before this database recorded <span className="mono">initial_data</span>,
+            so there is nothing to diff against. The Initial tab is empty; Final shows the accumulated data.
+          </div>
+        ) : hasChanges ? (
+          <div className="overflow-hidden" style={{ border: '1px solid var(--c-border)' }}>
+            <table className="dtable">
+              <colgroup><col style={{ width: 240 }} /><col /><col /></colgroup>
+              <thead><tr><th>Key</th><th>Initial (scheduled)</th><th>{finalIsFinal ? 'Final' : 'Current'}</th></tr></thead>
+              <tbody>
+                {[
+                  ...diff.added.map(k => ({ k, kind: 'added' as const })),
+                  ...diff.changed.map(k => ({ k, kind: 'changed' as const })),
+                  ...diff.removed.map(k => ({ k, kind: 'removed' as const })),
+                ].map(({ k, kind }) => (
+                  <tr key={k}>
+                    <td className="mono text-[10.5px]">
+                      <span
+                        className="mr-1.5 inline-block w-3 text-center font-semibold"
+                        style={{ color: kind === 'added' ? 'var(--c-ok)' : kind === 'removed' ? 'var(--c-danger)' : 'var(--c-warn)' }}
+                      >
+                        {kind === 'added' ? '+' : kind === 'removed' ? '−' : '~'}
+                      </span>
+                      {k}
+                    </td>
+                    <td className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }} title={preview((initial ?? {})[k])}>{preview((initial ?? {})[k])}</td>
+                    <td className="mono text-[10.5px]" title={preview(out[k])}>{preview(out[k])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+            No keys were added, changed or removed since the workflow was scheduled.
+          </div>
+        )
+      )}
+
+      {mode === 'initial' && (
+        initialKnown
+          ? <DataBlock title="initial data (as scheduled)" value={initial} height={260} />
+          : (
+            <div className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+              This database predates the <span className="mono">initial_data</span> column, so the data the
+              workflow was scheduled with is not available.
+            </div>
+          )
+      )}
+      {mode === 'final' && (
+        <DataBlock
+          title={finalIsFinal ? 'final data (workflow finished)' : 'current data (workflow still running)'}
+          value={out}
+          height={260}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
  * Per-step view, mirroring WorkflowDetail.vue's two-column "Step | Logs" table:
  * the step's metadata and data on the left, its log rows on the right, plus a
  * separate panel for workflow-level (system) events above it.

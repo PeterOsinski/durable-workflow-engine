@@ -6,7 +6,7 @@ const out = process.env.OUT ?? 'shots'
 mkdirSync(out, { recursive: true })
 
 const variants = ['b']
-const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail-open', 'detail:table', 'detail:trace'])
+const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail-open', 'detail:table', 'detail:trace', 'detail:data', 'finished'])
 
 // Prefer the locally installed Chrome so no browser download is needed.
 let browser
@@ -35,7 +35,11 @@ for (const v of variants) {
         ? `${base}/?view=detail`
         : view === 'detail:table'
           ? `${base}/?view=detail&tab=steps&stepview=table`
-          : tab
+          : view === 'finished'
+        // wf-0001 is a completed run in the deterministic mock dataset: proves the
+        // Final label and the workflow-level diff against initialData.
+        ? `${base}/?view=detail&tab=data&id=wf-0001`
+        : tab
             ? `${base}/?view=${viewName}&tab=${tab}`
             : `${base}/?view=${viewName}`
     await page.goto(url, { waitUntil: 'networkidle' })

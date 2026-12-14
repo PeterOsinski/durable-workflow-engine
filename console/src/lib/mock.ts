@@ -96,7 +96,12 @@ export function buildDataset(now = new Date()): Dataset {
       createdAt: created.toISOString(),
       updatedAt: new Date(now.getTime() - 1000 * 22).toISOString(),
       startedAt: started.toISOString(),
-      data: { tenderDocumentId: 'doc_88412', tenderId: 'ted-00749324', companyId: 'cmp_2231', pageCount: 214, ocrMode: 'batch' },
+      data: {
+        tenderDocumentId: 'doc_88412', tenderId: 'ted-00749324', companyId: 'cmp_2231',
+        uploadedFileId: 'up_51ba2', bytes: 24_883_112, mime: 'application/pdf',
+        pageCount: 214, extracted: 214, skipped: 0, ocrRequired: 41,
+        jobId: 'ocr_9f31a', pages: 214, mode: 'batch',
+      },
       initialData: { tenderDocumentId: 'doc_88412', tenderId: 'ted-00749324', companyId: 'cmp_2231' },
       statusMessages: 'Waiting for OCR capacity',
     }
@@ -239,6 +244,8 @@ export function buildDataset(now = new Date()): Dataset {
       : undefined
 
     const id = `wf-${String(i).padStart(4, '0')}`
+    const wfTenderId = `ted-${Math.floor(rnd() * 90000000 + 10000000)}`
+    const wfCompanyId = `cmp_${Math.floor(rnd() * 9000 + 1000)}`
     const priority = pick([10, 5, 5, 5, 0] as const)
     const failed = status === 'failed'
     const wf: WorkflowInstance = {
@@ -254,7 +261,12 @@ export function buildDataset(now = new Date()): Dataset {
       updatedAt: (finishedAt ?? startedAt ?? created).toISOString(),
       startedAt: startedAt?.toISOString(),
       finishedAt: finishedAt?.toISOString(),
-      data: { tenderId: `ted-${Math.floor(rnd() * 90000000 + 10000000)}`, companyId: `cmp_${Math.floor(rnd() * 9000 + 1000)}` },
+      data: {
+        tenderId: wfTenderId,
+        companyId: wfCompanyId,
+        ...(status === 'completed' ? { pageCount: Math.floor(rnd() * 300), ocrMode: 'batch' } : {}),
+      },
+      initialData: { tenderId: wfTenderId, companyId: wfCompanyId },
       statusMessages: failed ? pick(FAIL_REASONS) : undefined,
     }
     workflows.push(wf)

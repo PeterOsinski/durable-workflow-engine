@@ -4,7 +4,7 @@ import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, U
 import { useConsole } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
-import { DateRange, PerStepView, StepsList, TraceWaterfall } from '../components/blocks'
+import { DateRange, PerStepView, StepsList, TraceWaterfall, WorkflowDataPanel } from '../components/blocks'
 import { ActivityBars, DurationBars, StatusDonut, usePalette } from '../components/charts'
 import type { View } from '../lib/view'
 
@@ -40,7 +40,7 @@ function CTag({ status }: { status: string }) {
   return <Tag type={STATUS_TAG[status] ?? 'gray'} size="sm">{status}</Tag>
 }
 
-const TAB_ORDER = ['steps', 'trace']
+const TAB_ORDER = ['steps', 'trace', 'data']
 
 function TypeBreakdown({ rows }: { rows: WorkflowInstance[] }) {
   const byName = new Map<string, { runs: number; completed: number; failed: number; dur: number; maxDur: number }>()
@@ -471,6 +471,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                         <TabList aria-label="Workflow detail tabs">
                           <Tab>Steps ({c.steps.length})</Tab>
                           <Tab>Trace ({c.related.length + 1})</Tab>
+                          <Tab>Data</Tab>
                         </TabList>
                         <TabPanels>
                           <TabPanel>
@@ -551,6 +552,14 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 </Table>
                               </TableContainer>
                             </div>
+                          </TabPanel>
+                          <TabPanel>
+                            <WorkflowDataPanel
+                              initial={c.selected.initialData}
+                              current={c.selected.data}
+                              initialKnown={c.selected.initialData != null}
+                              finishedAt={c.selected.finishedAt}
+                            />
                           </TabPanel>
                         </TabPanels>
                       </Tabs>

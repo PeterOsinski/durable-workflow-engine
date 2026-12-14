@@ -104,7 +104,7 @@ async function getJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export function ConsoleProvider({ children }: { children: ReactNode }) {
+export function ConsoleProvider({ children, initialId }: { children: ReactNode; initialId?: string }) {
   const live = Boolean(API)
   const mockDs = useMemo(() => buildDataset(), [])
 
@@ -126,7 +126,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | undefined>()
   const [details, setDetails] = useState<Record<string, DetailPayload>>({})
   const [traces, setTraces] = useState<Record<string, WorkflowInstance[]>>({})
-  const [selectedId, setSelectedId] = useState(live ? '' : HERO_WORKFLOW_ID)
+  // `?id=` deep-links straight to a run (and to a finished one for review).
+  const [selectedId, setSelectedId] = useState(initialId ?? (live ? '' : HERO_WORKFLOW_ID))
   const rangeInitialised = useRef(false)
 
   // first load: ask the API for its data range, then anchor the range to it

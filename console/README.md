@@ -56,9 +56,10 @@ The console is the **IBM Carbon** variant: UIShell header, squared tiles, Carbon
 http://localhost:5177/?view=dashboard
 ```
 
-`view` accepts `dashboard`, `browser`, `detail`. The detail screen has two tabs —
-**Steps** and **Trace** — and the step view is deep-linkable:
-`?view=detail&tab=trace` and `?view=detail&tab=steps&stepview=table|per-step`.
+`view` accepts `dashboard`, `browser`, `detail`. The detail screen has three tabs —
+**Steps**, **Trace** and **Data** — and everything is deep-linkable:
+`?view=detail&tab=trace`, `?view=detail&tab=data`,
+`?view=detail&tab=steps&stepview=table|per-step`, `?view=detail&id=wf-1000`.
 
 Screenshots of every variant × view:
 
@@ -91,7 +92,7 @@ controls appear disabled rather than silently doing nothing.
 | Detail: unified log timeline | ✅ folded into the per-step view: workflow-level events panel + per-step log rows, with "Expand all data" |
 | Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step — **Per step is the default**: two-column Step \| Logs, each step's own log rows, its `data` payload (size, bounded scroll, copy), its status message, retries, started/finished/elapsed, and "Show raw JSON" |
 | Detail: workflow-level events panel | ✅ "Workflow events" panel above the per-step list for logs not attached to a step |
-| Detail: workflow instance data | ◐ workflow-level `data`/`initialData` is not surfaced; per-step data is (deliberate — the tabs were redundant) |
+| Detail: workflow instance data | ✅ **Data** tab: Initial (as scheduled) / Final (or Current while running) / Changes, mirroring the per-step diff |
 | Trace list: related workflows + total span | ✅ Trace tab (waterfall span + in-trace table) |
 | Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
 | — | ✅ **new**: span waterfall across a trace |
@@ -101,6 +102,13 @@ product-specific, not engine data: **OCR capacity** and **notification events**.
 Neither has a table in the engine schema.
 
 ## What `step.data` actually is
+
+The workflow row itself holds two bookends: `initial_data` (written at schedule
+time) and `data` (the accumulated object). `data` is never rewritten on
+completion, so once `finished_at` is set it is the final result; while running it
+is the current state. The **Data** tab shows both plus the diff, and labels the
+right side Final or Current accordingly.
+
 
 Reading the engine source matters here, because `step_instances.data` is not
 simply "the step's output":
