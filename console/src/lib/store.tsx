@@ -227,7 +227,7 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     let cancelled = false
     ;(async () => {
       try {
-        const p = await getJson<LivePayload>('/api/bootstrap?limit=200')
+        const p = await getJson<LivePayload>(`/api/bootstrap?limit=${PAGE_SIZE}`)
         if (cancelled) return
         setPayload(p)
         if (!rangeInitialised.current && p.range?.max) {

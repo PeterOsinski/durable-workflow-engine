@@ -52,7 +52,10 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "test": "LOGGER_SILENT=1 vitest run",
     "prepublishOnly": "npm run typecheck && npm run test -- --retry=2 && npm run build",
-    "prepare": "tsc -p tsconfig.build.json"
+    "prepare": "tsc -p tsconfig.build.json",
+    "console:api": "node console/server/index.mjs",
+    "console:dev": "npm --prefix console run dev",
+    "console:dev:live": "npm --prefix console run dev:live"
   },
   "peerDependencies": {
     "zod": "^4.0.0"
