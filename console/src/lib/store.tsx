@@ -86,6 +86,14 @@ export interface ConsoleState {
   setName: (v: string) => void
   statusFilter: string
   setStatus: (v: string) => void
+  priorityFilter: string
+  setPriority: (v: string) => void
+  workflowNames: string[]
+  /** Manual refresh; in live mode re-runs the bootstrap query. */
+  refresh: () => void
+  autoRefresh: boolean
+  setAutoRefresh: (v: boolean) => void
+  lastUpdated?: Date
 }
 
 const Ctx = createContext<ConsoleState | null>(null)
@@ -108,6 +116,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [preset, setPresetId] = useState('30d')
   const [name, setName] = useState('')
   const [statusFilter, setStatus] = useState('all')
+  const [priorityFilter, setPriority] = useState('all')
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState<Date | undefined>()
+  const [nonce, setNonce] = useState(0)
 
   const [payload, setPayload] = useState<LivePayload | null>(null)
   const [loading, setLoading] = useState(false)
@@ -167,7 +179,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [live, from, to, statusFilter, name])
+  }, [live, from, to, statusFilter, name, priorityFilter, nonce])
 
   // detail + trace on selection
   useEffect(() => {
@@ -193,12 +205,26 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, selectedId, payload])
 
+  useEffect(() => {
+    if (!live || !autoRefresh) return
+    const t = setInterval(() => setNonce(n => n + 1), 15_000)
+    return () => clearInterval(t)
+  }, [live, autoRefresh])
+
+  // Stamp "last updated" for both modes: payload changes in live mode, nonce/range
+  // in mock mode (it stayed blank there before).
+  useEffect(() => { setLastUpdated(new Date()) }, [payload, nonce, from, to])
+
   const ds: Dataset = payload
     ? { workflows: payload.workflows, steps: payload.steps, logs: payload.logs }
     : mockDs
 
   const workflows = live
-    ? (payload?.workflows ?? [])
+    ? (payload?.workflows ?? []).filter(w =>
+      priorityFilter === 'all' ? true
+        : priorityFilter === 'high' ? (w.priority ?? 5) >= 10
+          : priorityFilter === 'low' ? (w.priority ?? 5) <= 0
+            : (w.priority ?? 5) === 5)
     : (() => {
       let xs = mockDs.workflows.filter(w => {
         const t = new Date(w.createdAt).getTime()
@@ -209,6 +235,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         xs = xs.filter(w => w.name.toLowerCase().includes(q) || (w.customId ?? '').toLowerCase().includes(q))
       }
       if (statusFilter !== 'all') xs = xs.filter(w => w.status === statusFilter)
+      xs = xs.filter(w =>
+        priorityFilter === 'all' ? true
+          : priorityFilter === 'high' ? (w.priority ?? 5) >= 10
+            : priorityFilter === 'low' ? (w.priority ?? 5) <= 0
+              : (w.priority ?? 5) === 5)
       return xs
     })()
 
@@ -248,6 +279,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     related,
     logsOf, stepsOf,
     name, setName, statusFilter, setStatus,
+    priorityFilter, setPriority,
+    workflowNames: [...new Set(ds.workflows.map(w => w.name))].sort(),
+    refresh: () => setNonce(n => n + 1),
+    autoRefresh, setAutoRefresh,
+    lastUpdated,
   }
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

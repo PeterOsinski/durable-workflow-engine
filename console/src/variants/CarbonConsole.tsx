@@ -2,11 +2,11 @@ import { useMemo, useState } from 'react'
 import { Header, HeaderName, HeaderGlobalBar, HeaderGlobalAction, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
 import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, UserAvatar } from '@carbon/icons-react'
 import { useConsole } from '../lib/store'
-import { durationOf } from '../lib/types'
+import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
-import { CodeBlock, DateRange, LogList, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
+import { CodeBlock, DateRange, LogList, PerStepTimeline, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
 import { ActivityBars, DurationBars, StatusDonut, usePalette } from '../components/charts'
-import type { View } from './SaasConsole'
+import type { View } from '../lib/view'
 
 // Carbon Tag accepts: green, red, blue, magenta, purple, teal, cyan, gray,
 // cool-gray, warm-gray, high-contrast, outline.
@@ -15,22 +15,100 @@ const STATUS_TAG: Record<string, 'green' | 'red' | 'blue' | 'warm-gray' | 'gray'
   retry: 'purple', pending: 'outline', aborted: 'gray',
 }
 
+function CSelect({
+  value, onChange, label, options, width = 150,
+}: {
+  value: string; onChange: (v: string) => void; label: string
+  options: { value: string; label: string }[]; width?: number
+}) {
+  return (
+    <label className="flex items-center gap-2 text-[12px]" style={{ color: 'var(--c-muted)' }}>
+      <span className="whitespace-nowrap">{label}</span>
+      <select
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        className="h-8 bg-[var(--c-surface)] px-2 text-[12px] text-[var(--c-text)] outline-none"
+        style={{ width, border: '1px solid var(--c-border)', borderBottom: '1px solid var(--c-border-strong)', borderRadius: 0 }}
+      >
+        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  )
+}
+
 function CTag({ status }: { status: string }) {
   return <Tag type={STATUS_TAG[status] ?? 'gray'} size="sm">{status}</Tag>
 }
 
 const TAB_ORDER = ['steps', 'logs', 'trace', 'data']
 
-export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View; tab?: string }) {
+function TypeBreakdown({ rows }: { rows: WorkflowInstance[] }) {
+  const byName = new Map<string, { runs: number; completed: number; failed: number; dur: number; maxDur: number }>()
+  for (const w of rows) {
+    const key = w.name
+    const cur = byName.get(key) ?? { runs: 0, completed: 0, failed: 0, dur: 0, maxDur: 0 }
+    cur.runs++
+    if (w.status === 'completed') cur.completed++
+    if (w.status === 'failed') cur.failed++
+    const d = durationOf(w)
+    if (d !== null) { cur.dur += d; cur.maxDur = Math.max(cur.maxDur, d) }
+    byName.set(key, cur)
+  }
+  const types = [...byName.entries()]
+    .map(([name, v]) => ({
+      name, ...v,
+      success: v.completed + v.failed ? v.completed / (v.completed + v.failed) : 0,
+      avg: (v.completed + v.failed) ? v.dur / (v.completed + v.failed) : 0,
+    }))
+    .sort((a, b) => b.runs - a.runs)
+
+  return (
+    <TableContainer title="Workflow types" description={`${types.length} types in the selected window`}>
+      <Table size="sm" useZebraStyles>
+        <TableHead>
+          <TableRow>
+            <TableHeader>Workflow type</TableHeader>
+            <TableHeader className="text-right">Runs</TableHeader>
+            <TableHeader className="text-right">Completed</TableHeader>
+            <TableHeader className="text-right">Failed</TableHeader>
+            <TableHeader className="text-right">Success</TableHeader>
+            <TableHeader className="text-right">Avg</TableHeader>
+            <TableHeader className="text-right">Max</TableHeader>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {types.map(t => (
+            <TableRow key={t.name}>
+              <TableCell className="text-[12px]">{t.name}</TableCell>
+              <TableCell className="num text-right text-[12px]">{t.runs}</TableCell>
+              <TableCell className="num text-right text-[12px]">{t.completed}</TableCell>
+              <TableCell className="num text-right text-[12px]" style={{ color: t.failed ? 'var(--c-danger)' : undefined }}>{t.failed}</TableCell>
+              <TableCell className="num text-right text-[12px]">{(t.success * 100).toFixed(0)}%</TableCell>
+              <TableCell className="num text-right text-[12px]">{formatDuration(t.avg)}</TableCell>
+              <TableCell className="num text-right text-[12px]">{formatDuration(t.maxDur)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  )
+}
+
+export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'table' }: { view: View; tab?: string; stepView?: 'table' | 'per-step' }) {
   const c = useConsole()
   const p = usePalette()
   const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
+  const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView)
+  const [traceOpen, setTraceOpen] = useState(false)
 
+  // Every terminal state must be represented, otherwise the donut centre
+  // disagrees with the run count for the window (aborted was missing).
   const counts = useMemo(() => ([
     { status: 'completed', count: c.stats.byStatus.completed ?? 0, color: p.ok },
     { status: 'failed', count: c.stats.byStatus.failed ?? 0, color: p.danger },
     { status: 'running', count: c.stats.byStatus.running ?? 0, color: p.info },
     { status: 'waiting', count: (c.stats.byStatus.waiting ?? 0) + (c.stats.byStatus.retry ?? 0), color: p.warn },
+    { status: 'aborted', count: c.stats.byStatus.aborted ?? 0, color: p.muted },
   ]), [c.stats, p])
 
   const navItems: { id: View; label: string; Icon: typeof Dashboard }[] = [
@@ -119,11 +197,38 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                     <h1 className="text-[24px] font-normal leading-tight" style={{ letterSpacing: 0 }}>Workflow operations</h1>
                     <p className="text-[13px]" style={{ color: 'var(--c-muted)' }}>Throughput, terminal states and duration profile for the selected window.</p>
                   </div>
-                  <DateRange
-                    from={c.from.toISOString().slice(0, 10)} to={c.to.toISOString().slice(0, 10)}
-                    activePreset={c.preset} onPreset={c.setPreset} onApply={(f, t) => c.setRange(f, t)}
-                  />
+                  <div className="flex flex-col items-end gap-2">
+                    <DateRange
+                      from={c.from.toISOString().slice(0, 10)} to={c.to.toISOString().slice(0, 10)}
+                      activePreset={c.preset} onPreset={c.setPreset} onApply={(f, t) => c.setRange(f, t)}
+                    />
+                    <div className="flex items-center gap-3 text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+                      <span className="num">
+                        Last updated {c.lastUpdated ? c.lastUpdated.toLocaleTimeString() : '—'}
+                      </span>
+                      <label className="flex cursor-pointer items-center gap-1.5 select-none">
+                        <input
+                          type="checkbox"
+                          checked={c.autoRefresh}
+                          onChange={e => c.setAutoRefresh(e.target.checked)}
+                          style={{ accentColor: 'var(--c-accent)' }}
+                        />
+                        Auto-refresh 15s
+                      </label>
+                      <Button size="sm" kind="ghost" onClick={c.refresh}>Refresh</Button>
+                    </div>
+                  </div>
                 </div>
+
+                {c.error && (
+                  <InlineNotification
+                    kind="error"
+                    lowContrast
+                    title="Could not load data"
+                    subtitle={c.error}
+                    hideCloseButton
+                  />
+                )}
 
                 <div className="grid grid-cols-2 gap-px lg:grid-cols-4" style={{ background: 'var(--c-border)' }}>
                   {[
@@ -171,6 +276,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                   </Tile>
                 </div>
 
+                <TypeBreakdown rows={c.workflows} />
+
                 <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <div className="xl:col-span-2">
                     <TableContainer title="Recent runs" description={`${c.workflows.length} workflows in range`}>
@@ -180,7 +287,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                             <TableHeader>Status</TableHeader>
                             <TableHeader>Workflow</TableHeader>
                             <TableHeader>Created</TableHeader>
-                            <TableHeader>Duration</TableHeader>
+                            <TableHeader>Started</TableHeader>
+                            <TableHeader className="text-right">Duration</TableHeader>
                           </TableRow>
                         </TableHead>
                         <TableBody>
@@ -192,7 +300,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.customId ?? w.id}</div>
                               </TableCell>
                               <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
-                              <TableCell className="num text-[12px]">{formatDuration(durationOf(w))}</TableCell>
+                              <TableCell className="num text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
+                              <TableCell className="num text-right text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -222,12 +331,38 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                   className="flex flex-wrap items-center gap-3 border-y px-3 py-2.5"
                   style={{ borderColor: 'var(--c-border)', background: 'var(--c-surface)' }}
                 >
-                  <div style={{ width: 260 }}>
+                  <div style={{ width: 240 }}>
                     <Search size="sm" labelText="Search workflows" placeholder="Filter by name or id" value={c.name} onChange={e => c.setName(e.target.value)} />
                   </div>
-                  <DateRange from={c.from.toISOString().slice(0, 10)} to={c.to.toISOString().slice(0, 10)} activePreset={c.preset} onPreset={c.setPreset} onApply={(f, t) => c.setRange(f, t)} />
+                  {/* ai-core offers a dropdown of workflow names, a status filter and
+                      a priority filter — mirror all three. */}
+                  <CSelect
+                    label="Workflow"
+                    value={c.workflowNames.includes(c.name) ? c.name : ''}
+                    onChange={v => c.setName(v)}
+                    width={240}
+                    options={[{ value: '', label: 'All workflows' }, ...c.workflowNames.map(n => ({ value: n, label: n }))]}
+                  />
+                  <CSelect
+                    label="Status"
+                    value={c.statusFilter}
+                    onChange={c.setStatus}
+                    options={[{ value: 'all', label: 'All statuses' }, ...['pending', 'running', 'waiting', 'retry', 'completed', 'failed', 'aborted'].map(v => ({ value: v, label: v }))]}
+                  />
+                  <CSelect
+                    label="Priority"
+                    value={c.priorityFilter}
+                    onChange={c.setPriority}
+                    width={120}
+                    options={[{ value: 'all', label: 'Any' }, { value: 'high', label: 'High' }, { value: 'normal', label: 'Normal' }, { value: 'low', label: 'Low' }]}
+                  />
+                  <Button size="sm" kind="ghost" onClick={c.refresh}>Refresh</Button>
                   <span className="num ml-auto text-[12px]" style={{ color: 'var(--c-muted)' }}>{c.workflows.length} in range</span>
                 </div>
+
+                {c.error && (
+                  <InlineNotification kind="error" lowContrast title="Could not load workflows" subtitle={c.error} hideCloseButton />
+                )}
 
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
                   <div className="xl:col-span-3">
@@ -239,7 +374,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                             <TableHeader>Workflow</TableHeader>
                             <TableHeader>Prio</TableHeader>
                             <TableHeader>Created</TableHeader>
-                            <TableHeader>Duration</TableHeader>
+                            <TableHeader>Started</TableHeader>
+                            <TableHeader className="text-right">Duration</TableHeader>
                           </TableRow>
                         </TableHead>
                         <TableBody>
@@ -252,7 +388,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                               </TableCell>
                               <TableCell className="text-[12px]">{w.priority === 10 ? 'high' : w.priority === 0 ? 'low' : 'normal'}</TableCell>
                               <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
-                              <TableCell className="num text-[12px]">{formatDuration(durationOf(w))}</TableCell>
+                              <TableCell className="num text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
+                              <TableCell className="num text-right text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -275,9 +412,9 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                               <CTag status={c.selected.status} />
                             </div>
                             <div className="mt-3 flex items-center gap-2">
-                              <Button size="sm" kind="primary">Retry</Button>
-                              <Button size="sm" kind="tertiary">Clone</Button>
-                              <a href="?v=b&view=detail" className="text-[12px]" style={{ color: 'var(--c-accent)' }}>Open detail →</a>
+                              <Button size="sm" kind="primary" disabled title="Read-only console — retry from the ai-core UI or the worker">Retry</Button>
+                              <Button size="sm" kind="tertiary" disabled title="Read-only console — clone from the ai-core UI">Clone</Button>
+                              <a href="?view=detail" className="text-[12px]" style={{ color: 'var(--c-accent)' }}>Open detail →</a>
                             </div>
                           </div>
                         </Tile>
@@ -304,7 +441,11 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                       {c.selected.id} · trace {c.selected.traceId ?? '—'}
                     </div>
                   </div>
-                  <div className="flex gap-2"><Button size="sm" kind="primary">Retry</Button><Button size="sm" kind="tertiary">Clone</Button></div>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" kind="primary" disabled title="Read-only console — retry from the ai-core UI or the worker">Retry</Button>
+                    <Button size="sm" kind="tertiary" disabled title="Read-only console — clone from the ai-core UI">Clone</Button>
+                    <span className="text-[11px]" style={{ color: 'var(--c-muted)' }}>read-only</span>
+                  </div>
                 </div>
 
                 {c.selected.status === 'failed' && (
@@ -327,7 +468,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
 
                 <div className="grid grid-cols-1 gap-[var(--gap-section)] xl:grid-cols-3">
                   <div className="xl:col-span-2">
-                    <Tile style={{ padding: 0, minHeight: 440 }}>
+                    <Tile style={{ padding: 0, minHeight: 380 }}>
                       <Tabs selectedIndex={tabIdx} onChange={({ selectedIndex }) => setTabIdx(selectedIndex)}>
                         <TabList aria-label="Workflow detail tabs">
                           <Tab>Steps ({c.steps.length})</Tab>
@@ -336,8 +477,35 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                           <Tab>Data</Tab>
                         </TabList>
                         <TabPanels>
-                          <TabPanel><StepsList steps={c.steps} /></TabPanel>
-                          <TabPanel><LogList logs={c.logsOf(c.selected.id)} maxHeight={420} /></TabPanel>
+                          <TabPanel>
+                            <div className="flex items-center justify-between border-b hairline px-3 py-1.5">
+                              <span className="num text-[11px] muted">{c.steps.length} steps</span>
+                              <div className="flex items-center gap-0.5 border border-[var(--c-border)] p-0.5">
+                                {(['table', 'per-step'] as const).map(m => (
+                                  <button
+                                    key={m}
+                                    onClick={() => setStepMode(m)}
+                                    className="px-2 py-0.5 text-[11px]"
+                                    style={{
+                                      background: stepMode === m ? 'var(--c-surface-3)' : 'transparent',
+                                      color: stepMode === m ? 'var(--c-text)' : 'var(--c-muted)',
+                                    }}
+                                  >
+                                    {m === 'table' ? 'Table' : 'Per step'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {stepMode === 'table'
+                              ? <StepsList steps={c.steps} />
+                              : (
+                                <PerStepTimeline
+                                  steps={c.steps}
+                                  logsFor={st => c.logsOf(c.selected!.id).filter(l => l.stepId === st.id || l.stepName === st.stepName)}
+                                />
+                              )}
+                          </TabPanel>
+                          <TabPanel><LogList logs={c.logsOf(c.selected.id)} maxHeight={420} toolbar /></TabPanel>
                           <TabPanel>
                             <TraceWaterfall groups={[{ workflow: c.selected, steps: c.steps }, ...c.related.map(w => ({ workflow: w, steps: c.stepsOf(w.id) }))]} />
                           </TabPanel>
@@ -353,22 +521,39 @@ export function CarbonConsole({ view, tab: initialTab = 'steps' }: { view: View;
                   </div>
 
                   <div className="space-y-[var(--gap-section)]">
-                    <TableContainer title="Trace siblings" description={`${c.related.length + 1} workflows share this trace`}>
-                      <Table size="sm" useZebraStyles>
-                        <TableHead>
-                          <TableRow><TableHeader>Name</TableHeader><TableHeader>Status</TableHeader><TableHeader>Duration</TableHeader></TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {c.related.map(w => (
-                            <TableRow key={w.id} onClick={() => c.select(w.id)} style={{ cursor: 'pointer' }}>
-                              <TableCell className="text-[12px]">{w.name}</TableCell>
-                              <TableCell><CTag status={w.status} /></TableCell>
-                              <TableCell className="num text-[12px]">{formatDuration(durationOf(w))}</TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
+                    <Tile style={{ padding: 0 }}>
+                      <div className="flex items-center justify-between border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>
+                        <div>
+                          <div className="text-[13px] font-semibold">Trace siblings</div>
+                          <div className="text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
+                            {c.related.length + 1} workflows share this trace
+                          </div>
+                        </div>
+                        <Button size="sm" kind="ghost" onClick={() => setTraceOpen(o => !o)}>
+                          {traceOpen ? 'Collapse' : 'Expand'}
+                        </Button>
+                      </div>
+                      <div style={{ maxHeight: traceOpen ? undefined : 180, overflowY: traceOpen ? undefined : 'auto' }}>
+                        {c.related.length === 0 && (
+                          <div className="px-4 py-3 text-[11.5px]" style={{ color: 'var(--c-muted)' }}>No other workflows in this trace.</div>
+                        )}
+                        {c.related.map(w => (
+                          <button
+                            key={w.id}
+                            onClick={() => c.select(w.id)}
+                            className="flex w-full items-center gap-2 border-b px-4 py-2 text-left last:border-0 hover:bg-[var(--c-surface-2)]"
+                            style={{ borderColor: 'var(--c-border)' }}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12px]" title={w.name}>{w.name}</span>
+                              <span className="mono block truncate text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.id}</span>
+                            </span>
+                            <CTag status={w.status} />
+                            <span className="num w-[46px] text-right text-[11px]" style={{ color: 'var(--c-muted)' }}>{formatDuration(durationOf(w))}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </Tile>
 
                     <Tile style={{ padding: 0 }}>
                       <div className="border-b px-4 py-2" style={{ borderColor: 'var(--c-border)' }}>

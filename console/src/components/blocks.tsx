@@ -392,8 +392,13 @@ export function TraceWaterfall({
   )
 }
 
-export function LogList({ logs, maxHeight = 300, compact = false }: { logs: WorkflowLogEntry[]; maxHeight?: number; compact?: boolean }) {
-  const [open, setOpen] = useState<string | null>(null)
+export function LogList({
+  logs, maxHeight = 300, compact = false, toolbar = false,
+}: { logs: WorkflowLogEntry[]; maxHeight?: number; compact?: boolean; toolbar?: boolean }) {
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const withData = logs.filter(l => l.data)
+  const allOpen = withData.length > 0 && withData.every(l => open.has(l.id))
+
   if (logs.length === 0) {
     return (
       <div className="px-4 py-5 text-[11.5px] muted">
@@ -406,7 +411,21 @@ export function LogList({ logs, maxHeight = 300, compact = false }: { logs: Work
     error: 'var(--c-danger)', warn: 'var(--c-warn)', info: 'var(--c-info)', debug: 'var(--c-faint)',
   }
   return (
-    <div className="overflow-auto scroll-thin" style={{ maxHeight }}>
+    <div>
+      {toolbar && (
+        <div className="flex items-center justify-between border-b hairline px-3 py-1.5">
+          <span className="num text-[11px] muted">{logs.length} entries{withData.length ? ` · ${withData.length} with data` : ''}</span>
+          {withData.length > 0 && (
+            <button
+              className="text-[11px] text-[var(--c-accent)] hover:underline"
+              onClick={() => setOpen(allOpen ? new Set() : new Set(withData.map(l => l.id)))}
+            >
+              {allOpen ? 'Collapse all data' : 'Expand all data'}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="overflow-auto scroll-thin" style={{ maxHeight }}>
       <table className="dtable">
         <colgroup>
           <col style={{ width: 84 }} />
@@ -448,15 +467,19 @@ export function LogList({ logs, maxHeight = 300, compact = false }: { logs: Work
                   {l.data && (
                     <button
                       className="text-[11px] faint hover:text-[var(--c-text)]"
-                      onClick={() => setOpen(open === l.id ? null : l.id)}
-                      title={open === l.id ? 'hide data' : 'show data'}
+                      onClick={() => setOpen(prev => {
+                        const next = new Set(prev)
+                        next.has(l.id) ? next.delete(l.id) : next.add(l.id)
+                        return next
+                      })}
+                      title={open.has(l.id) ? 'hide data' : 'show data'}
                     >
-                      {open === l.id ? '−' : '+'}
+                      {open.has(l.id) ? '−' : '+'}
                     </button>
                   )}
                 </td>
               </tr>
-              {open === l.id && l.data && (
+              {open.has(l.id) && l.data && (
                 <tr>
                   <td colSpan={5} className="wrap" style={{ background: 'var(--c-surface-2)', padding: '8px 12px' }}>
                     <pre className="mono overflow-x-auto text-[10.5px] muted">{JSON.stringify(l.data, null, 2)}</pre>
@@ -467,6 +490,7 @@ export function LogList({ logs, maxHeight = 300, compact = false }: { logs: Work
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }
@@ -538,6 +562,62 @@ export function StatusStrip({ workflows }: { workflows: WorkflowInstance[] }) {
   )
 }
 
+
+export function PerStepTimeline({
+  steps, logsFor,
+}: {
+  steps: StepInstance[]
+  logsFor: (step: StepInstance) => WorkflowLogEntry[]
+}) {
+  const [open, setOpen] = useState<Set<string>>(() => new Set(steps.slice(0, 1).map(s => s.id)))
+  const levelColor: Record<string, string> = {
+    error: 'var(--c-danger)', warn: 'var(--c-warn)', info: 'var(--c-info)', debug: 'var(--c-faint)',
+  }
+  return (
+    <div>
+      {steps.map((s, i) => {
+        const logs = logsFor(s)
+        const expanded = open.has(s.id)
+        const dur = s.startedAt ? (s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()) - new Date(s.startedAt).getTime() : null
+        return (
+          <div key={s.id} className="border-b hairline last:border-0">
+            <button
+              className="flex w-full items-center gap-2.5 px-3 text-left hover:bg-[var(--c-surface-2)]"
+              style={{ height: 'var(--row-h)' }}
+              onClick={() => setOpen(prev => {
+                const next = new Set(prev)
+                next.has(s.id) ? next.delete(s.id) : next.add(s.id)
+                return next
+              })}
+            >
+              <span className="w-3 shrink-0 text-[10px] faint">{expanded ? '▾' : '▸'}</span>
+              <span className="num w-4 shrink-0 text-[10px] faint">{i + 1}</span>
+              <span className="min-w-0 flex-1 truncate font-medium" title={s.stepName}>{s.stepName}</span>
+              <StatusBadge status={s.status} dot={false} />
+              <span className="num w-[74px] shrink-0 text-right text-[11px] muted">{formatDuration(dur)}</span>
+              <span className="num w-[64px] shrink-0 text-right text-[10.5px] faint">
+                {logs.length ? `${logs.length} log${logs.length === 1 ? '' : 's'}` : '—'}
+              </span>
+            </button>
+            {expanded && (
+              <div style={{ background: 'var(--c-surface-2)' }}>
+                {logs.length === 0 && <div className="px-8 py-2 text-[11px] faint">No log rows for this step.</div>}
+                {logs.map(l => (
+                  <div key={l.id} className="flex items-start gap-2.5 border-t hairline px-3 py-1.5">
+                    <span className="mono w-[64px] shrink-0 text-[10.5px] faint">{fmtClock(l.timestamp)}</span>
+                    <span className="w-[46px] shrink-0 text-[10px] font-semibold uppercase" style={{ color: levelColor[l.level] }}>{l.level}</span>
+                    <span className="min-w-0 flex-1 text-[11.5px]" style={{ lineHeight: 1.4 }}>{l.message}</span>
+                    {l.event && <span className="mono shrink-0 text-[10px] faint">{l.event}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 export function CodeBlock({ title, value, height = 320 }: { title: string; value: unknown; height?: number }) {
   const [copied, setCopied] = useState(false)

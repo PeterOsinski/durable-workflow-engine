@@ -1,23 +1,20 @@
 import { ConsoleProvider } from './lib/store'
-import { SaasConsole, type View } from './variants/SaasConsole'
 import { CarbonConsole } from './variants/CarbonConsole'
+import { VIEWS, type View } from './lib/view'
 
 const params = new URLSearchParams(location.search)
-const variant = (params.get('v') ?? 'a').toLowerCase() === 'b' ? 'b' : 'a'
-const KNOWN_VIEWS = ['dashboard', 'browser', 'detail', 'trace'] as const
 const rawView = (params.get('view') ?? 'dashboard').toLowerCase()
-// An unknown view used to render a blank page; fall back to the dashboard instead.
-const view = (KNOWN_VIEWS as readonly string[]).includes(rawView) ? rawView as View : 'dashboard'
-// Detail tabs are deep-linkable so each data-reading surface can be reviewed on its own.
+// Unknown views fall back rather than rendering an empty page.
+const view: View = (VIEWS as readonly string[]).includes(rawView) ? (rawView as View) : 'dashboard'
+// Detail tabs are deep-linkable so each data-reading surface can be reviewed alone.
 const tab = (params.get('tab') ?? 'steps').toLowerCase()
+const stepView = (params.get('stepview') ?? 'table').toLowerCase() === 'per-step' ? 'per-step' : 'table'
 
 export default function App() {
   return (
     <ConsoleProvider>
-      <div id="app-root" className={`variant-${variant} h-full`}>
-        {variant === 'b'
-          ? <CarbonConsole view={view} tab={tab} />
-          : <SaasConsole view={view} tab={tab} />}
+      <div id="app-root" className="variant-b h-full">
+        <CarbonConsole view={view} tab={tab} stepView={stepView} />
       </div>
     </ConsoleProvider>
   )

@@ -49,21 +49,55 @@ In live mode the date range initialises to the **last 30 days of data in that
 database**, not of wall-clock time — a database whose newest row is months old
 still opens on a populated screen.
 
-Two layout variants switch with query params:
+The console is the **IBM Carbon** variant: UIShell header, squared tiles, Carbon
+`DataTable` / `Tag` / `Tabs` / `Search`, IBM Plex, 8px grid.
 
-| Variant | Look | URL |
-|---|---|---|
-| **A** | shadcn / ReUI-style SaaS: light sidebar shell, KPI cards, stacked-area activity chart | `http://localhost:5177/?v=a&view=dashboard` |
-| **B** | IBM Carbon: UIShell header, squared tiles, Carbon `DataTable`/`Tag`/`Tabs`, IBM Plex | `http://localhost:5177/?v=b&view=dashboard` |
+```
+http://localhost:5177/?view=dashboard
+```
 
-`view` accepts `dashboard`, `browser`, `detail`, `trace`. Detail tabs are
-deep-linkable: `?view=detail&tab=logs|data|trace`.
+`view` accepts `dashboard`, `browser`, `detail`, `trace`. Detail tabs and the
+step view are deep-linkable: `?view=detail&tab=logs|data|trace` and
+`?view=detail&tab=steps&stepview=per-step`.
 
 Screenshots of every variant × view:
 
 ```bash
 npm run shots        # writes console/shots/*.png via Playwright
 ```
+
+## Parity with the ai-core UI
+
+This console is a rewrite of the read side of `apps/ui`. Everything that screen
+shows is here, except the actions — the console has no write path, so mutation
+controls appear disabled rather than silently doing nothing.
+
+| ai-core `apps/ui` | Console |
+|---|---|
+| Dashboard: date presets, custom range, Apply | ✅ same controls |
+| Dashboard: "Last updated" + auto-refresh | ✅ plus manual Refresh |
+| Dashboard: status overview | ✅ KPI tiles (runs, success, avg, active) |
+| Dashboard: workflow status breakdown table | ✅ "Workflow types" (runs / completed / failed / success / avg / max) |
+| Dashboard: per-day activity | ✅ "Daily throughput" stacked bars (**new**) |
+| Dashboard: duration profile | ✅ duration histogram |
+| Mailbox: workflow-name dropdown, status filter | ✅ name dropdown + status + free-text search |
+| Mailbox: sort / priority / date filters | ✅ click-to-sort, priority dropdown, date range |
+| Mailbox: pagination | ✅ page footer |
+| Mailbox: refresh | ✅ toolbar Refresh |
+| Mailbox: bulk retry, schedule, clone | ⛔ mutations — out of scope (buttons disabled) |
+| Detail: header badges, ids, timestamps, retries | ✅ label/value grid |
+| Detail: Retry / Resume / Clone | ⛔ mutations — shown disabled |
+| Detail: trace list with Expand/Collapse | ✅ collapsible "Trace siblings" |
+| Detail: unified log timeline + "Expand all data" | ✅ Logs tab with the same toolbar |
+| Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step (per-step nests each step's logs) |
+| Detail: workflow instance data | ✅ Data tab (data + initialData, copy button) |
+| Trace list: related workflows + total span | ✅ trace view + waterfall span |
+| Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
+| — | ✅ **new**: span waterfall across a trace |
+
+Two ai-core dashboard panels are intentionally absent because they are
+product-specific, not engine data: **OCR capacity** and **notification events**.
+Neither has a table in the engine schema.
 
 ## Data
 

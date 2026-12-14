@@ -28,35 +28,6 @@ body {
    themselves without any variant-specific code.
    ───────────────────────────────────────────────────────────────────────────── */
 
-.variant-a {
-  --c-bg: #f6f7f9;
-  --c-sidebar: #ffffff;
-  --c-surface: #ffffff;
-  --c-surface-2: #f1f3f6;
-  --c-surface-3: #e7eaef;
-  --c-border: #e3e6eb;
-  --c-border-strong: #cdd2da;
-  --c-text: #101828;
-  --c-muted: #667085;
-  --c-faint: #98a2b3;
-  --c-accent: #4f46e5;
-  --c-accent-soft: #eef2ff;
-  --c-ok: #067647;
-  --c-ok-soft: #ecfdf3;
-  --c-info: #175cd3;
-  --c-info-soft: #eff8ff;
-  --c-warn: #b54708;
-  --c-warn-soft: #fffaeb;
-  --c-danger: #b42318;
-  --c-danger-soft: #fef3f2;
-  --c-muted-soft: #f2f4f7;
-  --c-radius: 12px;
-  --c-radius-sm: 8px;
-  --c-chart-grid: #eceff3;
-  background: var(--c-bg);
-  color: var(--c-text);
-}
-
 /* IBM Carbon: squared, IBM Plex, blue-60 accent, gray-10 surface. */
 .variant-b {
   --c-bg: #f4f4f4;
@@ -91,9 +62,9 @@ body {
 }
 
 /* ── spacing + typography scale for data-reading surfaces ──────────────────────
-   Kept as variables so A (shadcn) and B (Carbon) tune density independently
-   without each component hard-coding pixel values. */
-.variant-a, .variant-b {
+   Kept as variables so density can be tuned in one place instead of each
+   component hard-coding pixel values. */
+.variant-b {
   --pad-page: 24px;
   --pad-card: 16px;
   --gap-section: 16px;
@@ -165,6 +136,12 @@ body {
 .variant-b .cds--data-table .cds--table-cell__inner,
 .variant-b .cds--data-table td > div { line-height: 1.25; }
 .variant-b .cds--data-table tbody tr:hover { background: var(--c-surface-3); }
+/* Carbon renders header text inside a flex label, so text-right on the <th>
+   does nothing; numeric columns need the label pushed to the end. */
+.variant-b .cds--data-table th.text-right .cds--table-header-label {
+  justify-content: flex-end; text-align: right; display: flex;
+}
+.variant-b .cds--data-table td.text-right { text-align: right; }
 .variant-b .cds--tabs .cds--tab-content { padding: 0; }
 
 /* data tables: one definition, so header/rows/borders line up everywhere */

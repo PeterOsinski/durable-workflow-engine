@@ -23,8 +23,8 @@ and adds an activity-chart date range plus a **trace waterfall** for a single
 workflow.
 
 It is not part of the published package and is not needed to run workflows.
-Two layout variants ship side by side (shadcn/ReUI and IBM Carbon); see
-[`console/README.md`](./console/README.md).
+Built with IBM Carbon; see [`console/README.md`](./console/README.md) for the
+feature-by-feature parity table against ai-core's `apps/ui`.
 
 ```bash
 cd console && npm install && npm run dev     # http://localhost:5177/?v=a&view=dashboard
