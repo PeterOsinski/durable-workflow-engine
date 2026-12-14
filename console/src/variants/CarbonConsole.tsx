@@ -4,7 +4,7 @@ import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, U
 import { useConsole } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
-import { CodeBlock, DateRange, LogList, PerStepTimeline, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
+import { CodeBlock, DateRange, LogList, PerStepView, RelatedWorkflows, StepsList, TraceWaterfall } from '../components/blocks'
 import { ActivityBars, DurationBars, StatusDonut, usePalette } from '../components/charts'
 import type { View } from '../lib/view'
 
@@ -94,11 +94,11 @@ function TypeBreakdown({ rows }: { rows: WorkflowInstance[] }) {
   )
 }
 
-export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'table' }: { view: View; tab?: string; stepView?: 'table' | 'per-step' }) {
+export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per-step' }: { view: View; tab?: string; stepView?: 'table' | 'per-step' }) {
   const c = useConsole()
   const p = usePalette()
   const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
-  const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView)
+  const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView === 'table' ? 'per-step' : 'per-step')
   const [traceOpen, setTraceOpen] = useState(false)
 
   // Every terminal state must be represented, otherwise the donut centre
@@ -498,12 +498,20 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'tab
                             </div>
                             {stepMode === 'table'
                               ? <StepsList steps={c.steps} />
-                              : (
-                                <PerStepTimeline
-                                  steps={c.steps}
-                                  logsFor={st => c.logsOf(c.selected!.id).filter(l => l.stepId === st.id || l.stepName === st.stepName)}
-                                />
-                              )}
+                              : (() => {
+                                const all = c.logsOf(c.selected!.id)
+                                const stepNames = new Set(c.steps.map(st => st.stepName))
+                                // Logs with no step association are workflow-level events
+                                // (ai-core renders them in their own panel).
+                                const events = all.filter(l => !l.stepName || !stepNames.has(l.stepName))
+                                return (
+                                  <PerStepView
+                                    steps={c.steps}
+                                    events={events}
+                                    logsFor={st => all.filter(l => l.stepId === st.id || l.stepName === st.stepName)}
+                                  />
+                                )
+                              })()}
                           </TabPanel>
                           <TabPanel><LogList logs={c.logsOf(c.selected.id)} maxHeight={420} toolbar /></TabPanel>
                           <TabPanel>

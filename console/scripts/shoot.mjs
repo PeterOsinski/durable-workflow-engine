@@ -6,7 +6,7 @@ const out = process.env.OUT ?? 'shots'
 mkdirSync(out, { recursive: true })
 
 const variants = ['b']
-const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail:logs', 'detail:data', 'per-step', 'trace'])
+const views = (process.env.VIEWS?.split(',') ?? ['dashboard', 'browser', 'detail', 'detail:logs', 'detail:data', 'per-step', 'per-step-open', 'trace'])
 
 // Prefer the locally installed Chrome so no browser download is needed.
 let browser
@@ -27,14 +27,20 @@ let n = 0
 for (const v of variants) {
   for (const view of views) {
     const [viewName, tab] = view.split(':')
-    // `per-step` is the detail screen in ai-core's "Per Step" step-view mode.
-    const url = view === 'per-step'
+    // `per-step(-open)` is the detail screen in ai-core's "Per Step" mode; the
+    // `-open` variant also expands the first step's data payload.
+    const isPerStep = view === 'per-step' || view === 'per-step-open'
+    const url = isPerStep
       ? `${base}/?view=detail&tab=steps&stepview=per-step`
       : tab
         ? `${base}/?view=${viewName}&tab=${tab}`
         : `${base}/?view=${viewName}`
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(1100)
+    if (view === 'per-step-open') {
+      const toggle = page.getByText(/Show step data/).first()
+      if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(400) }
+    }
     const nodes = await page.locator('#app-root *').count()
     const file = `${out}/${v}-${view.replace(':', '-')}.png`
     await page.screenshot({ path: file })

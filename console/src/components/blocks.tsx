@@ -453,7 +453,9 @@ export function LogList({
                     <span className="dot" />{l.level}
                   </span>
                 </td>
-                <td className="truncate text-[11px] muted" title={l.stepName ?? ''}>{l.stepName ?? '—'}</td>
+                <td className="truncate text-[11px] muted" title={l.stepName ?? 'workflow-level event'}>
+                  {l.stepName ?? <span className="faint italic">system</span>}
+                </td>
                 <td
                   className="wrap"
                   style={compact
@@ -563,58 +565,199 @@ export function StatusStrip({ workflows }: { workflows: WorkflowInstance[] }) {
 }
 
 
-export function PerStepTimeline({
-  steps, logsFor,
+/**
+ * Per-step view, mirroring WorkflowDetail.vue's two-column "Step | Logs" table:
+ * the step's own metadata and data on the left, its log rows on the right, plus a
+ * separate panel for workflow-level (system) events above it.
+ */
+export function PerStepView({
+  steps, logsFor, events = [],
 }: {
   steps: StepInstance[]
   logsFor: (step: StepInstance) => WorkflowLogEntry[]
+  events?: WorkflowLogEntry[]
 }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set(steps.slice(0, 1).map(s => s.id)))
+  const [openData, setOpenData] = useState<Set<string>>(new Set())
+  const [copied, setCopied] = useState<string | null>(null)
+  const [openRaw, setOpenRaw] = useState<Set<string>>(new Set())
+  const [openLogData, setOpenLogData] = useState<Set<string>>(new Set())
+
+
   const levelColor: Record<string, string> = {
     error: 'var(--c-danger)', warn: 'var(--c-warn)', info: 'var(--c-info)', debug: 'var(--c-faint)',
   }
+  const allLogs = steps.flatMap(s => logsFor(s))
+  const logsWithData = allLogs.filter(l => l.data)
+  const allExpanded = logsWithData.length > 0 && logsWithData.every(l => openLogData.has(l.id))
+
+  const toggle = (set: Set<string>, setter: (s: Set<string>) => void, id: string) => {
+    const next = new Set(set)
+    next.has(id) ? next.delete(id) : next.add(id)
+    setter(next)
+  }
+
   return (
     <div>
-      {steps.map((s, i) => {
-        const logs = logsFor(s)
-        const expanded = open.has(s.id)
-        const dur = s.startedAt ? (s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()) - new Date(s.startedAt).getTime() : null
-        return (
-          <div key={s.id} className="border-b hairline last:border-0">
-            <button
-              className="flex w-full items-center gap-2.5 px-3 text-left hover:bg-[var(--c-surface-2)]"
-              style={{ height: 'var(--row-h)' }}
-              onClick={() => setOpen(prev => {
-                const next = new Set(prev)
-                next.has(s.id) ? next.delete(s.id) : next.add(s.id)
-                return next
-              })}
-            >
-              <span className="w-3 shrink-0 text-[10px] faint">{expanded ? '▾' : '▸'}</span>
-              <span className="num w-4 shrink-0 text-[10px] faint">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate font-medium" title={s.stepName}>{s.stepName}</span>
-              <StatusBadge status={s.status} dot={false} />
-              <span className="num w-[74px] shrink-0 text-right text-[11px] muted">{formatDuration(dur)}</span>
-              <span className="num w-[64px] shrink-0 text-right text-[10.5px] faint">
-                {logs.length ? `${logs.length} log${logs.length === 1 ? '' : 's'}` : '—'}
-              </span>
-            </button>
-            {expanded && (
-              <div style={{ background: 'var(--c-surface-2)' }}>
-                {logs.length === 0 && <div className="px-8 py-2 text-[11px] faint">No log rows for this step.</div>}
-                {logs.map(l => (
-                  <div key={l.id} className="flex items-start gap-2.5 border-t hairline px-3 py-1.5">
-                    <span className="mono w-[64px] shrink-0 text-[10.5px] faint">{fmtClock(l.timestamp)}</span>
-                    <span className="w-[46px] shrink-0 text-[10px] font-semibold uppercase" style={{ color: levelColor[l.level] }}>{l.level}</span>
-                    <span className="min-w-0 flex-1 text-[11.5px]" style={{ lineHeight: 1.4 }}>{l.message}</span>
-                    {l.event && <span className="mono shrink-0 text-[10px] faint">{l.event}</span>}
-                  </div>
-                ))}
-              </div>
-            )}
+      {events.length > 0 && (
+        <div className="border-b hairline" style={{ background: 'var(--c-warn-soft)' }}>
+          <div className="flex items-center justify-between px-3 py-1.5">
+            <span className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.05em]" style={{ color: 'var(--c-warn)' }}>
+              <span className="dot" /> Workflow events
+              <span className="num font-normal" style={{ color: 'var(--c-muted)' }}>({events.length})</span>
+            </span>
+            <span className="text-[10.5px]" style={{ color: 'var(--c-muted)' }}>not attached to a step</span>
           </div>
-        )
-      })}
+          {events.map(e => (
+            <div key={e.id} className="flex items-start gap-2.5 border-t hairline px-3 py-1">
+              <span className="mono w-[64px] shrink-0 text-[10.5px] faint">{fmtClock(e.timestamp)}</span>
+              <span className="w-[46px] shrink-0 text-[10px] font-semibold uppercase" style={{ color: levelColor[e.level] }}>{e.level}</span>
+              <span className="min-w-0 flex-1 text-[11.5px]">{e.message}</span>
+              {e.event && <span className="mono shrink-0 text-[10px] faint">{e.event}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <table className="dtable">
+        <colgroup>
+          <col style={{ width: '44%' }} />
+          <col />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>
+              <div className="flex items-center justify-between gap-2">
+                <span>Logs</span>
+                {logsWithData.length > 0 && (
+                  <button
+                    className="text-[10px] normal-case tracking-normal text-[var(--c-accent)] hover:underline"
+                    onClick={() => setOpenLogData(allExpanded ? new Set() : new Set(logsWithData.map(l => l.id)))}
+                  >
+                    {allExpanded ? 'Collapse all data' : 'Expand all data'}
+                  </button>
+                )}
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s, i) => {
+            const logs = logsFor(s)
+            const dur = s.startedAt
+              ? (s.finishedAt ? new Date(s.finishedAt).getTime() : Date.now()) - new Date(s.startedAt).getTime()
+              : null
+            const dataKeys = Object.keys(s.data ?? {})
+            const dataBytes = new Blob([JSON.stringify(s.data ?? {})]).size
+            const dataSize = dataBytes > 1024 ? `${(dataBytes / 1024).toFixed(1)} KB` : `${dataBytes} B`
+            return (
+              <tr key={s.id} style={{ verticalAlign: 'top' }}>
+                <td className="wrap" style={{ whiteSpace: 'normal', paddingTop: 10, paddingBottom: 10, borderRight: '1px solid var(--c-border)' }}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="num text-[10px] faint">{i + 1}</span>
+                    <span className="text-[12.5px] font-semibold">{s.stepName}</span>
+                    <StatusBadge status={s.status} dot={false} />
+                    {s.retryCount > 0 && <span className="tone tone-warn">retry ×{s.retryCount}</span>}
+                  </div>
+
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px]" style={{ color: 'var(--c-muted)' }}>
+                    <span className="num">started {s.startedAt ? fmtClock(s.startedAt) : '—'}</span>
+                    <span className="num">finished {s.finishedAt ? fmtClock(s.finishedAt) : '—'}</span>
+                    <span className="num">elapsed {formatDuration(dur)}</span>
+                  </div>
+
+                  {s.statusMessages && (
+                    <div className="mt-1.5 border-l-2 pl-2 text-[11px]" style={{ borderColor: s.status === 'failed' ? 'var(--c-danger)' : 'var(--c-warn)', color: 'var(--c-muted)' }}>
+                      {s.statusMessages}
+                    </div>
+                  )}
+
+                  <div className="mt-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        className="text-[10.5px] text-[var(--c-accent)] hover:underline"
+                        onClick={() => toggle(openData, setOpenData, s.id)}
+                      >
+                        {openData.has(s.id) ? 'Hide' : 'Show'} step data
+                        <span className="ml-1" style={{ color: 'var(--c-muted)' }}>
+                          {dataKeys.length === 0 ? '(none)' : `(${dataKeys.length} key${dataKeys.length === 1 ? '' : 's'} · ${dataSize})`}
+                        </span>
+                      </button>
+                      {dataKeys.length > 0 && openData.has(s.id) && (
+                        <button
+                          className="text-[10.5px] faint hover:text-[var(--c-text)]"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(JSON.stringify(s.data, null, 2))
+                              setCopied(s.id); setTimeout(() => setCopied(null), 1200)
+                            } catch { /* clipboard blocked */ }
+                          }}
+                        >
+                          {copied === s.id ? 'copied' : 'copy'}
+                        </button>
+                      )}
+                    </div>
+                    {openData.has(s.id) && (
+                      dataKeys.length === 0
+                        ? <div className="mt-1 text-[10.5px] faint">No data written by this step.</div>
+                        : (
+                          // bounded: step payloads reach tens of KB in production
+                          <pre
+                            className="mono scroll-thin mt-1 overflow-auto p-2 text-[10.5px] leading-[1.45]"
+                            style={{
+                              maxHeight: 260,
+                              background: 'var(--c-surface-2)',
+                              border: '1px solid var(--c-border)',
+                              borderRadius: 'var(--c-radius-sm)',
+                            }}
+                          >{JSON.stringify(s.data, null, 2)}</pre>
+                        )
+                    )}
+                  </div>
+
+                  <button
+                    className="mt-1.5 text-[10.5px] faint hover:text-[var(--c-text)]"
+                    onClick={() => toggle(openRaw, setOpenRaw, s.id)}
+                  >
+                    {openRaw.has(s.id) ? 'Hide' : 'Show'} raw JSON
+                  </button>
+                  {openRaw.has(s.id) && (
+                    <pre className="mono mt-1 overflow-x-auto p-2 text-[10px] leading-[1.4]" style={{ background: 'var(--c-surface-2)', border: '1px solid var(--c-border)', borderRadius: 'var(--c-radius-sm)' }}>{JSON.stringify(s, null, 2)}</pre>
+                  )}
+                </td>
+
+                <td className="wrap" style={{ whiteSpace: 'normal', paddingTop: 10, paddingBottom: 10 }}>
+                  {logs.length === 0 ? (
+                    <div className="text-[11px] faint">No logs</div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {logs.map(l => (
+                        <div key={l.id} className="flex items-start gap-2">
+                          <span className="mono w-[62px] shrink-0 text-[10.5px] faint">{fmtClock(l.timestamp)}</span>
+                          <span className="w-[44px] shrink-0 text-[9.5px] font-semibold uppercase" style={{ color: levelColor[l.level] }}>{l.level}</span>
+                          <span className="min-w-0 flex-1 text-[11.5px]" style={{ lineHeight: 1.4 }}>{l.message}</span>
+                          {l.event && <span className="mono shrink-0 text-[9.5px] faint">{l.event}</span>}
+                          {l.data && (
+                            <button
+                              className="shrink-0 text-[10px] faint hover:text-[var(--c-text)]"
+                              onClick={() => toggle(openLogData, setOpenLogData, l.id)}
+                            >
+                              {openLogData.has(l.id) ? '−' : '+'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {logs.filter(l => l.data && openLogData.has(l.id)).map(l => (
+                        <pre key={`${l.id}-d`} className="mono ml-[106px] overflow-x-auto text-[10px] faint">{JSON.stringify(l.data, null, 2)}</pre>
+                      ))}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }

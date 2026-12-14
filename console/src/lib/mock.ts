@@ -107,13 +107,21 @@ export function buildDataset(now = new Date()): Dataset {
       const isLast = i === stepDefs.length - 1
       const status: WorkflowStatus = isLast ? 'running' : i === 3 ? 'waiting' : 'completed'
       const dur = status === 'completed' ? between(900, 14_000) : status === 'waiting' ? 21_000 : null
+      const stepData: Record<string, unknown> = {
+        'resolve-upload': { uploadedFileId: 'up_51ba2', bytes: 24_883_112, mime: 'application/pdf' },
+        'extract-pages': { pageCount: 214, extracted: 214, skipped: 0, ocrRequired: 41 },
+        'submit-ocr': { jobId: 'ocr_9f31a', pages: 214, mode: 'batch', attempt: 2 },
+        'wait-for-ocr': { waitType: 'external-api', waitId: 'ocr_9f31a', resolvedAfterMs: 21_004 },
+        'persist-pages': { written: 173, pending: 41 },
+      }[stepName] ?? { step: stepName }
       const s: StepInstance = {
         id: `step-${HERO_WORKFLOW_ID}-${i}`,
         workflowId: HERO_WORKFLOW_ID,
         stepName,
         status,
-        data: { attempt: 1 },
+        data: stepData,
         retryCount: status === 'completed' && i === 2 ? 1 : 0,
+        statusMessages: i === 2 ? 'attempt 1 failed: OCR gateway returned 502 — retrying' : undefined,
         orderIndex: i,
         createdAt: new Date(t).toISOString(),
         updatedAt: new Date(t + (dur ?? 0)).toISOString(),
@@ -141,6 +149,25 @@ export function buildDataset(now = new Date()): Dataset {
         timestamp: new Date(started.getTime() + i * 4200).toISOString(),
         level, message, event, source: 'step',
         data: i === 2 ? { waitType: 'external-api', waitId: 'ocr_9f31a' } : undefined,
+      })
+    })
+
+    // Workflow-level events: logs with no step attached (ai-core shows these in a
+    // separate "Workflow Events" panel above the per-step list).
+    ;[
+      ['info', 'workflow.created', 'Workflow scheduled from api'],
+      ['info', 'workflow.started', 'Lease acquired by worker-3 (ttl 300s)'],
+      ['warn', 'workflow.slow', 'No progress for 20m — still waiting on OCR'],
+    ].forEach(([level, event, message], i) => {
+      logs.push({
+        id: `log-hero-sys-${i}`,
+        workflowId: HERO_WORKFLOW_ID,
+        workflowName: name,
+        timestamp: new Date(started.getTime() + i * 900).toISOString(),
+        level: level as WorkflowLogEntry['level'],
+        source: 'system',
+        event,
+        message,
       })
     })
 

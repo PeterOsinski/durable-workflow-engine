@@ -89,7 +89,8 @@ controls appear disabled rather than silently doing nothing.
 | Detail: Retry / Resume / Clone | ⛔ mutations — shown disabled |
 | Detail: trace list with Expand/Collapse | ✅ collapsible "Trace siblings" |
 | Detail: unified log timeline + "Expand all data" | ✅ Logs tab with the same toolbar |
-| Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step (per-step nests each step's logs) |
+| Detail: steps table + "Timeline / Per Step" toggle | ✅ Table / Per step — **Per step is the default**: two-column Step \| Logs, each step's own log rows, its `data` payload (size, bounded scroll, copy), its status message, retries, started/finished/elapsed, and "Show raw JSON" |
+| Detail: workflow-level events panel | ✅ "Workflow events" panel above the per-step list for logs not attached to a step |
 | Detail: workflow instance data | ✅ Data tab (data + initialData, copy button) |
 | Trace list: related workflows + total span | ✅ trace view + waterfall span |
 | Workflow State: pause/resume management | ⛔ mutations — engine has pause rows; management is out of scope |
