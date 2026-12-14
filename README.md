@@ -36,7 +36,9 @@ DATABASE_URL=postgres://user:pass@host:5432/db npx durable-workflow-engine dwe-c
 ```
 
 `PORT`, `CONSOLE_PASSWORD` (optional password gate) and `CONSOLE_BASE_PATH`
-configure it.
+configure it. It reads the database through `pg`, which is an **optional peer
+dependency** — `npm install pg` if you haven't already (same package the Postgres
+storage uses).
 
 ### Embed it in an existing server
 
