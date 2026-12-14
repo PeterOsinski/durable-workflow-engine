@@ -44,6 +44,12 @@ for (const v of variants) {
             : `${base}/?view=${viewName}`
     await page.goto(url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(1100)
+    // When the API runs with CONSOLE_PASSWORD the first load lands on the gate.
+    if (await page.getByText('Sign in to the read-only workflow console.').count()) {
+      await page.getByLabel('Password').fill(process.env.PASSWORD ?? 'demo')
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.waitForTimeout(1400)
+    }
     if (view === 'detail-open') {
       const toggles = page.getByText(/Show data/)
       if (await toggles.count()) { await toggles.nth(1).click(); await page.waitForTimeout(400) }

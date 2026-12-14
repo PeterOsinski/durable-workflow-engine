@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Header, HeaderName, HeaderGlobalBar, HeaderGlobalAction, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
-import { Activity, Branch, Dashboard, DataVis_1, List, Settings, Notification, UserAvatar } from '@carbon/icons-react'
+import { Header, HeaderName, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
+import { Dashboard, List } from '@carbon/icons-react'
 import { useConsole } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
 import { fmtCompact, formatDuration, pct } from '../lib/format'
@@ -120,19 +120,14 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
   return (
     <div className="min-h-screen" style={{ background: 'var(--c-bg)' }}>
       <Header aria-label="durable-workflow-engine">
-        <HeaderName href="#" prefix="IBM">
+        <HeaderName href="#" prefix="">
           durable-workflow-engine <span style={{ opacity: 0.6, fontWeight: 400 }}>console</span>
         </HeaderName>
-        <HeaderGlobalBar>
-          <HeaderGlobalAction aria-label="Activity"><Activity size={20} /></HeaderGlobalAction>
-          <HeaderGlobalAction aria-label="Notifications"><Notification size={20} /></HeaderGlobalAction>
-          <HeaderGlobalAction aria-label="Account"><UserAvatar size={20} /></HeaderGlobalAction>
-        </HeaderGlobalBar>
       </Header>
 
       <div className="flex" style={{ paddingTop: 48 }}>
         {/* rail */}
-        <aside className="w-[240px] shrink-0 border-r" style={{ background: 'var(--c-sidebar)', borderColor: 'var(--c-border)', minHeight: 'calc(100vh - 48px)' }}>
+        <aside className="flex w-[240px] shrink-0 flex-col border-r" style={{ background: 'var(--c-sidebar)', borderColor: 'var(--c-border)', minHeight: 'calc(100vh - 48px)' }}>
           <div className="px-4 pt-4 pb-2 text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--c-muted)' }}>
             Navigate
           </div>
@@ -158,29 +153,18 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
             })}
           </nav>
 
-          <div className="mt-4 border-t px-4 py-3" style={{ borderColor: 'var(--c-border)' }}>
-            <div className="mb-1 flex items-center justify-between text-[11px]" style={{ color: 'var(--c-muted)' }}>
-              <span>Queue health</span><span className="num">{(c.stats.successRate * 100).toFixed(0)}%</span>
-            </div>
-            <div className="h-1.5 w-full" style={{ background: 'var(--c-surface-3)' }}>
-              <div className="h-full" style={{ width: `${c.stats.successRate * 100}%`, background: 'var(--c-ok)' }} />
-            </div>
-            <div className="mt-3 space-y-1 text-[11.5px]" style={{ color: 'var(--c-muted)' }}>
-              <div className="flex justify-between"><span>Active</span><span className="num" style={{ color: 'var(--c-text)' }}>{c.stats.active}</span></div>
-              <div className="flex justify-between"><span>Failed</span><span className="num" style={{ color: 'var(--c-danger)' }}>{c.stats.failed}</span></div>
-              <div className="flex justify-between"><span>Total</span><span className="num" style={{ color: 'var(--c-text)' }}>{c.ds.workflows.length}</span></div>
-            </div>
-          </div>
-
-          <div className="border-t px-4 py-3 text-[11px]" style={{ borderColor: 'var(--c-border)', color: 'var(--c-muted)' }}>
-            <div className="flex items-center gap-2"><Settings size={14} /> Connection</div>
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <span className="dot" style={{ background: 'var(--c-ok)' }} /> postgres · 8 tables
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <span className="dot" style={{ background: c.mode === 'live' ? 'var(--c-ok)' : 'var(--c-faint)' }} />
-              source: <span style={{ color: 'var(--c-text)' }}>{c.mode}</span>
-            </div>
+          {/* The rail used to repeat dashboard figures and database details; both
+              duplicated screens that already show them. Sign-out sits at the foot. */}
+          <div className="mt-auto border-t px-4 py-3" style={{ borderColor: 'var(--c-border)' }}>
+            {c.authRequired ? (
+              <Button size="sm" kind="ghost" onClick={() => { void c.logout() }}>
+                Sign out
+              </Button>
+            ) : (
+              <span className="text-[11px]" style={{ color: 'var(--c-muted)' }}>
+                read-only console
+              </span>
+            )}
           </div>
         </aside>
 
@@ -297,8 +281,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 <div className="text-[12.5px]">{w.name}</div>
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.customId ?? w.id}</div>
                               </TableCell>
-                              <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
-                              <TableCell className="num text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
+                              <TableCell className="num whitespace-nowrap text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
+                              <TableCell className="num whitespace-nowrap text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
                               <TableCell className="num text-right text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}
@@ -385,8 +369,8 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 <div className="mono text-[10.5px]" style={{ color: 'var(--c-muted)' }}>{w.id}</div>
                               </TableCell>
                               <TableCell className="text-[12px]">{w.priority === 10 ? 'high' : w.priority === 0 ? 'low' : 'normal'}</TableCell>
-                              <TableCell className="num text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
-                              <TableCell className="num text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
+                              <TableCell className="num whitespace-nowrap text-[12px]">{fmtCompact(w.createdAt)}</TableCell>
+                              <TableCell className="num whitespace-nowrap text-[12px]">{w.startedAt ? fmtCompact(w.startedAt) : '—'}</TableCell>
                               <TableCell className="num text-right text-[12px]">{formatDuration(durationOf(w))}</TableCell>
                             </TableRow>
                           ))}

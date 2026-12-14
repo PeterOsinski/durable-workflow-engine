@@ -94,12 +94,37 @@ export interface ConsoleState {
   autoRefresh: boolean
   setAutoRefresh: (v: boolean) => void
   lastUpdated?: Date
+  /** true when the API server was started with CONSOLE_PASSWORD. */
+  authRequired: boolean
+  authed: boolean
+  authError?: string
+  login: (password: string) => Promise<boolean>
+  logout: () => Promise<void>
 }
 
 const Ctx = createContext<ConsoleState | null>(null)
 
+const TOKEN_KEY = 'console.token'
+let authToken: string | null = (() => {
+  try { return sessionStorage.getItem(TOKEN_KEY) } catch { return null }
+})()
+let onUnauthorized: (() => void) | null = null
+
+function setToken(token: string | null) {
+  authToken = token
+  try { token ? sessionStorage.setItem(TOKEN_KEY, token) : sessionStorage.removeItem(TOKEN_KEY) } catch { /* storage blocked */ }
+}
+
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`)
+  const res = await fetch(`${API}${path}`, {
+    headers: authToken ? { authorization: `Bearer ${authToken}` } : undefined,
+  })
+  if (res.status === 401) {
+    // token expired / server restarted with a different password
+    setToken(null)
+    onUnauthorized?.()
+    throw new Error('Session expired — sign in again')
+  }
   if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => '')}`.slice(0, 200))
   return res.json() as Promise<T>
 }
@@ -121,6 +146,9 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   const [lastUpdated, setLastUpdated] = useState<Date | undefined>()
   const [nonce, setNonce] = useState(0)
 
+  const [authRequired, setAuthRequired] = useState<boolean>(!live ? false : true)
+  const [authed, setAuthed] = useState<boolean>(!live ? true : Boolean(authToken))
+  const [authError, setAuthError] = useState<string | undefined>()
   const [payload, setPayload] = useState<LivePayload | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -130,9 +158,31 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   const [selectedId, setSelectedId] = useState(initialId ?? (live ? '' : HERO_WORKFLOW_ID))
   const rangeInitialised = useRef(false)
 
-  // first load: ask the API for its data range, then anchor the range to it
   useEffect(() => {
     if (!live) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const h = await (await fetch(`${API}/api/health`)).json()
+        if (cancelled) return
+        setAuthRequired(Boolean(h.authRequired))
+        if (!h.authRequired) setAuthed(true)
+        else if (authToken) setAuthed(true)
+      } catch {
+        if (!cancelled) { setAuthRequired(false); setAuthed(true) }
+      }
+    })()
+    return () => { cancelled = true }
+  }, [live])
+
+  useEffect(() => {
+    onUnauthorized = () => { setAuthed(false); setAuthError('Session expired — sign in again') }
+    return () => { onUnauthorized = null }
+  }, [])
+
+  // first load: ask the API for its data range, then anchor the range to it
+  useEffect(() => {
+    if (!live || !authed) return
     let cancelled = false
     ;(async () => {
       try {
@@ -152,12 +202,12 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     })()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live])
+  }, [live, authed])
 
   // range / filter changes
   const firstRange = useRef(true)
   useEffect(() => {
-    if (!live) return
+    if (!live || !authed) return
     if (firstRange.current && !rangeInitialised.current) { firstRange.current = false; return }
     firstRange.current = false
     let cancelled = false
@@ -180,11 +230,11 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [live, from, to, statusFilter, name, priorityFilter, nonce])
+  }, [live, authed, from, to, statusFilter, name, priorityFilter, nonce])
 
   // detail + trace on selection
   useEffect(() => {
-    if (!live || !selectedId) return
+    if (!live || !authed || !selectedId) return
     let cancelled = false
     ;(async () => {
       try {
@@ -204,13 +254,13 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     })()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, selectedId, payload])
+  }, [live, authed, selectedId, payload])
 
   useEffect(() => {
-    if (!live || !autoRefresh) return
+    if (!live || !authed || !autoRefresh) return
     const t = setInterval(() => setNonce(n => n + 1), 15_000)
     return () => clearInterval(t)
-  }, [live, autoRefresh])
+  }, [live, authed, autoRefresh])
 
   // Stamp "last updated" for both modes: payload changes in live mode, nonce/range
   // in mock mode (it stayed blank there before).
@@ -285,6 +335,38 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     refresh: () => setNonce(n => n + 1),
     autoRefresh, setAutoRefresh,
     lastUpdated,
+    authRequired,
+    authed,
+    authError,
+    login: async (password: string) => {
+      setAuthError(undefined)
+      try {
+        const r = await fetch(`${API}/api/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ password }),
+        })
+        if (!r.ok) { setAuthError('Incorrect password'); return false }
+        const { token } = await r.json()
+        if (token) setToken(token)
+        setAuthed(true)
+        return true
+      } catch (e) {
+        setAuthError(String(e))
+        return false
+      }
+    },
+    logout: async () => {
+      try {
+        await fetch(`${API}/api/logout`, {
+          method: 'POST',
+          headers: authToken ? { authorization: `Bearer ${authToken}` } : undefined,
+        })
+      } catch { /* best effort */ }
+      setToken(null)
+      setAuthed(false)
+      setAuthError(undefined)
+    },
   }
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

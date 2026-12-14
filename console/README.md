@@ -20,6 +20,24 @@ npm install
 npm run dev          # http://localhost:5177  (mock data)
 ```
 
+### Password gate (optional)
+
+Start the API with `CONSOLE_PASSWORD` to require a sign-in:
+
+```bash
+CONSOLE_PASSWORD=… npm run api    # server now returns 401 without a token
+npm run dev:live
+```
+
+The browser opens on a password screen; a correct password returns a bearer
+token (12h, in memory on the server, in `sessionStorage` on the client) that every
+data route requires. **Sign out** clears it. Leave `CONSOLE_PASSWORD` unset and the
+API stays open — the gate is opt-in like the console itself.
+
+The password check lives on the server (`POST /api/login`), not in the bundle;
+the client screen only collects it. Rate limiting is a fixed 350ms delay on a
+wrong password; tokens are per-server-process, so a restart signs everyone out.
+
 ### Against the real database
 
 The console reads through a small read-only API (`server/index.mjs`). Point it at

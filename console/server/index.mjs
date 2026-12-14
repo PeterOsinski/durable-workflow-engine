@@ -15,11 +15,45 @@
  *   GET /api/trace/:traceId
  */
 import { createServer } from 'node:http'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import pg from 'pg'
 
 const { Pool } = pg
 
 const PORT = Number(process.env.PORT ?? 5181)
+
+// Optional password gate. Unset -> the API stays open (the console is meant to
+// be optional); set -> every data route requires a bearer token obtained from
+// POST /api/login.
+const PASSWORD = process.env.CONSOLE_PASSWORD ?? ''
+const AUTH_REQUIRED = PASSWORD.length > 0
+const TOKEN_TTL_MS = 12 * 60 * 60 * 1000
+const tokens = new Map() // token -> expiry
+
+function bearer(req) {
+  const h = req.headers['authorization'] ?? ''
+  const m = /^Bearer\s+(.+)$/i.exec(h)
+  return m ? m[1] : null
+}
+function isAuthorized(req) {
+  if (!AUTH_REQUIRED) return true
+  const t = bearer(req)
+  if (!t) return false
+  const exp = tokens.get(t)
+  if (!exp) return false
+  if (exp < Date.now()) { tokens.delete(t); return false }
+  return true
+}
+function passwordMatches(input) {
+  const a = Buffer.from(String(input ?? ''))
+  const b = Buffer.from(PASSWORD)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+async function readBody(req) {
+  const chunks = []
+  for await (const c of req) chunks.push(c)
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { return {} }
+}
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   host: process.env.PGHOST ?? 'localhost',
@@ -292,16 +326,41 @@ const server = createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'access-control-allow-origin': '*',
-        'access-control-allow-headers': 'content-type',
-        'access-control-allow-methods': 'GET,OPTIONS',
+        'access-control-allow-headers': 'content-type, authorization',
+        'access-control-allow-methods': 'GET,POST,OPTIONS',
       })
       return res.end()
     }
 
     if (url.pathname === '/api/health') {
       const v = await pool.query('select current_database() as db, version() as v')
-      return json(res, 200, { ok: true, db: v.rows[0].db, engine: v.rows[0].v.split(' ').slice(0, 2).join(' ') })
+      return json(res, 200, {
+        ok: true,
+        db: v.rows[0].db,
+        engine: v.rows[0].v.split(' ').slice(0, 2).join(' '),
+        authRequired: AUTH_REQUIRED,
+      })
     }
+
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      if (!AUTH_REQUIRED) return json(res, 200, { token: null, authRequired: false })
+      const body = await readBody(req)
+      if (!passwordMatches(body.password)) {
+        await new Promise(r => setTimeout(r, 350)) // slow down guessing
+        return json(res, 401, { error: 'invalid password' })
+      }
+      const token = randomUUID() + randomUUID()
+      tokens.set(token, Date.now() + TOKEN_TTL_MS)
+      return json(res, 200, { token, authRequired: true })
+    }
+
+    if (url.pathname === '/api/logout' && req.method === 'POST') {
+      const t = bearer(req)
+      if (t) tokens.delete(t)
+      return json(res, 200, { ok: true })
+    }
+
+    if (!isAuthorized(req)) return json(res, 401, { error: 'unauthorized' })
 
     if (url.pathname === '/api/bootstrap') {
       const now = new Date()
