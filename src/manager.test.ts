@@ -716,3 +716,28 @@ describe('retryFailedWorkflows', () => {
         expect(result).toEqual({ matched: 1, resumed: 1, skipped: 0, failures: [] });
     });
 });
+
+describe('purgePendingWorkflows', () => {
+    it('delegates the filter to storage and returns the deleted count', async () => {
+        const storage = new MockWorkflowStorage();
+        const logger = new MemoryLogger();
+        const manager = new WorkflowManager(storage, { logger });
+
+        await storage.scheduleWorkflowWithSteps('purge:job', {}, []);
+        await storage.scheduleWorkflowWithSteps('purge:job', {}, []);
+        await storage.scheduleWorkflowWithSteps('purge:other', {}, []);
+
+        const running = await storage.scheduleWorkflowWithSteps('purge:job', {}, []);
+        await storage.updateWorkflowStatus(running.workflowId, 'running');
+
+        expect(await manager.countPendingWorkflows()).toBe(3);
+        expect(await manager.countPendingWorkflows({ name: 'purge:job' })).toBe(2);
+
+        const result = await manager.purgePendingWorkflows({ name: 'purge:job' });
+
+        expect(result).toEqual({ deletedCount: 2 });
+        expect(await manager.countPendingWorkflows()).toBe(1);
+        expect(await manager.countPendingWorkflows({ name: 'purge:other' })).toBe(1);
+        expect(logger.entries.some(l => l.message === 'Pending workflows purged')).toBe(true);
+    });
+});

@@ -2068,6 +2068,59 @@ export function createWorkflowStorageTests(storageFactory: () => WorkflowStorage
                 });
             });
         });
+
+        describe('pending purge', () => {
+            it('counts only pending runs, and filters by name and age', async () => {
+                const a = await storage.scheduleWorkflowWithSteps('purge:charge', { a: 1 }, []);
+                const b = await storage.scheduleWorkflowWithSteps('purge:charge', { a: 2 }, []);
+                const c = await storage.scheduleWorkflowWithSteps('purge:report', { a: 3 }, []);
+                await storage.updateWorkflowStatus(b.workflowId, 'running');
+                await storage.updateWorkflowStatus(c.workflowId, 'completed');
+
+                expect(await storage.countPendingWorkflows()).toBe(1);
+                expect(await storage.countPendingWorkflows({ name: 'purge:charge' })).toBe(1);
+                expect(await storage.countPendingWorkflows({ name: 'purge:report' })).toBe(0);
+                // future cutoff: everything created so far is older
+                expect(await storage.countPendingWorkflows({ olderThan: new Date(Date.now() + 60_000) })).toBe(1);
+                // past cutoff: nothing is older
+                expect(await storage.countPendingWorkflows({ olderThan: new Date(Date.now() - 60_000) })).toBe(0);
+                expect(await storage.countPendingWorkflows({ name: 'purge:charge', olderThan: new Date(Date.now() - 60_000) })).toBe(0);
+                expect(a.workflowId).not.toBe(b.workflowId);
+            });
+
+            it('purges only pending runs, cascading their steps', async () => {
+                const pending = await storage.scheduleWorkflowWithSteps('purge:job', { a: 1 }, [
+                    { name: 'step-a', data: { a: 1 } },
+                ]);
+                const running = await storage.scheduleWorkflowWithSteps('purge:job', { a: 2 }, [
+                    { name: 'step-b', data: { a: 2 } },
+                ]);
+                await storage.updateWorkflowStatus(running.workflowId, 'running');
+
+                const result = await storage.purgePendingWorkflows({ name: 'purge:job' });
+
+                expect(result.deletedCount).toBe(1);
+                expect(await storage.getWorkflowInstance(pending.workflowId)).toBeNull();
+                expect(await storage.getWorkflowSteps(pending.workflowId)).toEqual([]);
+                expect(await storage.getWorkflowInstance(running.workflowId)).not.toBeNull();
+                expect((await storage.getWorkflowSteps(running.workflowId)).map(s => s.stepName)).toEqual(['step-b']);
+            });
+
+            it('respects the limit and does nothing when nothing is pending', async () => {
+                expect(await storage.purgePendingWorkflows()).toEqual({ deletedCount: 0 });
+
+                for (let i = 0; i < 5; i++) {
+                    await storage.scheduleWorkflowWithSteps('purge:bulk', { i }, []);
+                }
+                const first = await storage.purgePendingWorkflows({ limit: 2 });
+                expect(first.deletedCount).toBe(2);
+                expect(await storage.countPendingWorkflows()).toBe(3);
+
+                const rest = await storage.purgePendingWorkflows({ name: 'purge:bulk' });
+                expect(rest.deletedCount).toBe(3);
+                expect(await storage.countPendingWorkflows()).toBe(0);
+            });
+        });
     });
 }
 
