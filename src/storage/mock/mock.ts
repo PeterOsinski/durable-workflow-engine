@@ -1,5 +1,5 @@
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage, WorkflowGroup, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode } from '../storage';
+import { WorkflowStorage, WorkflowGroup, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode, WorkflowPurgeFilter } from '../storage';
 
 
 // Mock WorkflowStorage
@@ -708,6 +708,37 @@ export class MockWorkflowStorage implements WorkflowStorage {
             }
         }
         return pending;
+    }
+
+    // Pending purge
+
+    private pendingPurgeTargets(filter: WorkflowPurgeFilter = {}): WorkflowInstance[] {
+        return this.workflows.filter(w => {
+            if (w.status !== 'pending') return false;
+            if (filter.name && w.name !== filter.name) return false;
+            if (filter.olderThan && w.createdAt >= filter.olderThan) return false;
+            return true;
+        });
+    }
+
+    async countPendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<number> {
+        return this.pendingPurgeTargets(filter).length;
+    }
+
+    async purgePendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<{ deletedCount: number }> {
+        const limit = filter.limit ?? 1000;
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 100000) {
+            throw new Error('Invalid limit parameter');
+        }
+        const targets = this.pendingPurgeTargets(filter).slice(0, limit);
+        const ids = new Set(targets.map(w => w.id));
+        if (ids.size === 0) return { deletedCount: 0 };
+        this.workflows = this.workflows.filter(w => !ids.has(w.id));
+        this.steps = this.steps.filter(s => !ids.has(s.workflowId));
+        this.timeDelays = this.timeDelays.filter(d => !ids.has(d.workflowId));
+        for (const id of ids) this.waitStates.delete(id);
+        this.groupMembers = this.groupMembers.filter(m => !ids.has(m.workflowId));
+        return { deletedCount: ids.size };
     }
 
     // Data cleanup methods

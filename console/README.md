@@ -115,6 +115,8 @@ that exist, because older databases predate additions such as `initial_data`.
 | `GET /api/bootstrap` | paged workflow list + everything the dashboard needs |
 | `GET /api/workflows/:id` | one workflow with its steps and logs |
 | `GET /api/trace/:traceId` | every workflow sharing a trace, with steps |
+| `GET /api/pending` | pending-run counts, overall and per workflow name |
+| `POST /api/pending/purge` | delete pending runs (`{name?, olderThan?}`) and their steps |
 | `GET /api/pauses` | paused workflow names + modes |
 | `POST /api/pauses` · `DELETE /api/pauses/:name` | pause (drain/stop) / resume a workflow name |
 
@@ -157,7 +159,7 @@ http://localhost:5177/?view=dashboard
 npm run shots        # mock dataset → console/shots/*.png (Playwright)
 ```
 
-## Pause / drain / resume
+## Controls (pause / drain / resume · purge pending)
 
 The **Workflow state** screen writes `paused_workflow_names.name + mode`, the
 same table the engine's `pauseWorkflowName` / `resumeWorkflowName` use — the
@@ -171,7 +173,24 @@ restarting anything.
 | Resume | — | deletes the row; leasing continues |
 
 API: `GET /api/pauses`, `POST /api/pauses {name, mode}`, `DELETE /api/pauses/:name`.
-These are the console's only writes; all other routes are read-only.
+
+### Purge pending
+
+Runs that are still `pending` (never leased by a worker) can be deleted, per
+workflow name or globally, behind a confirmation prompt that states the exact
+count and that the action cannot be undone.
+
+![Purge confirmation](shots/b-purge-confirm.png)
+
+```http
+GET  /api/pending                -> { count, total, byName }
+POST /api/pending/purge {name?}   -> { deletedCount, count, byName }
+```
+
+Only `status = 'pending'` rows are deleted; their step rows cascade from
+`workflow_instances`. Running, waiting and finished runs are untouched. The engine
+equivalent is `manager.purgePendingWorkflows({ name?, olderThan?, limit? })` /
+`manager.countPendingWorkflows(...)`.
 
 ## Parity with the ai-core UI
 

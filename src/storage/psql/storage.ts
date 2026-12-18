@@ -1,9 +1,24 @@
 import { WorkflowInstance, StepInstance, WorkflowStatus, StepStatus, WorkflowDataObject, ScheduleWorkflowOptions, DEFAULT_WORKFLOW_PRIORITY, normalizeWorkflowPriority } from '../../workflow';
-import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode } from "../storage";
+import { WorkflowStorage, ListWorkflowsOptions, WorkflowDateField, WorkflowPauseMode, WorkflowPurgeFilter } from "../storage";
 import { generateSchemaSQL } from './schema';
 import { WaitOptions, WaitOptionsForType, WaitType } from '../../wait-registry';
 import { WorkflowHelper } from '../../workflow-helper';
 import { DbPool, DbPoolClient, ILogger, NoopLogger } from '../../contracts';
+
+/** WHERE clause for pending-run purges: status is always pending; name and age are optional. */
+function buildPendingPurgeWhere(filter: WorkflowPurgeFilter = {}): { clause: string; params: unknown[] } {
+    const where = ["status = 'pending'"];
+    const params: unknown[] = [];
+    if (filter.name) {
+        params.push(filter.name);
+        where.push(`name = $${params.length}`);
+    }
+    if (filter.olderThan) {
+        params.push(filter.olderThan);
+        where.push(`created_at < $${params.length}`);
+    }
+    return { clause: where.join(' and '), params };
+}
 
 export class PsqlWorkflowStorage implements WorkflowStorage {
     private initialized = false;
@@ -1061,6 +1076,43 @@ export class PsqlWorkflowStorage implements WorkflowStorage {
                 nextCheckAt: row.options?.nextCheckAt ? new Date(row.options.nextCheckAt) : undefined
             },
         }));
+    }
+
+    // Pending purge
+
+    async countPendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<number> {
+        await this.initialize();
+        const { clause, params } = buildPendingPurgeWhere(filter);
+        const result = await this.executeQuery(
+            `SELECT count(*)::int AS c FROM workflow_instances WHERE ${clause}`,
+            params
+        );
+        return Number(result.rows[0]?.c ?? 0);
+    }
+
+    async purgePendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<{ deletedCount: number }> {
+        await this.initialize();
+
+        const limit = filter.limit ?? 1000;
+        if (!Number.isInteger(limit) || limit <= 0 || limit > 100000) {
+            throw new Error('Invalid limit parameter');
+        }
+
+        const { clause, params } = buildPendingPurgeWhere(filter);
+        // Only `pending` runs are touched. Steps, wait states, time delays and
+        // group membership rows cascade from workflow_instances.
+        const result = await this.executeQuery(
+            `WITH rows_to_delete AS (
+                SELECT id FROM workflow_instances
+                WHERE ${clause}
+                LIMIT ${limit}
+            )
+            DELETE FROM workflow_instances
+            WHERE id IN (SELECT id FROM rows_to_delete)`,
+            params
+        );
+
+        return { deletedCount: result.rowCount || 0 };
     }
 
     // Data cleanup methods

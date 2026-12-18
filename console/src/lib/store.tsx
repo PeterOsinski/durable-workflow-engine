@@ -149,6 +149,9 @@ export interface ConsoleState {
   pauseName: (name: string, mode: PauseMode) => Promise<void>
   resumeName: (name: string) => Promise<void>
   pausedMode: (name: string) => PauseMode | undefined
+  /** Pending (never leased) runs, overall and per workflow name. */
+  pending: { count: number; byName: Record<string, number> }
+  purgePending: (name?: string) => Promise<number>
 }
 
 export type PauseMode = 'drain' | 'stop'
@@ -228,6 +231,7 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
   const [authRequired, setAuthRequired] = useState<boolean>(!live ? false : true)
   const [authed, setAuthed] = useState<boolean>(!live ? true : Boolean(authToken))
   const [authError, setAuthError] = useState<string | undefined>()
+  const [pending, setPending] = useState<{ count: number; byName: Record<string, number> }>({ count: 0, byName: {} })
   const [pauses, setPauses] = useState<PauseRow[]>([])
   const [pausesAvailable, setPausesAvailable] = useState(false)
   const [payload, setPayload] = useState<LivePayload | null>(null)
@@ -260,6 +264,16 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
     onUnauthorized = () => { setAuthed(false); setAuthError('Session expired — sign in again') }
     return () => { onUnauthorized = null }
   }, [])
+
+  // pending-run counts for the purge control
+  useEffect(() => {
+    if (!live || !authed) return
+    let cancelled = false
+    getJson<{ count: number; byName: Record<string, number> }>('/api/pending')
+      .then(r => { if (!cancelled) setPending({ count: r.count, byName: r.byName }) })
+      .catch(() => { /* older API without /api/pending: leave at zero */ })
+    return () => { cancelled = true }
+  }, [live, authed, nonce])
 
   // pause state lives in its own endpoint (the UI writes to it)
   useEffect(() => {
@@ -476,6 +490,15 @@ export function ConsoleProvider({ children, initialId }: { children: ReactNode; 
       setPauses(r.pauses)
     },
     pausedMode: (name: string) => pauses.find(p => p.name === name)?.mode,
+    pending,
+    purgePending: async (name?: string) => {
+      const r = await sendJson<{ deletedCount: number; count: number; byName: Record<string, number> }>(
+        '/api/pending/purge', 'POST', name ? { name } : {},
+      )
+      setPending({ count: r.count, byName: r.byName })
+      setNonce(n => n + 1)
+      return r.deletedCount
+    },
     logout: async () => {
       try {
         await fetch(`${BASE}/api/logout`, {

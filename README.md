@@ -61,13 +61,21 @@ Full runnable examples: [`examples/console/`](./examples/console) (embedded and
 standalone) and [`examples/workflows/`](./examples/workflows) for the workflow
 patterns.
 
-### Pause / drain / resume
+### Pause / drain / resume and purge pending
 
 The console's **Workflow state** screen pauses new work per workflow name, or
 resumes it — writing the same `paused_workflow_names` rows as the engine's
 `pauseWorkflowName` / `resumeWorkflowName`. `drain` lets in-flight runs finish,
-`stop` also halts them. This is the only write path in the console; everything
-else is read-only.
+`stop` also halts them.
+
+It also purges runs that are still `pending` (never leased), per name or
+globally, after a confirmation prompt that shows the count. The engine method is
+`manager.purgePendingWorkflows({ name?, olderThan?, limit? })`, exposed over the
+API at `GET /api/pending` and `POST /api/pending/purge`.
+
+![Purge confirmation](docs/screenshots/purge-confirm.png)
+
+These are the only write paths in the console; everything else is read-only.
 
 ![Workflow state](docs/screenshots/workflow-state.png)
 

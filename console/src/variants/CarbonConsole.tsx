@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Header, HeaderName, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification } from '@carbon/react'
+import { Header, HeaderName, Theme, Tile, Tag, Button, Tabs, TabList, Tab, TabPanels, TabPanel, Table, TableHead, TableRow, TableHeader, TableBody, TableCell, TableContainer, Search, InlineNotification, Modal } from '@carbon/react'
 import { Dashboard, List, Pause, Play } from '@carbon/icons-react'
 import { PAGE_SIZE, useConsole, type TypeRow } from '../lib/store'
 import { durationOf, type WorkflowInstance } from '../lib/types'
@@ -84,6 +84,10 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
   useEffect(() => { if (view !== 'browser') c.setOffset(0) }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
   const [tabIdx, setTabIdx] = useState(Math.max(0, TAB_ORDER.indexOf(initialTab)))
   const [stepMode, setStepMode] = useState<'table' | 'per-step'>(stepView === 'table' ? 'per-step' : 'per-step')
+  // purge-pending confirmation: null = closed, {} = all names, { name } = one name
+  const [purgeTarget, setPurgeTarget] = useState<{ name?: string } | null>(null)
+  const [purging, setPurging] = useState(false)
+  const [purgeError, setPurgeError] = useState<string | undefined>()
 
   // Every terminal state must be represented, otherwise the donut centre
   // disagrees with the run count for the window (aborted was missing).
@@ -288,13 +292,28 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
 
             {view === 'state' && (
               <div className="space-y-[var(--gap-section)]">
-                <div>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
                   <h1 className="text-[24px] font-normal leading-tight">Workflow state</h1>
                   <p className="text-[13px]" style={{ color: 'var(--c-muted)' }}>
                     Pause new work per workflow name, or resume it. Writes the same
                     <span className="mono"> paused_workflow_names </span>
                     rows the engine's pauseWorkflowName / resumeWorkflowName use — a running worker picks it up on its next poll.
                   </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="num text-[12px]" style={{ color: 'var(--c-muted)' }}>
+                      {c.pending.count} pending run{c.pending.count === 1 ? '' : 's'}
+                    </span>
+                    <Button
+                      size="sm"
+                      kind="danger--ghost"
+                      disabled={!c.pausesAvailable || c.pending.count === 0}
+                      onClick={() => { setPurgeError(undefined); setPurgeTarget({}) }}
+                    >
+                      Purge all pending
+                    </Button>
+                  </div>
                 </div>
 
                 {!c.pausesAvailable && (
@@ -316,6 +335,7 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                       <TableRow>
                         <TableHeader>Workflow</TableHeader>
                         <TableHeader className="text-right">Runs in window</TableHeader>
+                        <TableHeader className="text-right">Pending</TableHeader>
                         <TableHeader>State</TableHeader>
                         <TableHeader>Controls</TableHeader>
                       </TableRow>
@@ -328,6 +348,9 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                           <TableRow key={name}>
                             <TableCell className="text-[12.5px]">{name}</TableCell>
                             <TableCell className="num text-right text-[12px]">{runs}</TableCell>
+                            <TableCell className="num text-right text-[12px]">
+                              {(c.pending.byName[name] ?? 0) || '—'}
+                            </TableCell>
                             <TableCell>
                               {mode
                                 ? <Tag type="purple" size="sm">paused · {mode}</Tag>
@@ -359,6 +382,14 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                                 >
                                   <Play size={14} className="mr-1" />Resume
                                 </Button>
+                                <Button
+                                  size="sm"
+                                  kind="danger--ghost"
+                                  disabled={!c.pausesAvailable || !(c.pending.byName[name] ?? 0)}
+                                  onClick={() => { setPurgeError(undefined); setPurgeTarget({ name }) }}
+                                >
+                                  Purge pending
+                                </Button>
                               </div>
                             </TableCell>
                           </TableRow>
@@ -367,6 +398,43 @@ export function CarbonConsole({ view, tab: initialTab = 'steps', stepView = 'per
                     </TableBody>
                   </Table>
                 </TableContainer>
+
+                <Modal
+                  open={purgeTarget !== null}
+                  danger
+                  modalHeading={purgeTarget?.name ? `Purge pending: ${purgeTarget.name}` : 'Purge all pending workflows'}
+                  primaryButtonText={purging ? 'Purging…' : 'Purge'}
+                  secondaryButtonText="Cancel"
+                  primaryButtonDisabled={purging}
+                  onRequestClose={() => { if (!purging) setPurgeTarget(null) }}
+                  onRequestSubmit={() => {
+                    const target = purgeTarget
+                    setPurging(true)
+                    c.purgePending(target?.name)
+                      .catch(err => setPurgeError(String(err)))
+                      .finally(() => { setPurging(false); setPurgeTarget(null) })
+                  }}
+                >
+                  <p className="text-[13px]">
+                    This permanently deletes{' '}
+                    <strong>
+                      {purgeTarget?.name
+                        ? (c.pending.byName[purgeTarget.name] ?? 0)
+                        : c.pending.count} pending run{(purgeTarget?.name
+                          ? (c.pending.byName[purgeTarget.name] ?? 0)
+                          : c.pending.count) === 1 ? '' : 's'}
+                    </strong>
+                    {purgeTarget?.name ? <> of <span className="mono">{purgeTarget.name}</span></> : ' across all workflow names'}.
+                  </p>
+                  <p className="mt-2 text-[12px]" style={{ color: 'var(--c-muted)' }}>
+                    Only runs that are still <span className="mono">pending</span> (never leased by a worker) are
+                    deleted, together with their step rows. Running, waiting and finished runs are not touched.
+                    This cannot be undone.
+                  </p>
+                  {purgeError && (
+                    <p className="mt-2 text-[12px]" style={{ color: 'var(--c-danger)' }}>{purgeError}</p>
+                  )}
+                </Modal>
               </div>
             )}
 

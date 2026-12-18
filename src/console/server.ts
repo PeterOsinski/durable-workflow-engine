@@ -522,6 +522,39 @@ export function createConsoleHandler(options: ConsoleServerOptions = {}): Consol
     await pool.query('delete from paused_workflow_names where name = $1', [name])
   }
 
+  // ── pending purge ──────────────────────────────────────────────────────────
+  // Deletes runs that are still `pending` (never leased); steps and wait/group
+  // rows cascade from workflow_instances. Optional name and created-before scope.
+  // Mirrors WorkflowManager.purgePendingWorkflows.
+  async function pendingCounts(): Promise<{ count: number; byName: Record<string, number> }> {
+    const r = await pool.query<{ name: string | null; c: number }>(
+      `select name, count(*)::int as c from workflow_instances where status = 'pending' group by name`,
+    )
+    const byName: Record<string, number> = {}
+    let count = 0
+    for (const row of r.rows) {
+      if (!row.name) continue
+      byName[row.name] = row.c
+      count += row.c
+    }
+    return { count, byName }
+  }
+
+  async function purgePending(name?: string, olderThan?: string): Promise<number> {
+    const where = [`status = 'pending'`]
+    const params: unknown[] = []
+    if (name) { params.push(name); where.push(`name = $${params.length}`) }
+    if (olderThan) { params.push(olderThan); where.push(`created_at < $${params.length}`) }
+    const r = await pool.query<{ c: number }>(
+      `with removed as (
+         delete from workflow_instances where ${where.join(' and ')} returning id
+       ) select count(*)::int as c from removed`, params,
+    )
+    const deleted = Number(r.rows[0]?.c ?? 0)
+    if (deleted) log(`[console-api] purged ${deleted} pending workflow(s)${name ? ` of ${name}` : ''}`)
+    return deleted
+  }
+
   // ── responses ──────────────────────────────────────────────────────────────
   function json(res: ServerResponse, code: number, body: unknown): void {
     res.writeHead(code, {
@@ -630,6 +663,8 @@ export function createConsoleHandler(options: ConsoleServerOptions = {}): Consol
             'GET /api/bootstrap': 'workflows, steps, logs, activity, stats, types, durationBuckets, workflowNames, total; query: from, to, limit, offset, status, name, priority',
             'GET /api/workflows/:id': 'one workflow with its steps and logs',
             'GET /api/trace/:traceId': 'every workflow sharing a trace, with steps',
+            'GET /api/pending': 'pending run counts, overall and by workflow name',
+            'POST /api/pending/purge': '{name?, olderThan?} delete pending runs (and their steps); returns deletedCount',
             'GET /api/pauses': 'paused workflow names + modes',
             'POST /api/pauses': '{name, mode: "drain"|"stop"} pause new work for a workflow name',
             'DELETE /api/pauses/:name': 'resume a paused workflow name',
@@ -640,6 +675,31 @@ export function createConsoleHandler(options: ConsoleServerOptions = {}): Consol
 
       if (pathname.startsWith('/api/')) {
         if (!isAuthorized(req)) { json(res, 401, { error: 'unauthorized' }); return true }
+
+        if (pathname === '/api/pending' && req.method === 'GET') {
+          const counts = await pendingCounts()
+          const name = url.searchParams.get('name') ?? undefined
+          json(res, 200, {
+            count: name ? (counts.byName[name] ?? 0) : counts.count,
+            total: counts.count,
+            byName: counts.byName,
+          })
+          return true
+        }
+
+        if (pathname === '/api/pending/purge' && req.method === 'POST') {
+          const body = await readBody(req)
+          const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined
+          let olderThan: string | undefined
+          if (body.olderThan !== undefined && body.olderThan !== null && body.olderThan !== '') {
+            const d = new Date(String(body.olderThan))
+            if (Number.isNaN(d.getTime())) { json(res, 400, { error: 'olderThan must be an ISO date' }); return true }
+            olderThan = d.toISOString()
+          }
+          const deletedCount = await purgePending(name, olderThan)
+          json(res, 200, { deletedCount, ...(await pendingCounts()) })
+          return true
+        }
 
         if (pathname === '/api/bootstrap') {
           const range = await dataRange()

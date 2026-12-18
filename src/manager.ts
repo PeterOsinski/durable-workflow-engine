@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WorkflowStorage, WorkflowPauseMode } from "./storage/storage";
+import { WorkflowStorage, WorkflowPauseMode, WorkflowPurgeFilter } from "./storage/storage";
 import { ScheduleWorkflowOptions, ScheduleWorkflowOptionsSchema, Workflow, WorkflowStatus } from './workflow';
 import { LoggerDeps } from './contracts';
 import { randomUUID } from 'crypto';
@@ -319,6 +319,25 @@ export class WorkflowManager<Registry extends Record<string, Workflow<any, any>>
         await this.storage.updateWorkflowStatusMessage(workflowId, 'Aborted by user');
 
         this.deps.logger.info("Workflow aborted", { workflowId });
+    }
+
+    /**
+     * Delete runs that are still `pending` (never started), and their steps.
+     * Optional filters: workflow name and/or created-before. Returns the count.
+     */
+    async purgePendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<{ deletedCount: number }> {
+        const result = await this.storage.purgePendingWorkflows(filter);
+        this.deps.logger.info("Pending workflows purged", {
+            name: filter.name,
+            olderThan: filter.olderThan,
+            deletedCount: result.deletedCount,
+        });
+        return result;
+    }
+
+    /** How many runs would {@link purgePendingWorkflows} delete with this filter. */
+    async countPendingWorkflows(filter: WorkflowPurgeFilter = {}): Promise<number> {
+        return this.storage.countPendingWorkflows(filter);
     }
 
     // Pause / Resume workflow processing by name

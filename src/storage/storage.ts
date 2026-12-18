@@ -25,6 +25,15 @@ export type WorkflowSortOrder = 'asc' | 'desc';
  */
 export type WorkflowPauseMode = 'drain' | 'stop';
 
+export interface WorkflowPurgeFilter {
+    /** Only purge runs of this workflow name. */
+    name?: string;
+    /** Only purge runs created before this instant. */
+    olderThan?: Date;
+    /** Hard cap on rows removed in one call (default 1000, max 100000). */
+    limit?: number;
+}
+
 export interface ListWorkflowsOptions {
     limit?: number;
     offset?: number;
@@ -115,6 +124,10 @@ export interface WorkflowStorage {
     setForceStartFlag(workflowId: string): Promise<void>;
     getForceStartWorkflows(limit: number): Promise<WorkflowInstance[]>;
     claimForceStartWorkflow(workflowId: string): Promise<WorkflowInstance | null>;
+
+    // Pending purge: removes runs that have not started, and their steps (cascade).
+    purgePendingWorkflows(filter?: WorkflowPurgeFilter): Promise<{ deletedCount: number }>;
+    countPendingWorkflows(filter?: WorkflowPurgeFilter): Promise<number>;
 
     // Data cleanup methods
     deleteCompletedWorkflowsOlderThan(olderThan: Date, limit: number): Promise<{ deletedCount: number }>;
