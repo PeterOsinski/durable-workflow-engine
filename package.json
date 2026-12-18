@@ -60,7 +60,7 @@
         "test": "LOGGER_SILENT=1 vitest run",
         "prepublishOnly": "npm run typecheck && npm run test -- --retry=2 && npm run build && npm run build:console-ui",
         "prepare": "tsc -p tsconfig.build.json",
-        "build:console-ui": "npm --prefix console run build && rm -rf dist/console-ui && cp -R console/dist dist/console-ui",
+        "build:console-ui": "npm --prefix console ci --no-audit --no-fund && npm --prefix console run build && rm -rf dist/console-ui && cp -R console/dist dist/console-ui",
         "console:api": "npm run build && node dist/console/cli.js",
         "console:dev": "npm --prefix console run dev",
         "console:dev:live": "npm --prefix console run dev:live"
